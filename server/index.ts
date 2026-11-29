@@ -69,7 +69,27 @@ import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDo
 const app = express();
 const PORT = Number(process.env.PORT ?? 5000);
 const APP_DOMAIN = process.env.APP_DOMAIN || "myyoutube.arionextech.in";
-const INCOMING_DIR = path.resolve(process.cwd(), "out", "incoming");
+const INCOMING_DIR = path.resolve(process.cwd(), "data", "incoming");
+try {
+  fs.mkdirSync(INCOMING_DIR, { recursive: true });
+} catch { /* directory already exists */ }
+
+function safeMoveFileSync(source: string, destination: string): void {
+  try {
+    fs.renameSync(source, destination);
+  } catch (err: unknown) {
+    if ((err as { code?: string })?.code === "EXDEV") {
+      fs.copyFileSync(source, destination);
+      try {
+        fs.unlinkSync(source);
+      } catch {
+        // Source already removed or unlinked
+      }
+    } else {
+      throw err;
+    }
+  }
+}
 const incomingVideoUpload = multer({
   dest: INCOMING_DIR,
   limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 200 },
@@ -1642,23 +1662,29 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           const storedThumbnailPath = thumbnail ? path.join(uploadRoot, `${projectId}-thumbnail.jpg`) : null;
           const fallbackDescription = `${title}\n\n${topicText || title}\n\n${[...new Set([...tags.slice(0, 5), inferredNiche.toLowerCase()])].map((tag) => `#${tag.replace(/\s+/g, "")}`).join(" ")}`.slice(0, 5000);
           const videoAnalysisFrames = analysisFrames.filter((item) => path.basename(item.originalname).startsWith(`analysis-${index}-`));
-          const aiMetadata = await generateUploadMetadata({
-            filename: originalName,
-            format,
-            fallbackTitle: title,
-            fallbackDescription,
-            fallbackTags: tags,
-            fallbackCategoryId: inferredCategoryId,
-            fallbackNiche: inferredNiche,
-            thumbnailPaths: videoAnalysisFrames.map((item) => item.path),
-          });
+          let aiMetadata: Awaited<ReturnType<typeof generateUploadMetadata>> = null;
+          try {
+            aiMetadata = await generateUploadMetadata({
+              filename: originalName,
+              format,
+              fallbackTitle: title,
+              fallbackDescription,
+              fallbackTags: tags,
+              fallbackCategoryId: inferredCategoryId,
+              fallbackNiche: inferredNiche,
+              thumbnailPaths: videoAnalysisFrames.map((item) => item.path),
+            });
+          } catch (aiErr) {
+            console.warn(`[AutoPublisher] AI metadata generation skipped for “${originalName}”:`, aiErr instanceof Error ? aiErr.message : aiErr);
+          }
           for (const analysisFrame of videoAnalysisFrames) if (fs.existsSync(analysisFrame.path)) fs.unlinkSync(analysisFrame.path);
-          if (!aiMetadata) throw new Error(`AI could not analyze “${originalName}”. Check GROQ_API_KEY and retry; the file has not been scheduled.`);
-          title = aiMetadata.title;
-          inferredCategoryId = aiMetadata.categoryId;
-          inferredNiche = aiMetadata.niche;
-          fs.renameSync(file.path, storedPath);
-          if (thumbnail && storedThumbnailPath) fs.renameSync(thumbnail.path, storedThumbnailPath);
+          if (aiMetadata) {
+            title = aiMetadata.title || title;
+            inferredCategoryId = aiMetadata.categoryId || inferredCategoryId;
+            inferredNiche = aiMetadata.niche || inferredNiche;
+          }
+          safeMoveFileSync(file.path, storedPath);
+          if (thumbnail && storedThumbnailPath) safeMoveFileSync(thumbnail.path, storedThumbnailPath);
           const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
           const nowIso = new Date().toISOString();
           const project: VideoProjectDoc = {
@@ -1675,8 +1701,8 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             scenes: [],
             seo: {
               title: format === "short" && !/#shorts/i.test(title) ? `${title} #Shorts`.slice(0, 100) : title.slice(0, 100),
-              description: aiMetadata.description || fallbackDescription,
-              tags: aiMetadata.tags,
+              description: aiMetadata?.description || fallbackDescription,
+              tags: aiMetadata?.tags || tags,
               categoryId: inferredCategoryId,
               privacyStatus: publishNow ? "public" : "private",
               publishAtIso: null,
@@ -1783,7 +1809,7 @@ app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authenti
     }
     const thumbnailPath = path.join(path.dirname(video.mp4Path), `${projectId}-thumbnail-${crypto.randomUUID().slice(0, 6)}.jpg`);
     try {
-      fs.renameSync(file.path, thumbnailPath);
+      safeMoveFileSync(file.path, thumbnailPath);
       const previousThumbnailPath = video.thumbnailPath;
       updateDb((draft) => {
         const index = draft.rendered_videos.findIndex((item) => item._id === video._id && item.workspaceId === req.workspaceId);
