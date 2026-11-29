@@ -63,7 +63,7 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
-import { getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, saveInstagramCookie } from "./services/instagramService";
+import { getInstagramCookie, getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, saveInstagramCookie } from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1617,12 +1617,82 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
     db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
     db.rendered_videos.find((item) => item.projectId === projectId);
 
-  if (!video || !video.mp4Path || !fs.existsSync(video.mp4Path)) {
+  if (!video) {
+    res.status(404).json({ error: "Video record not found." });
+    return;
+  }
+
+  // Multi-candidate file path resolution to withstand docker mounts, path separators, or migrations
+  let filePath = video.mp4Path || "";
+  if (!filePath || !fs.existsSync(filePath)) {
+    const candidatePaths = [
+      path.resolve(process.cwd(), "data", "uploads", video.workspaceId || wsId || "ws_founder", `${projectId}.mp4`),
+      path.resolve(process.cwd(), "data", "uploads", `${projectId}.mp4`),
+      path.resolve(process.cwd(), "out", `${projectId}.mp4`),
+      filePath ? path.resolve(process.cwd(), "data", "uploads", video.workspaceId || wsId || "", path.basename(filePath)) : "",
+      filePath ? path.resolve(process.cwd(), "out", path.basename(filePath)) : "",
+    ].filter(Boolean);
+
+    for (const cand of candidatePaths) {
+      if (fs.existsSync(cand)) {
+        filePath = cand;
+        // Self-heal DB record
+        updateDb((draft) => {
+          const idx = draft.rendered_videos.findIndex((v) => v.projectId === projectId);
+          if (idx >= 0) {
+            draft.rendered_videos[idx] = {
+              ...draft.rendered_videos[idx],
+              mp4Path: cand,
+            };
+          }
+        });
+        break;
+      }
+    }
+  }
+
+  if (!filePath || !fs.existsSync(filePath)) {
+    // Fallback search across data/uploads subdirectories
+    const uploadsDir = path.resolve(process.cwd(), "data", "uploads");
+    if (fs.existsSync(uploadsDir)) {
+      try {
+        const findInDir = (dir: string): string | null => {
+          const entries = fs.readdirSync(dir, { withFileTypes: true });
+          for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+              const found = findInDir(full);
+              if (found) return found;
+            } else if (entry.name === `${projectId}.mp4` || (video.mp4Path && entry.name === path.basename(video.mp4Path))) {
+              return full;
+            }
+          }
+          return null;
+        };
+        const discovered = findInDir(uploadsDir);
+        if (discovered) {
+          filePath = discovered;
+          updateDb((draft) => {
+            const idx = draft.rendered_videos.findIndex((v) => v.projectId === projectId);
+            if (idx >= 0) {
+              draft.rendered_videos[idx] = {
+                ...draft.rendered_videos[idx],
+                mp4Path: discovered,
+              };
+            }
+          });
+        }
+      } catch {
+        /* ignore directory search error */
+      }
+    }
+  }
+
+  if (!filePath || !fs.existsSync(filePath)) {
     res.status(404).json({ error: "Video file not found on disk." });
     return;
   }
 
-  const filePath = video.mp4Path;
   const stat = fs.statSync(filePath);
   const fileSize = stat.size;
   const range = req.headers.range;
@@ -1630,8 +1700,14 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
   // HTTP 206 Partial Content Range streaming for smooth video playback & seeking
   if (range) {
     const parts = range.replace(/bytes=/, "").split("-");
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    let start = parseInt(parts[0], 10);
+    let end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    if (isNaN(start)) start = 0;
+    if (isNaN(end) || end >= fileSize) end = fileSize - 1;
+    if (start >= fileSize) {
+      res.status(416).setHeader("Content-Range", `bytes */${fileSize}`).end();
+      return;
+    }
     const chunksize = end - start + 1;
     const file = fs.createReadStream(filePath, { start, end });
     const head = {
@@ -1664,7 +1740,15 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
     db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
     db.rendered_videos.find((item) => item.projectId === projectId);
 
-  if (!video?.thumbnailPath || !fs.existsSync(video.thumbnailPath)) {
+  let thumbPath = video?.thumbnailPath || "";
+  if (!thumbPath || !fs.existsSync(thumbPath)) {
+    const candidateThumb = path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}.jpg`);
+    if (fs.existsSync(candidateThumb)) {
+      thumbPath = candidateThumb;
+    }
+  }
+
+  if (!thumbPath || !fs.existsSync(thumbPath)) {
     if (video?.thumbnailUrl && video.thumbnailUrl.startsWith("http")) {
       res.redirect(video.thumbnailUrl);
       return;
@@ -1674,7 +1758,7 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
   }
 
   res.setHeader("Cache-Control", "public, max-age=86400");
-  res.sendFile(video.thumbnailPath);
+  res.sendFile(thumbPath);
 });
 
 app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -1982,6 +2066,16 @@ app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest
   res.json(Array.from(set));
 });
 
+app.get("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const wsId = req.workspaceId;
+  const cookie = getInstagramCookie(wsId);
+  const db = readDb();
+  res.json({
+    hasSession: Boolean(cookie && cookie.includes("sessionid")),
+    hasWorkspaceSession: Boolean(wsId && db.automation_settings.some((s) => s.workspaceId === wsId && Boolean((s as unknown as Record<string, unknown>).instagramCookie))),
+  });
+});
+
 app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
@@ -1992,14 +2086,15 @@ app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res
     if (typeof cookie === "string" && cookie.trim()) {
       fullCookie = cookie.trim();
     } else if (sessionId) {
-      const parts: string[] = [`sessionid=${sessionId}`];
+      const cleanSessionId = String(sessionId).trim().replace(/^sessionid=/, "");
+      const parts: string[] = [`sessionid=${cleanSessionId}`];
       if (csrfToken) parts.push(`csrftoken=${csrfToken}`);
       if (dsUserId) parts.push(`ds_user_id=${dsUserId}`);
       fullCookie = parts.join("; ") + ";";
     }
 
     if (!fullCookie) {
-      res.status(400).json({ error: "Missing Instagram session cookie." });
+      res.status(400).json({ error: "Missing Instagram session cookie or sessionId." });
       return;
     }
 

@@ -174,7 +174,7 @@ async function syncInstagramSession() {
 }
 
 async function fetchChannelsAndHistory() {
-  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+  const serverUrl = (serverUrlInput?.value?.trim() || "https://myyoutube.arionextech.in").replace(/\/+$/, "");
   statusBadge.textContent = "Connecting...";
   statusBadge.className = "status-badge";
   channelSelect.innerHTML = `<option value="" disabled selected>Loading channels...</option>`;
@@ -191,12 +191,12 @@ async function fetchChannelsAndHistory() {
       headers["Authorization"] = `Bearer ${sessionCookie.value}`;
     }
 
-    // 1. Fetch connected channels (try with auth headers, then fallback)
+    // 1. Fetch connected channels (try with auth headers & credentials, then fallback)
     let chanRes = null;
     try {
-      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers });
+      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include" });
     } catch {
-      chanRes = await fetch(`${serverUrl}/api/channels`);
+      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
     }
 
     if (!chanRes.ok) {
@@ -208,7 +208,7 @@ async function fetchChannelsAndHistory() {
 
     // Deduplication URLs
     try {
-      const importedRes = await fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers });
+      const importedRes = await fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers, credentials: "include" });
       if (importedRes && importedRes.ok) {
         const arr = await importedRes.json();
         if (Array.isArray(arr)) {

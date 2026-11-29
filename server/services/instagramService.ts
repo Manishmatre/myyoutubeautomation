@@ -258,23 +258,46 @@ export function getInstagramCookie(workspaceId?: string): string {
   if (process.env.INSTAGRAM_COOKIE) {
     return process.env.INSTAGRAM_COOKIE;
   }
+  const db = readDb();
   if (workspaceId) {
-    const db = readDb();
     const setting = db.automation_settings.find((s) => s.workspaceId === workspaceId);
-    return ((setting as Record<string, unknown>)?.instagramCookie as string) || "";
+    const cookie = ((setting as Record<string, unknown>)?.instagramCookie as string) || "";
+    if (cookie) return cookie;
+  }
+  // Server-wide fallback: if any workspace has a synced Instagram session cookie, use it
+  for (const s of db.automation_settings) {
+    const cookie = ((s as Record<string, unknown>)?.instagramCookie as string) || "";
+    if (cookie) return cookie;
   }
   return "";
 }
 
 export function saveInstagramCookie(workspaceId: string, cookie: string): void {
+  const nowIso = new Date().toISOString();
   updateDb((draft) => {
     const idx = draft.automation_settings.findIndex((s) => s.workspaceId === workspaceId);
     if (idx >= 0) {
       draft.automation_settings[idx] = {
         ...draft.automation_settings[idx],
         instagramCookie: cookie,
-        instagramCookieUpdatedAt: new Date().toISOString(),
+        instagramCookieUpdatedAt: nowIso,
       };
+    } else {
+      draft.automation_settings.push({
+        _id: `sett_${crypto.randomUUID().slice(0, 8)}`,
+        workspaceId,
+        channelKey: "channel_A",
+        enabled: false,
+        prompt: "",
+        timeIst: "18:00",
+        format: "short",
+        leadTimeMinutes: 360,
+        socialAccountIds: [],
+        instagramCookie: cookie,
+        instagramCookieUpdatedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      } as unknown as typeof draft.automation_settings[0]);
     }
   });
 }
@@ -358,6 +381,42 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
           }
         }
         if (items.length >= maxCount) break;
+      }
+    }
+
+    if (items.length === 0) {
+      // Attempt 2: Alternative ?__a=1&__d=dis endpoint
+      try {
+        const altUrl = `https://www.instagram.com/${encodeURIComponent(username)}/?__a=1&__d=dis`;
+        const altRes = await fetch(altUrl, { headers });
+        if (altRes.ok) {
+          const altData = (await altRes.json()) as {
+            graphql?: { user?: { edge_owner_to_timeline_media?: { edges?: Array<{ node?: { is_video?: boolean; video_url?: string; display_url?: string; shortcode?: string; edge_media_to_caption?: { edges?: Array<{ node?: { text?: string } }> } } }> } } };
+          };
+          const edges = altData?.graphql?.user?.edge_owner_to_timeline_media?.edges ?? [];
+          for (const edge of edges) {
+            const node = edge.node;
+            if (!node?.is_video) continue;
+            const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${username}`;
+            const shortcode = node.shortcode;
+            if (node.video_url) {
+              items.push({
+                url: node.video_url,
+                caption,
+                thumbnail: node.display_url,
+                shortcode,
+                postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
+                handle: username,
+              });
+            } else if (shortcode) {
+              const resolved = await resolveReelFromEmbed(shortcode);
+              if (resolved) items.push({ ...resolved, handle: username });
+            }
+            if (items.length >= maxCount) break;
+          }
+        }
+      } catch {
+        // Ignore fallback error
       }
     }
   } catch (err) {
@@ -547,11 +606,17 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
   for (const [index, item] of unimportedCandidates.slice(0, maxVideos).entries()) {
     let downloadUrl = item.url;
+    let itemCaption = item.caption;
+    let itemThumbnail = item.thumbnail;
 
     // If candidate URL is a reel link rather than direct video stream, resolve via embed first
     if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && item.shortcode) {
       const resolved = await resolveReelFromEmbed(item.shortcode);
-      if (resolved?.url) downloadUrl = resolved.url;
+      if (resolved?.url) {
+        downloadUrl = resolved.url;
+        if (resolved.caption) itemCaption = resolved.caption;
+        if (resolved.thumbnail) itemThumbnail = resolved.thumbnail;
+      }
     }
 
     const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
@@ -582,11 +647,11 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
       // Download thumbnail locally for offline preservation
       let storedThumbnailPath: string | null = null;
-      let thumbnailUrl: string | null = item.thumbnail || null;
-      if (item.thumbnail && item.thumbnail.startsWith("http")) {
+      let thumbnailUrl: string | null = itemThumbnail || null;
+      if (itemThumbnail && itemThumbnail.startsWith("http")) {
         const thumbDest = path.join(uploadRoot, `${projectId}.jpg`);
         try {
-          await downloadFileToDisk(item.thumbnail, thumbDest);
+          await downloadFileToDisk(itemThumbnail, thumbDest);
           if (fs.existsSync(thumbDest) && fs.statSync(thumbDest).size > 500) {
             storedThumbnailPath = thumbDest;
             thumbnailUrl = `/api/auto-publisher/thumbnail/${projectId}`;
@@ -597,7 +662,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
       }
 
       // --- HIGH-CTR TITLE & DESCRIPTION GENERATION ---
-      const rawCaption = (item.caption || "").trim();
+      const rawCaption = (itemCaption || "").trim();
 
       // Clean title: Remove hashtags and mentions, keep all Unicode letters (Hindi, English, etc.)
       let cleanTitle = rawCaption
