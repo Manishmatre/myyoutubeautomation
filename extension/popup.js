@@ -18,6 +18,7 @@ const channelSelect = document.getElementById("channelSelect");
 const channelCountPill = document.getElementById("channelCountPill");
 const channelHint = document.getElementById("channelHint");
 const instaInput = document.getElementById("instaInput");
+const openAndHarvestBtn = document.getElementById("openAndHarvestBtn");
 const videoCountSelect = document.getElementById("videoCount");
 const gapHoursSelect = document.getElementById("gapHours");
 const submitBtn = document.getElementById("submitBtn");
@@ -66,6 +67,35 @@ document.addEventListener("DOMContentLoaded", async () => {
   rescanBtn.addEventListener("click", () => void scanWebpageVideos(false));
   if (scrollMoreBtn) {
     scrollMoreBtn.addEventListener("click", () => void scanWebpageVideos(true));
+  }
+
+  // "Open Profile & Harvest All Reels" button
+  if (openAndHarvestBtn) {
+    openAndHarvestBtn.addEventListener("click", async () => {
+      const inputVal = instaInput.value.trim();
+      if (!inputVal) {
+        showResult("Enter an Instagram handle (e.g. @ai_video_1253) first.", "error");
+        return;
+      }
+      const handle = inputVal.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").split("/")[0].split("?")[0].trim();
+      const targetUrl = `https://www.instagram.com/${handle}/reels/`;
+      showResult(`Opening @${handle} in Chrome to harvest all reels...`, "loading");
+
+      const tabs = await chrome.tabs.query({});
+      const existingTab = tabs.find((t) => t.url && t.url.includes(`instagram.com/${handle}`));
+
+      if (existingTab && existingTab.id) {
+        await chrome.tabs.update(existingTab.id, { active: true });
+        activeTab = existingTab;
+      } else {
+        activeTab = await chrome.tabs.create({ url: targetUrl, active: true });
+      }
+
+      setTimeout(() => {
+        switchTab("grabber");
+        scanWebpageVideos(false);
+      }, 2500);
+    });
   }
 
   // Detect Active Tab
@@ -222,15 +252,16 @@ scheduleForm.addEventListener("submit", async (e) => {
     const headers = { "Content-Type": "application/json" };
     if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
-    // If user is currently looking at this Instagram profile in their active tab,
+    // 1. If user is currently looking at this Instagram profile in their active tab,
     // use client-extracted videos directly (100% success rate, bypasses any Instagram blocks!)
     let payloadItems = undefined;
-    const isInstagramProfile = activeTab?.url && (activeTab.url.includes("instagram.com/") || inputVal.startsWith("@"));
+    const isUrl = inputVal.startsWith("http");
+    const cleanUser = inputVal.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").split("/")[0].split("?")[0].trim();
+    const isInstagramProfile = activeTab?.url && (activeTab.url.includes(`instagram.com/${cleanUser}`) || inputVal.startsWith("@"));
 
     if (isInstagramProfile && discoveredVideos.length > 0) {
-      // Pick unscheduled videos from current page up to maxVideos
       const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
-      const toSend = candidateList.slice(0, maxVideos);
+      const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
       if (toSend.length > 0) {
         payloadItems = toSend.map((v) => ({
           url: v.url,
@@ -238,12 +269,55 @@ scheduleForm.addEventListener("submit", async (e) => {
           thumbnail: v.thumbnail,
           shortcode: v.shortcode,
           postUrl: v.postUrl,
-          handle: v.handle || inputVal.replace(/^@/, ""),
+          handle: v.handle || cleanUser,
         }));
       }
     }
 
-    const isUrl = inputVal.startsWith("http");
+    // 2. If no videos were scanned yet and user entered an @handle,
+    // harvest reels automatically in the browser background so it NEVER blocks!
+    if (!isUrl && (!payloadItems || payloadItems.length === 0)) {
+      showResult(`Harvesting reels for @${cleanUser} via Chrome...`, "loading");
+
+      const targetProfileUrl = `https://www.instagram.com/${cleanUser}/reels/`;
+      const allTabs = await chrome.tabs.query({});
+      let igTab = allTabs.find((t) => t.url && t.url.includes(`instagram.com/${cleanUser}`));
+      let tempCreated = false;
+
+      if (!igTab || !igTab.id) {
+        igTab = await chrome.tabs.create({ url: targetProfileUrl, active: false });
+        tempCreated = true;
+        // Wait 3.5s for page to render reels
+        await new Promise((r) => setTimeout(r, 3500));
+      }
+
+      try {
+        let scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
+        if (!scanRes || !scanRes.videos || scanRes.videos.length === 0) {
+          await chrome.scripting.executeScript({ target: { tabId: igTab.id }, files: ["content.js"] }).catch(() => null);
+          scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
+        }
+
+        if (scanRes && Array.isArray(scanRes.videos) && scanRes.videos.length > 0) {
+          discoveredVideos = scanRes.videos;
+          const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+          const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
+          payloadItems = toSend.map((v) => ({
+            url: v.url,
+            caption: v.caption,
+            thumbnail: v.thumbnail,
+            shortcode: v.shortcode,
+            postUrl: v.postUrl,
+            handle: cleanUser,
+          }));
+        }
+      } finally {
+        if (tempCreated && igTab?.id) {
+          chrome.tabs.remove(igTab.id).catch(() => {});
+        }
+      }
+    }
+
     const payload = {
       channelKey,
       handle: isUrl ? undefined : inputVal,
