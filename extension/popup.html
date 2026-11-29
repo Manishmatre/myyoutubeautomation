@@ -74,11 +74,12 @@
           <div class="form-group flex-1">
             <label for="videoCount">Videos to Import</label>
             <select id="videoCount">
-              <option value="3">3 videos</option>
-              <option value="6" selected>6 videos (recommended)</option>
+              <option value="5">5 videos</option>
               <option value="10">10 videos</option>
-              <option value="15">15 videos</option>
-              <option value="20">20 videos</option>
+              <option value="25">25 videos</option>
+              <option value="50">50 videos</option>
+              <option value="100">100 videos</option>
+              <option value="999" selected>All Available Videos (Max)</option>
             </select>
           </div>
 
@@ -111,16 +112,21 @@
           <div class="grabber-page-title" id="pageTitle">Current Webpage</div>
           <div class="grabber-page-url" id="pageUrl">--</div>
         </div>
-        <button type="button" id="rescanBtn" class="btn-sm secondary">
-          🔍 Rescan Page
-        </button>
+        <div style="display:flex; gap:5px;">
+          <button type="button" id="scrollMoreBtn" class="btn-sm secondary" title="Scroll down page to load and harvest more reels">
+            ⬇️ Load More
+          </button>
+          <button type="button" id="rescanBtn" class="btn-sm secondary">
+            🔄 Rescan
+          </button>
+        </div>
       </div>
 
       <!-- Grabber Controls -->
       <div class="grabber-toolbar">
         <label class="checkbox-label">
           <input type="checkbox" id="selectAllCheckbox" />
-          <span>Select All</span>
+          <span id="selectAllLabel">Select All Unscheduled</span>
         </label>
         <span class="grabber-selected-count" id="selectedCountText">0 selected</span>
       </div>

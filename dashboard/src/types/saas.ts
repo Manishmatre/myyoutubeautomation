@@ -63,6 +63,24 @@ export type ChannelWithToken = YoutubeChannelDoc & { hasToken: boolean; hasAnaly
 export type SocialAccountView = { _id: string; workspaceId: string; platform: "facebook" | "instagram"; accountId: string; accountName: string; username: string | null; parentPageId: string | null; oauthEmail: string | null; tokenExpiresAt: string | null; createdAt: string; updatedAt: string };
 export type SocialJobView = { _id: string; workspaceId: string; accountId: string; platform: "facebook" | "instagram"; videoId: string; title: string; caption: string; publishAt: string; status: "scheduled" | "publishing" | "published" | "failed"; remotePostId: string | null; postUrl: string | null; lastError: string | null; createdAt: string; updatedAt: string };
 
+export type InstagramHistoryView = {
+  sources: Array<{
+    handle: string;
+    totalImported: number;
+    channelKey: string;
+    lastImportAt: string;
+    videos: Array<{
+      _id: string;
+      title: string;
+      caption: string;
+      postUrl: string;
+      scheduledPublishAt?: string;
+      importedAt: string;
+    }>;
+  }>;
+  totalImports: number;
+};
+
 export type StudioState = {
   oauthConfigured: boolean;
   metaConfigured: boolean;
@@ -81,6 +99,17 @@ export type StudioState = {
   socialAccounts: SocialAccountView[];
   socialPublishingJobs: SocialJobView[];
   automationRuns: DailyAutomationRunDoc[];
+  instagramImports?: Array<{
+    _id: string;
+    handle: string;
+    title: string;
+    caption: string;
+    postUrl: string;
+    channelKey: string;
+    scheduledPublishAt?: string;
+    importedAt: string;
+  }>;
+  instagramHistory?: InstagramHistoryView;
 };
 
 export type BillingOverview = {

@@ -2531,6 +2531,119 @@ export const App: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Instagram Sources & Import History Panel */}
+            <div className="card" style={{ marginTop: 20 }}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>📸 Instagram Sources &amp; Import History</h3>
+                  <span className="muted">
+                    Full record of connected Instagram profiles, imported reels, and target YouTube channels.
+                  </span>
+                </div>
+                <span className="pill purple">
+                  {state.instagramHistory?.totalImports ?? 0} Videos Tracked
+                </span>
+              </div>
+
+              {!state.instagramHistory?.sources?.length ? (
+                <div style={{ textAlign: "center", padding: "24px 12px", color: "#94a3b8" }}>
+                  <span>No Instagram profiles imported yet. Use the Instagram Importer above or our Chrome Extension to import videos.</span>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
+                  {state.instagramHistory.sources.map((src) => {
+                    const ch = getChannelDisplay(state.channels, src.channelKey);
+                    return (
+                      <div
+                        key={src.handle}
+                        style={{
+                          background: "rgba(255, 255, 255, 0.03)",
+                          border: "1px solid rgba(167, 139, 250, 0.2)",
+                          borderRadius: 10,
+                          padding: 14,
+                        }}
+                      >
+                        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                          <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                            <span className="insta-badge" style={{ fontSize: 13 }}>
+                              {src.handle}
+                            </span>
+                            <div className="channel-badge">
+                              <span
+                                className="channel-avatar"
+                                style={{ background: ch.color, width: 20, height: 20, fontSize: 10 }}
+                              >
+                                {ch.initial}
+                              </span>
+                              <span style={{ fontSize: 12.5, fontWeight: 600 }}>{ch.title}</span>
+                            </div>
+                          </div>
+                          <span className="pill cyan">
+                            {src.totalImported} video{src.totalImported === 1 ? "" : "s"} scheduled
+                          </span>
+                        </div>
+
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>
+                          Last imported on:{" "}
+                          {new Date(src.lastImportAt).toLocaleString("en-IN", {
+                            timeZone: "Asia/Kolkata",
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          })}{" "}
+                          IST
+                        </div>
+
+                        {/* Recent videos list */}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+                          {src.videos.slice(0, 5).map((vid) => (
+                            <div
+                              key={vid._id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                fontSize: 12,
+                                background: "rgba(0, 0, 0, 0.2)",
+                                padding: "6px 10px",
+                                borderRadius: 6,
+                              }}
+                            >
+                              <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "60%" }}>
+                                <strong>{vid.title}</strong>
+                              </div>
+                              <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                                <span className="muted" style={{ fontSize: 11 }}>
+                                  {vid.scheduledPublishAt
+                                    ? new Date(vid.scheduledPublishAt).toLocaleString("en-IN", {
+                                        timeZone: "Asia/Kolkata",
+                                        month: "short",
+                                        day: "numeric",
+                                        hour: "numeric",
+                                        minute: "2-digit",
+                                      }) + " IST"
+                                    : "Scheduled"}
+                                </span>
+                                {vid.postUrl ? (
+                                  <a
+                                    href={vid.postUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: "#a78bfa", fontSize: 11 }}
+                                  >
+                                    Reel ↗
+                                  </a>
+                                ) : null}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </>
         ) : null}
 

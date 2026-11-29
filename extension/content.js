@@ -1,82 +1,162 @@
-// ViralMotion Content Script & Web Video Scanner
+// ViralMotion Enhanced Content Script & Instagram Harvester
 (() => {
   if (window.__viralmotion_injected) return;
   window.__viralmotion_injected = true;
 
-  console.log("[ViralMotion] Content script initialized on:", window.location.href);
+  console.log("[ViralMotion v1.2] Content script initialized on:", window.location.href);
 
-  // 1. Scan page for all video sources
+  // 1. Harvest all Instagram reels and web videos with full captions and metadata
   function extractVideosFromPage() {
     const found = [];
     const seenUrls = new Set();
+    const seenShortcodes = new Set();
 
-    function addVideo(url, title, thumbnail, duration) {
-      if (!url || typeof url !== "string") return;
-      const cleanUrl = url.trim();
-      if (!cleanUrl || cleanUrl.startsWith("blob:") || cleanUrl.startsWith("data:")) {
-        // Blob URLs can still be captured if there's no other direct link
-        if (!cleanUrl.startsWith("blob:") && !cleanUrl.startsWith("data:")) return;
-      }
-      if (seenUrls.has(cleanUrl)) return;
-      seenUrls.add(cleanUrl);
+    function addVideo(item) {
+      if (!item || !item.url) return;
+      const cleanUrl = item.url.trim();
+      if (!cleanUrl) return;
+
+      const key = item.shortcode ? `sc_${item.shortcode}` : cleanUrl;
+      if (seenUrls.has(key)) return;
+      seenUrls.add(key);
+      if (item.shortcode) seenShortcodes.add(item.shortcode);
 
       found.push({
         url: cleanUrl,
-        title: title || document.title || `Video ${found.length + 1}`,
-        thumbnail: thumbnail || null,
-        duration: duration || null,
+        title: item.title || document.title || `Video ${found.length + 1}`,
+        caption: item.caption || item.title || "",
+        thumbnail: item.thumbnail || null,
+        duration: item.duration || null,
+        shortcode: item.shortcode || null,
+        postUrl: item.postUrl || (item.shortcode ? `https://www.instagram.com/reel/${item.shortcode}/` : cleanUrl),
+        handle: item.handle || null,
       });
     }
 
-    // A. Check <video> elements
+    const isInstagram = window.location.hostname.includes("instagram.com");
+
+    // A. INSTAGRAM SPECIFIC HARVESTER
+    if (isInstagram) {
+      // Detect handle from URL (e.g. instagram.com/ai_video_1253/)
+      const handleMatch = window.location.pathname.match(/^\/([a-zA-Z0-9._]+)/);
+      const currentHandle = handleMatch && !["explore", "direct", "stories", "reels"].includes(handleMatch[1])
+        ? handleMatch[1]
+        : null;
+
+      // Scan all reel links / posts in grid
+      document.querySelectorAll("a[href*='/reel/'], a[href*='/p/']").forEach((link, idx) => {
+        const href = link.href;
+        const scMatch = href.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/);
+        const shortcode = scMatch ? scMatch[1] : null;
+        if (!shortcode || seenShortcodes.has(shortcode)) return;
+
+        // Try extracting poster or image from inside link
+        const img = link.querySelector("img");
+        const poster = img ? img.src : null;
+        const altCaption = img ? img.alt : "";
+
+        // Try extracting video element if rendered
+        const vid = link.querySelector("video") || link.closest("article")?.querySelector("video");
+        const videoSrc = vid ? (vid.src || vid.currentSrc) : null;
+
+        // Clean caption text
+        let caption = altCaption || "";
+        if (caption.startsWith("Photo by ") || caption.startsWith("Video by ")) {
+          const parts = caption.split(/ on .*: /);
+          if (parts[1]) caption = parts[1];
+        }
+
+        addVideo({
+          url: videoSrc || href,
+          title: caption ? caption.slice(0, 60) : `Reel #${idx + 1} (${shortcode})`,
+          caption: caption || `Instagram Reel from @${currentHandle || "creator"}`,
+          thumbnail: poster,
+          shortcode,
+          postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+          handle: currentHandle,
+        });
+      });
+
+      // Scan all active <video> tags on Instagram
+      document.querySelectorAll("video").forEach((vid, idx) => {
+        const src = vid.src || vid.currentSrc;
+        if (!src) return;
+
+        const parentArticle = vid.closest("article") || vid.closest("[role='dialog']");
+        const reelLink = parentArticle?.querySelector("a[href*='/reel/'], a[href*='/p/']");
+        const shortcode = reelLink?.href.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1] || null;
+
+        // Caption from article or alt
+        const captionEl = parentArticle?.querySelector("h1, span._ap3a, div._a9zs");
+        const caption = captionEl?.innerText?.trim() || "";
+        const poster = vid.poster || null;
+
+        addVideo({
+          url: src,
+          title: caption ? caption.slice(0, 60) : `Instagram Reel #${idx + 1}`,
+          caption: caption || `Instagram Reel #${idx + 1}`,
+          thumbnail: poster,
+          shortcode,
+          postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : window.location.href,
+          handle: currentHandle,
+        });
+      });
+    }
+
+    // B. GENERAL WEB VIDEO SCANNER (<video>, .mp4 links, downloaders)
     document.querySelectorAll("video").forEach((vid, index) => {
       const src = vid.src || vid.currentSrc;
       const poster = vid.poster || null;
-      const dur = vid.duration ? `${Math.round(vid.duration)}s` : null;
+      const dur = vid.duration && isFinite(vid.duration) ? `${Math.round(vid.duration)}s` : null;
 
-      if (src) {
-        addVideo(src, `Video Player #${index + 1}`, poster, dur);
+      if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
+        addVideo({
+          url: src,
+          title: `Video Track #${index + 1}`,
+          caption: document.title,
+          thumbnail: poster,
+          duration: dur,
+        });
       }
 
-      // Check <source> tags inside <video>
       vid.querySelectorAll("source").forEach((source) => {
-        if (source.src) {
-          addVideo(source.src, `Video Track #${index + 1}`, poster, dur);
+        if (source.src && !source.src.startsWith("blob:")) {
+          addVideo({
+            url: source.src,
+            title: `Source Track #${index + 1}`,
+            caption: document.title,
+            thumbnail: poster,
+            duration: dur,
+          });
         }
       });
     });
 
-    // B. Check links to MP4/WebM/MOV files
+    // C. Direct file links (.mp4, .webm, .mov)
     document.querySelectorAll("a[href]").forEach((link) => {
       const href = link.href;
       if (/\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(href) || link.getAttribute("download")) {
         const text = link.innerText.trim() || link.getAttribute("title") || link.getAttribute("aria-label");
-        addVideo(href, text || "Direct Video Link", null, null);
+        addVideo({
+          url: href,
+          title: text || "Direct Video File",
+          caption: text || document.title,
+        });
       }
     });
 
-    // C. Special detection for Instagram
-    if (window.location.hostname.includes("instagram.com")) {
-      document.querySelectorAll("article, [role='dialog']").forEach((el, idx) => {
-        const vid = el.querySelector("video");
-        const link = el.querySelector("a[href*='/reel/'], a[href*='/p/']");
-        const reelUrl = link ? link.href : window.location.href;
-        const poster = vid?.poster || null;
-
-        if (vid && (vid.src || vid.currentSrc)) {
-          addVideo(vid.src || vid.currentSrc, `Instagram Reel #${idx + 1}`, poster, null);
-        } else if (reelUrl) {
-          addVideo(reelUrl, `Instagram Reel Link`, poster, null);
+    // D. Popular Downloader Sites (SnapInsta, SaveInsta, FastDL, etc.)
+    document
+      .querySelectorAll(".download-bottom a, .download-items__btn a, a.btn-download, a[data-event='download_btn'], a.download-btn")
+      .forEach((btn) => {
+        if (btn.href && !btn.href.startsWith("javascript:")) {
+          addVideo({
+            url: btn.href,
+            title: btn.innerText.trim() || "Downloadable Video",
+            caption: btn.innerText.trim() || "Web Video Download",
+          });
         }
       });
-    }
-
-    // D. Special detection for video downloader websites (Snapinsta, Saveinsta, Fastdl, etc.)
-    document.querySelectorAll(".download-bottom a, .download-items__btn a, a.btn-download, a[data-event='download_btn']").forEach((btn) => {
-      if (btn.href && !btn.href.startsWith("javascript:")) {
-        addVideo(btn.href, btn.innerText.trim() || "Downloadable Video", null, null);
-      }
-    });
 
     return found;
   }
@@ -91,6 +171,19 @@
         url: window.location.href,
         videos,
       });
+    } else if (request.type === "SCROLL_AND_HARVEST") {
+      // Auto-scroll to load more reels if available
+      window.scrollBy({ top: 1200, behavior: "smooth" });
+      setTimeout(() => {
+        const videos = extractVideosFromPage();
+        sendResponse({
+          success: true,
+          title: document.title,
+          url: window.location.href,
+          videos,
+        });
+      }, 1000);
+      return true;
     }
     return true;
   });

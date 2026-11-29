@@ -69,6 +69,7 @@ function createInitialDb(): ViralMotionDatabase {
     publishing_jobs: [],
     publishing_history: [],
     video_transformations: [],
+    instagram_imports: [],
   };
 }
 
@@ -126,6 +127,7 @@ function migrateLegacyDb(rawObj: Record<string, unknown>): {
     publishing_history: attachWorkspaceId(ensureArray("publishing_history")) as ViralMotionDatabase["publishing_history"],
     automation_settings: attachWorkspaceId(ensureArray("automation_settings")) as ViralMotionDatabase["automation_settings"],
     video_transformations: attachWorkspaceId(ensureArray("video_transformations")) as ViralMotionDatabase["video_transformations"],
+    instagram_imports: attachWorkspaceId(ensureArray("instagram_imports")) as NonNullable<ViralMotionDatabase["instagram_imports"]>,
   };
 
   return { db, changed };

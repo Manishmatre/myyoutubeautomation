@@ -4,7 +4,6 @@ const DEFAULT_SERVER_URL = "https://myyoutube.arionextech.in";
 const statusBadge = document.getElementById("statusBadge");
 const refreshConnBtn = document.getElementById("refreshConnBtn");
 const serverUrlInput = document.getElementById("serverUrl");
-const serverSettingsDetails = document.getElementById("serverSettingsDetails");
 
 // Tabs
 const tabSchedulerBtn = document.getElementById("tabSchedulerBtn");
@@ -28,7 +27,9 @@ const submitBtnText = document.getElementById("submitBtnText");
 const pageTitle = document.getElementById("pageTitle");
 const pageUrl = document.getElementById("pageUrl");
 const rescanBtn = document.getElementById("rescanBtn");
+const scrollMoreBtn = document.getElementById("scrollMoreBtn");
 const selectAllCheckbox = document.getElementById("selectAllCheckbox");
+const selectAllLabel = document.getElementById("selectAllLabel");
 const selectedCountText = document.getElementById("selectedCountText");
 const videoListContainer = document.getElementById("videoListContainer");
 const bulkDownloadBtn = document.getElementById("bulkDownloadBtn");
@@ -40,6 +41,7 @@ const resultBox = document.getElementById("resultBox");
 // State
 let discoveredVideos = [];
 let selectedVideoIndices = new Set();
+let importedUrlsSet = new Set();
 let activeTab = null;
 
 // ---------------- 1. INITIALIZATION ----------------
@@ -48,20 +50,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   tabSchedulerBtn.addEventListener("click", () => switchTab("scheduler"));
   tabGrabberBtn.addEventListener("click", () => switchTab("grabber"));
 
-  // Load saved preferences
+  // Load preferences
   const stored = await chrome.storage.local.get(["serverUrl", "lastChannelKey", "lastGapHours"]);
   if (stored.serverUrl) serverUrlInput.value = stored.serverUrl;
   if (stored.lastGapHours) gapHoursSelect.value = stored.lastGapHours;
 
-  // Server URL change listener
   serverUrlInput.addEventListener("change", async () => {
     const cleanUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
     serverUrlInput.value = cleanUrl;
     await chrome.storage.local.set({ serverUrl: cleanUrl });
-    await fetchChannels();
+    await fetchChannelsAndHistory();
   });
 
-  refreshConnBtn.addEventListener("click", () => void fetchChannels());
+  refreshConnBtn.addEventListener("click", () => void fetchChannelsAndHistory());
+  rescanBtn.addEventListener("click", () => void scanWebpageVideos(false));
+  if (scrollMoreBtn) {
+    scrollMoreBtn.addEventListener("click", () => void scanWebpageVideos(true));
+  }
 
   // Detect Active Tab
   try {
@@ -82,14 +87,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       // Automatically scan active tab for videos in background
-      void scanWebpageVideos();
+      void scanWebpageVideos(false);
     }
   } catch (err) {
     console.debug("Error querying active tab:", err);
   }
 
   // Connect to Studio Server
-  await fetchChannels();
+  await fetchChannelsAndHistory();
 });
 
 function switchTab(tabName) {
@@ -103,12 +108,12 @@ function switchTab(tabName) {
     tabSchedulerBtn.classList.remove("active");
     tabGrabber.classList.add("active");
     tabScheduler.classList.remove("active");
-    if (discoveredVideos.length === 0) void scanWebpageVideos();
+    if (discoveredVideos.length === 0) void scanWebpageVideos(false);
   }
 }
 
-// ---------------- 2. STUDIO SERVER & CHANNELS ----------------
-async function fetchChannels() {
+// ---------------- 2. STUDIO SERVER & CHANNELS & HISTORY ----------------
+async function fetchChannelsAndHistory() {
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
   statusBadge.textContent = "Connecting...";
   statusBadge.className = "status-badge";
@@ -116,31 +121,38 @@ async function fetchChannels() {
   channelCountPill.textContent = "--";
 
   try {
-    // Read session cookie if available
     let sessionCookie = null;
     try {
       sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
-    } catch {
-      // cookies permission fallback
-    }
+    } catch {}
 
     const headers = { "Content-Type": "application/json" };
-    if (sessionCookie && sessionCookie.value) {
+    if (sessionCookie?.value) {
       headers["Authorization"] = `Bearer ${sessionCookie.value}`;
     }
 
-    const res = await fetch(`${serverUrl}/api/channels`, {
-      method: "GET",
-      headers,
-      credentials: "include",
-    });
+    // 1. Fetch connected channels
+    const [chanRes, importedRes] = await Promise.all([
+      fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include" }),
+      fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers, credentials: "include" }).catch(() => null),
+    ]);
 
-    if (!res.ok) {
-      throw new Error(`Server returned HTTP ${res.status}`);
+    if (!chanRes.ok) {
+      throw new Error(`Server returned HTTP ${chanRes.status}`);
     }
 
-    const channels = await res.json();
+    const channels = await chanRes.json();
     const list = Array.isArray(channels) ? channels : [];
+
+    // Parse already-imported URLs set for deduplication
+    if (importedRes && importedRes.ok) {
+      try {
+        const arr = await importedRes.json();
+        if (Array.isArray(arr)) {
+          importedUrlsSet = new Set(arr.map((u) => String(u).toLowerCase().trim()));
+        }
+      } catch {}
+    }
 
     if (list.length === 0) {
       statusBadge.textContent = "Online (No Channels)";
@@ -154,7 +166,7 @@ async function fetchChannels() {
     statusBadge.textContent = "Online";
     statusBadge.className = "status-badge connected";
     channelCountPill.textContent = `${list.length} channel${list.length > 1 ? "s" : ""}`;
-    channelHint.textContent = `Connected to Studio on ${new URL(serverUrl).host}`;
+    channelHint.textContent = `Connected to Studio (${importedUrlsSet.size} videos tracked in history)`;
 
     channelSelect.innerHTML = list
       .map((c) => `<option value="${c.channelKey}">${c.channelTitle} (${c.connected ? "Authorized" : "Configured"})</option>`)
@@ -164,6 +176,9 @@ async function fetchChannels() {
     if (stored.lastChannelKey && list.some((c) => c.channelKey === stored.lastChannelKey)) {
       channelSelect.value = stored.lastChannelKey;
     }
+
+    // If videos were already scanned, re-render to reflect deduplication status
+    if (discoveredVideos.length > 0) renderVideoList();
   } catch (err) {
     statusBadge.textContent = "Offline";
     statusBadge.className = "status-badge disconnected";
@@ -180,7 +195,7 @@ scheduleForm.addEventListener("submit", async (e) => {
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
   const channelKey = channelSelect.value;
   const inputVal = instaInput.value.trim();
-  const maxVideos = Number(videoCountSelect.value) || 6;
+  const maxVideos = Number(videoCountSelect.value) || 50;
   const gapHours = Number(gapHoursSelect.value) || 3;
 
   if (!channelKey) {
@@ -196,7 +211,7 @@ scheduleForm.addEventListener("submit", async (e) => {
 
   submitBtn.disabled = true;
   submitBtnText.textContent = "Downloading & Scheduling...";
-  showResult("Server is fetching videos server-to-server and scheduling with 3-hour gaps...", "loading");
+  showResult("Server is importing videos, generating titles & captions, and scheduling with 3-hour gaps...", "loading");
 
   try {
     let sessionCookie = null;
@@ -207,11 +222,33 @@ scheduleForm.addEventListener("submit", async (e) => {
     const headers = { "Content-Type": "application/json" };
     if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
+    // If user is currently looking at this Instagram profile in their active tab,
+    // use client-extracted videos directly (100% success rate, bypasses any Instagram blocks!)
+    let payloadItems = undefined;
+    const isInstagramProfile = activeTab?.url && (activeTab.url.includes("instagram.com/") || inputVal.startsWith("@"));
+
+    if (isInstagramProfile && discoveredVideos.length > 0) {
+      // Pick unscheduled videos from current page up to maxVideos
+      const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+      const toSend = candidateList.slice(0, maxVideos);
+      if (toSend.length > 0) {
+        payloadItems = toSend.map((v) => ({
+          url: v.url,
+          caption: v.caption,
+          thumbnail: v.thumbnail,
+          shortcode: v.shortcode,
+          postUrl: v.postUrl,
+          handle: v.handle || inputVal.replace(/^@/, ""),
+        }));
+      }
+    }
+
     const isUrl = inputVal.startsWith("http");
     const payload = {
       channelKey,
       handle: isUrl ? undefined : inputVal,
       urls: isUrl ? [inputVal] : undefined,
+      items: payloadItems,
       intervalMinutes: Math.round(gapHours * 60),
       startMode: "now",
       maxVideos,
@@ -229,8 +266,12 @@ scheduleForm.addEventListener("submit", async (e) => {
       throw new Error(data.error || "Failed to schedule videos.");
     }
 
+    // Refresh history
+    void fetchChannelsAndHistory();
+
+    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
     showResult(
-      `🎉 <strong>Success!</strong> ${data.importedCount} video(s) scheduled to your channel with ${gapHours}h gap!<br>` +
+      `🎉 <strong>Success!</strong> ${data.importedCount} new video(s) scheduled to your channel with a ${gapHours}h gap!${skippedMsg}<br><br>` +
       `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
       "success"
     );
@@ -243,29 +284,52 @@ scheduleForm.addEventListener("submit", async (e) => {
 });
 
 // ---------------- 4. TAB 2: WEB VIDEO GRABBER ----------------
-rescanBtn.addEventListener("click", () => void scanWebpageVideos());
-
-async function scanWebpageVideos() {
+async function scanWebpageVideos(scrollDown = false) {
   if (!activeTab || !activeTab.id) return;
-  videoListContainer.innerHTML = `<div class="empty-state">Scanning active page for video streams &amp; downloads...</div>`;
+  if (!scrollDown) {
+    videoListContainer.innerHTML = `<div class="empty-state">Scanning active page for all video streams &amp; reels...</div>`;
+  }
 
   try {
-    // Try sending message to content script
+    const msgType = scrollDown ? "SCROLL_AND_HARVEST" : "SCAN_VIDEOS";
     let response;
     try {
-      response = await chrome.tabs.sendMessage(activeTab.id, { type: "SCAN_VIDEOS" });
+      response = await chrome.tabs.sendMessage(activeTab.id, { type: msgType });
     } catch {
-      // If content script was not injected yet, inject dynamically
       await chrome.scripting.executeScript({
         target: { tabId: activeTab.id },
         files: ["content.js"],
       });
-      response = await chrome.tabs.sendMessage(activeTab.id, { type: "SCAN_VIDEOS" });
+      response = await chrome.tabs.sendMessage(activeTab.id, { type: msgType });
     }
 
     if (response && Array.isArray(response.videos) && response.videos.length > 0) {
       discoveredVideos = response.videos;
-      selectedVideoIndices = new Set(discoveredVideos.map((_, i) => i)); // select all by default
+
+      // Mark deduplication status
+      discoveredVideos.forEach((vid) => {
+        const sc = (vid.shortcode || "").toLowerCase().trim();
+        const pu = (vid.postUrl || "").toLowerCase().trim();
+        const u = (vid.url || "").toLowerCase().trim();
+
+        vid.isAlreadyImported =
+          (sc && importedUrlsSet.has(sc)) ||
+          (pu && importedUrlsSet.has(pu)) ||
+          importedUrlsSet.has(u);
+      });
+
+      // By default, select all unimported videos
+      selectedVideoIndices = new Set(
+        discoveredVideos
+          .map((v, i) => (!v.isAlreadyImported ? i : -1))
+          .filter((i) => i >= 0)
+      );
+
+      // If all are already imported, select all
+      if (selectedVideoIndices.size === 0) {
+        selectedVideoIndices = new Set(discoveredVideos.map((_, i) => i));
+      }
+
       grabberCountBadge.textContent = String(discoveredVideos.length);
       renderVideoList();
     } else {
@@ -275,7 +339,7 @@ async function scanWebpageVideos() {
       videoListContainer.innerHTML = `
         <div class="empty-state">
           No video elements found directly on this webpage.<br>
-          <span style="font-size:11px; color:#64748b;">Tip: Open a specific Reel or video post and click Rescan.</span>
+          <span style="font-size:11px; color:#64748b;">Tip: Open an Instagram profile, Reel, or video post and click Rescan.</span>
         </div>`;
       updateSelectionUI();
     }
@@ -283,7 +347,7 @@ async function scanWebpageVideos() {
     videoListContainer.innerHTML = `
       <div class="empty-state">
         Unable to scan this page (${err.message}).<br>
-        <span style="font-size:11px; color:#64748b;">Chrome internal pages cannot be scanned.</span>
+        <span style="font-size:11px; color:#64748b;">Internal browser pages cannot be scanned.</span>
       </div>`;
     grabberCountBadge.textContent = "0";
     updateSelectionUI();
@@ -302,14 +366,19 @@ function renderVideoList() {
       ? `<img src="${vid.thumbnail}" class="video-card-thumb" alt="Thumbnail" />`
       : `<div class="video-card-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:16px;">🎬</div>`;
 
+    const statusPill = vid.isAlreadyImported
+      ? `<span style="font-size:10px; color:#10b981; background:rgba(16,185,129,0.15); padding:1px 6px; border-radius:6px; font-weight:600; border:1px solid rgba(16,185,129,0.3);">✅ Already Scheduled</span>`
+      : `<span style="font-size:10px; color:#a78bfa; background:rgba(167,139,250,0.12); padding:1px 6px; border-radius:6px; font-weight:500;">New Reel</span>`;
+
     card.innerHTML = `
       <input type="checkbox" data-idx="${idx}" ${isChecked ? "checked" : ""} />
       ${thumbHtml}
       <div class="video-card-info">
-        <div class="video-card-title" title="${vid.title}">${vid.title}</div>
+        <div class="video-card-title" title="${vid.caption || vid.title}">${vid.title}</div>
         <div class="video-card-meta">
-          <span>${vid.duration ? `⏱️ ${vid.duration}` : "Video stream"}</span>
-          <a href="${vid.url}" target="_blank" class="video-card-link">Preview ↗</a>
+          ${statusPill}
+          <span>${vid.duration ? `⏱️ ${vid.duration}` : "Video"}</span>
+          <a href="${vid.postUrl || vid.url}" target="_blank" class="video-card-link">View ↗</a>
         </div>
       </div>
     `;
@@ -334,9 +403,17 @@ function renderVideoList() {
 
 function updateSelectionUI() {
   const count = selectedVideoIndices.size;
+  const unimportedCount = discoveredVideos.filter((v) => !v.isAlreadyImported).length;
   selectedCountText.textContent = `${count} of ${discoveredVideos.length} selected`;
+
   selectAllCheckbox.checked = count > 0 && count === discoveredVideos.length;
   selectAllCheckbox.indeterminate = count > 0 && count < discoveredVideos.length;
+
+  if (selectAllLabel) {
+    selectAllLabel.textContent = unimportedCount < discoveredVideos.length
+      ? `Select All New (${unimportedCount})`
+      : "Select All Videos";
+  }
 
   bulkDownloadBtn.disabled = count === 0;
   bulkScheduleBtn.disabled = count === 0;
@@ -344,7 +421,11 @@ function updateSelectionUI() {
 
 selectAllCheckbox.addEventListener("change", (e) => {
   if (e.target.checked) {
-    selectedVideoIndices = new Set(discoveredVideos.map((_, i) => i));
+    // Select all unimported first, or all if none
+    const unimportedIndices = discoveredVideos
+      .map((v, i) => (!v.isAlreadyImported ? i : -1))
+      .filter((i) => i >= 0);
+    selectedVideoIndices = new Set(unimportedIndices.length > 0 ? unimportedIndices : discoveredVideos.map((_, i) => i));
   } else {
     selectedVideoIndices.clear();
   }
@@ -358,13 +439,14 @@ bulkDownloadBtn.addEventListener("click", async () => {
   if (selected.length === 0) return;
 
   bulkDownloadBtn.disabled = true;
-  showResult(`Starting download of ${selected.length} video(s) to your PC...`, "loading");
+  showResult(`Starting bulk download of ${selected.length} video(s) to PC...`, "loading");
 
   let successCount = 0;
   for (let i = 0; i < selected.length; i++) {
     const vid = selected[i];
     try {
-      const filename = `ViralMotion_${Date.now()}_${i + 1}.mp4`;
+      const sanitized = (vid.title || "video").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+      const filename = `ViralMotion_${sanitized}_${i + 1}.mp4`;
       await chrome.downloads.download({
         url: vid.url,
         filename: `ViralMotion_Videos/${filename}`,
@@ -376,7 +458,7 @@ bulkDownloadBtn.addEventListener("click", async () => {
     }
   }
 
-  showResult(`📥 Downloaded ${successCount} of ${selected.length} video(s) to your Downloads/ViralMotion_Videos folder!`, "success");
+  showResult(`📥 Downloaded ${successCount} of ${selected.length} video(s) to Downloads/ViralMotion_Videos folder!`, "success");
   bulkDownloadBtn.disabled = false;
 });
 
@@ -396,7 +478,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
   }
 
   bulkScheduleBtn.disabled = true;
-  showResult(`Sending ${selected.length} video(s) to Studio for staggered scheduling...`, "loading");
+  showResult(`Sending ${selected.length} video(s) with captions to Studio for 3-hour staggered scheduling...`, "loading");
 
   try {
     let sessionCookie = null;
@@ -413,7 +495,14 @@ bulkScheduleBtn.addEventListener("click", async () => {
       credentials: "include",
       body: JSON.stringify({
         channelKey,
-        urls: selected.map((v) => v.url),
+        items: selected.map((v) => ({
+          url: v.url,
+          caption: v.caption,
+          thumbnail: v.thumbnail,
+          shortcode: v.shortcode,
+          postUrl: v.postUrl,
+          handle: v.handle,
+        })),
         intervalMinutes: Math.round(gapHours * 60),
         startMode: "now",
         maxVideos: selected.length,
@@ -425,8 +514,11 @@ bulkScheduleBtn.addEventListener("click", async () => {
       throw new Error(data.error || "Failed to schedule selected videos.");
     }
 
+    void fetchChannelsAndHistory();
+
+    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
     showResult(
-      `🎉 <strong>Success!</strong> ${data.importedCount} selected video(s) scheduled to your channel with ${gapHours}h gap!<br>` +
+      `🎉 <strong>Success!</strong> ${data.importedCount} video(s) scheduled to YouTube with a ${gapHours}h gap!${skippedMsg}<br><br>` +
       `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
       "success"
     );

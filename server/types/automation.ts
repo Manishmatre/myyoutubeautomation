@@ -522,6 +522,20 @@ export type VideoTransformationDoc = {
   readonly updatedAt: string;
 };
 
+export type InstagramImportDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly handle: string;
+  readonly postUrl: string;
+  readonly shortcode?: string;
+  readonly title: string;
+  readonly caption: string;
+  readonly projectId: string;
+  readonly channelKey: string;
+  readonly scheduledPublishAt?: string;
+  readonly importedAt: string;
+};
+
 export type ViralMotionDatabase = {
   users: UserDoc[];
   workspaces: WorkspaceDoc[];
@@ -541,4 +555,5 @@ export type ViralMotionDatabase = {
   publishing_history: PublishingHistoryDoc[];
   automation_settings: AutomationSettingsDoc[];
   video_transformations?: VideoTransformationDoc[];
+  instagram_imports?: InstagramImportDoc[];
 };

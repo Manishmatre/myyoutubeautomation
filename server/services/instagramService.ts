@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { readDb, updateDb } from "../db/store";
-import type { VideoProjectDoc, RenderedVideoDoc } from "../types/automation";
+import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
 import { enqueuePublishingJob, processPublishingJob } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
 
@@ -12,6 +12,9 @@ export interface InstagramImportItem {
   readonly url: string;
   readonly caption?: string;
   readonly thumbnail?: string;
+  readonly shortcode?: string;
+  readonly postUrl?: string;
+  readonly handle?: string;
 }
 
 export interface InstagramImportInput {
@@ -19,6 +22,7 @@ export interface InstagramImportInput {
   readonly channelKey: string;
   readonly handle?: string;
   readonly urls?: readonly string[];
+  readonly items?: readonly InstagramImportItem[];
   readonly intervalMinutes?: number;
   readonly startMode?: "now" | "custom";
   readonly startDate?: string;
@@ -29,11 +33,12 @@ export interface InstagramImportInput {
 export interface InstagramImportResult {
   readonly success: boolean;
   readonly importedCount: number;
+  readonly skippedCount: number;
   readonly projects: readonly VideoProjectDoc[];
   readonly error?: string;
 }
 
-function cleanHandle(input: string): string {
+export function cleanHandle(input: string): string {
   let cleaned = input.trim();
   cleaned = cleaned.replace(/^https?:\/\/(www\.)?instagram\.com\//i, "");
   cleaned = cleaned.replace(/^@/, "");
@@ -41,47 +46,57 @@ function cleanHandle(input: string): string {
   return cleaned;
 }
 
+export function extractShortcode(url: string): string | null {
+  const match = url.match(/instagram\.com\/(?:reel|p|tv)\/([a-zA-Z0-9_-]+)/i);
+  return match ? match[1] : null;
+}
+
 function downloadFileToDisk(url: string, destination: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const parsedUrl = new URL(url);
     const client = parsedUrl.protocol === "http:" ? http : https;
-    const request = client.get(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept: "*/*",
+    const request = client.get(
+      url,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Accept: "*/*",
+        },
       },
-    }, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        downloadFileToDisk(res.headers.location, destination).then(resolve).catch(reject);
-        return;
-      }
-      if (res.statusCode !== 200) {
-        reject(new Error(`Failed to download video stream, HTTP status: ${res.statusCode}`));
-        return;
-      }
-      const fileStream = fs.createWriteStream(destination);
-      res.pipe(fileStream);
-      fileStream.on("finish", () => {
-        fileStream.close(() => {
-          try {
-            const size = fs.statSync(destination).size;
-            resolve(size);
-          } catch (e) {
-            reject(e);
-          }
+      (res) => {
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          downloadFileToDisk(res.headers.location, destination).then(resolve).catch(reject);
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(`Failed to download video stream, HTTP status: ${res.statusCode}`));
+          return;
+        }
+        const fileStream = fs.createWriteStream(destination);
+        res.pipe(fileStream);
+        fileStream.on("finish", () => {
+          fileStream.close(() => {
+            try {
+              const size = fs.statSync(destination).size;
+              resolve(size);
+            } catch (e) {
+              reject(e);
+            }
+          });
         });
-      });
-      fileStream.on("error", (err) => {
-        fs.unlink(destination, () => {});
-        reject(err);
-      });
-    });
+        fileStream.on("error", (err) => {
+          fs.unlink(destination, () => {});
+          reject(err);
+        });
+      },
+    );
 
     request.on("error", (err) => {
       fs.unlink(destination, () => {});
       reject(err);
     });
-    request.setTimeout(60_000, () => {
+    request.setTimeout(90_000, () => {
       request.destroy();
       reject(new Error("Video download timed out"));
     });
@@ -89,27 +104,88 @@ function downloadFileToDisk(url: string, destination: string): Promise<number> {
 }
 
 /**
+ * Resolves video media and caption directly from Instagram's public embed endpoint.
+ * Works even when cloud servers are blocked from the standard API.
+ */
+async function resolveReelFromEmbed(shortcode: string): Promise<InstagramImportItem | null> {
+  try {
+    const embedUrl = `https://www.instagram.com/p/${encodeURIComponent(shortcode)}/embed/captioned/`;
+    const res = await fetch(embedUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+    });
+
+    if (!res.ok) return null;
+    const html = await res.text();
+
+    // Extract video URL (handles unicode escaped forward slashes & ampersands)
+    let videoUrl: string | null = null;
+    const vMatch = html.match(/"video_url":"([^"]+)"/) || html.match(/<video[^>]+src="([^"]+)"/);
+    if (vMatch && vMatch[1]) {
+      videoUrl = vMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+    }
+
+    // Extract poster / thumbnail
+    let thumbnail: string | undefined;
+    const tMatch = html.match(/"display_url":"([^"]+)"/) || html.match(/<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"/);
+    if (tMatch && tMatch[1]) {
+      thumbnail = tMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+    }
+
+    // Extract caption text
+    let caption: string | undefined;
+    const cMatch = html.match(/class="Caption"[^>]*>([\s\S]*?)<\/div>/i) || html.match(/"caption":"([^"]+)"/);
+    if (cMatch && cMatch[1]) {
+      caption = cMatch[1]
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\\n/g, "\n")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .trim();
+    }
+
+    if (videoUrl) {
+      return {
+        url: videoUrl,
+        caption: caption || `Instagram Reel #${shortcode}`,
+        thumbnail,
+        shortcode,
+        postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+      };
+    }
+  } catch (err) {
+    console.warn(`[Instagram] Embed resolve error for ${shortcode}:`, err instanceof Error ? err.message : err);
+  }
+  return null;
+}
+
+/**
  * Resolves Instagram Reels for a given handle or URLs.
  */
-export async function resolveInstagramReels(handle: string, maxCount = 8): Promise<InstagramImportItem[]> {
+export async function resolveInstagramReels(handle: string, maxCount = 20): Promise<InstagramImportItem[]> {
   const username = cleanHandle(handle);
   if (!username) return [];
 
   const items: InstagramImportItem[] = [];
 
-  // Attempt 1: Fetch from Instagram public web profile info
+  // Attempt 1: Instagram public web profile info API
   try {
     const profileUrl = `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`;
     const res = await fetch(profileUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "X-IG-App-ID": "936619743392459",
-        "Accept": "*/*",
+        Accept: "*/*",
       },
     });
 
     if (res.ok) {
-      const data = await res.json() as {
+      const data = (await res.json()) as {
         data?: {
           user?: {
             edge_owner_to_timeline_media?: {
@@ -131,23 +207,36 @@ export async function resolveInstagramReels(handle: string, maxCount = 8): Promi
       for (const edge of edges) {
         const node = edge.node;
         if (!node?.is_video) continue;
-        const videoUrl = node.video_url;
         const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${username}`;
-        if (videoUrl) {
+        const shortcode = node.shortcode;
+        const postUrl = shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined;
+
+        if (node.video_url) {
           items.push({
-            url: videoUrl,
+            url: node.video_url,
             caption,
             thumbnail: node.display_url,
+            shortcode,
+            postUrl,
+            handle: username,
           });
-          if (items.length >= maxCount) break;
-        } else if (node.shortcode) {
-          items.push({
-            url: `https://www.instagram.com/reel/${node.shortcode}/`,
-            caption,
-            thumbnail: node.display_url,
-          });
-          if (items.length >= maxCount) break;
+        } else if (shortcode) {
+          // If video_url is omitted, resolve via public embed
+          const resolved = await resolveReelFromEmbed(shortcode);
+          if (resolved) {
+            items.push({ ...resolved, handle: username });
+          } else {
+            items.push({
+              url: `https://www.instagram.com/reel/${shortcode}/`,
+              caption,
+              thumbnail: node.display_url,
+              shortcode,
+              postUrl,
+              handle: username,
+            });
+          }
         }
+        if (items.length >= maxCount) break;
       }
     }
   } catch (err) {
@@ -158,7 +247,71 @@ export async function resolveInstagramReels(handle: string, maxCount = 8): Promi
 }
 
 /**
- * Main import controller: downloads videos, creates projects, schedules with 3-hour gap, and sends to YouTube.
+ * Returns all imported video records for a workspace.
+ */
+export function getInstagramImportHistory(workspaceId: string): {
+  sources: Array<{
+    handle: string;
+    totalImported: number;
+    channelKey: string;
+    lastImportAt: string;
+    videos: InstagramImportDoc[];
+  }>;
+  totalImports: number;
+} {
+  const db = readDb();
+  const records = (db.instagram_imports ?? []).filter((r) => r.workspaceId === workspaceId);
+
+  const groups: Record<string, InstagramImportDoc[]> = {};
+  for (const rec of records) {
+    const key = rec.handle.toLowerCase();
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(rec);
+  }
+
+  const sources = Object.entries(groups).map(([handle, vids]) => {
+    vids.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+    return {
+      handle: `@${handle}`,
+      totalImported: vids.length,
+      channelKey: vids[0]?.channelKey ?? "",
+      lastImportAt: vids[0]?.importedAt ?? "",
+      videos: vids,
+    };
+  });
+
+  sources.sort((a, b) => b.lastImportAt.localeCompare(a.lastImportAt));
+
+  return {
+    sources,
+    totalImports: records.length,
+  };
+}
+
+/**
+ * Returns a Set of imported URLs, shortcodes, and links to avoid duplicates.
+ */
+export function getImportedUrlsSet(workspaceId: string): Set<string> {
+  const db = readDb();
+  const set = new Set<string>();
+
+  for (const r of db.instagram_imports ?? []) {
+    if (r.workspaceId !== workspaceId) continue;
+    if (r.postUrl) set.add(r.postUrl.toLowerCase().trim());
+    if (r.shortcode) set.add(r.shortcode.toLowerCase().trim());
+  }
+
+  for (const p of db.video_projects) {
+    if (p.workspaceId !== workspaceId) continue;
+    if (p.hook) set.add(p.hook.toLowerCase().trim());
+    if (p.topic) set.add(p.topic.toLowerCase().trim());
+  }
+
+  return set;
+}
+
+/**
+ * Main import controller: downloads videos, deduplicates, enhances metadata, schedules with 3h gap, and sends to YouTube.
  */
 export async function importInstagramVideos(input: InstagramImportInput): Promise<InstagramImportResult> {
   const {
@@ -166,11 +319,12 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     channelKey,
     handle,
     urls = [],
-    intervalMinutes = 180, // 3 hours default gap!
+    items = [],
+    intervalMinutes = 180, // default 3 hours!
     startMode = "now",
     startDate,
     timeIst = "18:00",
-    maxVideos = 12,
+    maxVideos = 50,
   } = input;
 
   const db = readDb();
@@ -181,24 +335,34 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     throw new Error("Connect the selected YouTube channel before importing and scheduling videos.");
   }
 
-  // 1. Gather candidate video URLs
+  const importedSet = getImportedUrlsSet(workspaceId);
+
+  // 1. Gather all candidates
   const candidates: InstagramImportItem[] = [];
+
+  // Items passed from extension or client
+  for (const it of items) {
+    candidates.push(it);
+  }
 
   // Direct URLs provided
   for (const rawUrl of urls) {
     const trimmed = rawUrl.trim();
     if (!trimmed) continue;
+    const shortcode = extractShortcode(trimmed);
     candidates.push({
       url: trimmed,
       caption: `Reel import`,
+      shortcode: shortcode || undefined,
+      postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : trimmed,
     });
   }
 
-  // If a handle is provided, fetch public reels
+  // If handle provided, resolve reels
   if (handle && handle.trim()) {
     const fetched = await resolveInstagramReels(handle.trim(), maxVideos);
     for (const item of fetched) {
-      if (!candidates.some((c) => c.url === item.url)) {
+      if (!candidates.some((c) => c.url === item.url || (c.shortcode && c.shortcode === item.shortcode))) {
         candidates.push(item);
       }
     }
@@ -207,9 +371,40 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
   if (candidates.length === 0) {
     throw new Error(
       handle
-        ? `No public videos found for Instagram handle @${cleanHandle(handle)}. You can also paste direct Reel or MP4 download links directly into the field below!`
-        : "Provide an Instagram handle or at least one video/reel link to import."
+        ? `No public videos found for Instagram handle @${cleanHandle(handle)}. Use our Chrome Extension on the Instagram profile to 1-click import all reels with 100% success rate!`
+        : "Provide an Instagram handle, paste Reel links, or use the Chrome Extension to select videos."
     );
+  }
+
+  // 2. Filter out already-imported videos (Deduplication!)
+  const unimportedCandidates: InstagramImportItem[] = [];
+  let skippedCount = 0;
+
+  for (const cand of candidates) {
+    const candUrl = cand.url.toLowerCase().trim();
+    const candPostUrl = (cand.postUrl || "").toLowerCase().trim();
+    const candShortcode = (cand.shortcode || "").toLowerCase().trim();
+
+    const isDuplicate =
+      (candPostUrl && importedSet.has(candPostUrl)) ||
+      (candShortcode && importedSet.has(candShortcode)) ||
+      importedSet.has(candUrl);
+
+    if (isDuplicate) {
+      skippedCount++;
+    } else {
+      unimportedCandidates.push(cand);
+    }
+  }
+
+  if (unimportedCandidates.length === 0) {
+    return {
+      success: true,
+      importedCount: 0,
+      skippedCount,
+      projects: [],
+      error: `All ${skippedCount} videos from this profile have already been imported and scheduled! No duplicates added.`,
+    };
   }
 
   const uploadRoot = path.resolve(process.cwd(), "data", "uploads", workspaceId);
@@ -217,6 +412,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
   const createdProjects: VideoProjectDoc[] = [];
   const createdVideos: Array<{ projectId: string; videoId: string }> = [];
+  const createdRecords: InstagramImportDoc[] = [];
 
   // Determine starting publish time
   let firstPublishAt: Date;
@@ -228,46 +424,84 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     firstPublishAt = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
   }
 
-  for (const [index, item] of candidates.slice(0, maxVideos).entries()) {
+  for (const [index, item] of unimportedCandidates.slice(0, maxVideos).entries()) {
+    let downloadUrl = item.url;
+
+    // If candidate URL is a reel link rather than direct video stream, resolve via embed first
+    if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && item.shortcode) {
+      const resolved = await resolveReelFromEmbed(item.shortcode);
+      if (resolved?.url) downloadUrl = resolved.url;
+    }
+
     const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
     const videoId = `vid_${crypto.randomUUID().slice(0, 8)}`;
     const storedPath = path.join(uploadRoot, `${projectId}.mp4`);
 
     try {
-      // Download video directly to disk
-      const bytes = await downloadFileToDisk(item.url, storedPath);
+      const bytes = await downloadFileToDisk(downloadUrl, storedPath);
       const fileSizeMb = Number((bytes / (1024 * 1024)).toFixed(2));
 
-      // Build clean title and metadata
-      const rawCaption = item.caption || `Viral Reel #${index + 1}`;
-      const titleCandidate = rawCaption
-        .replace(/[#@][\w_]+/g, "")
-        .replace(/[^\w\s-]/g, " ")
+      // --- HIGH-CTR TITLE & DESCRIPTION GENERATION ---
+      const rawCaption = (item.caption || "").trim();
+
+      // Clean title: Remove hashtags and mentions, keep all Unicode letters (Hindi, English, etc.)
+      let cleanTitle = rawCaption
+        .replace(/#[^\s#]+/gu, "")
+        .replace(/@[^\s@]+/gu, "")
+        .replace(/[\r\n]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-      const title = (titleCandidate.slice(0, 80) || `Viral Instagram Reel #${index + 1}`).trim();
-      const tags = [...new Set(rawCaption.match(/#([\w_]+)/g)?.map((t) => t.slice(1)) || ["viral", "reels", "shorts"])].slice(0, 12);
+
+      // Extract first punchy hook sentence (max 80 chars)
+      const firstSentence = cleanTitle.split(/[.!?|]/)[0]?.trim() || cleanTitle;
+      cleanTitle = (firstSentence.slice(0, 80) || `Viral Reel #${index + 1}`).trim();
+      const fullTitle = `${cleanTitle} #Shorts`.slice(0, 100);
+
+      // Extract SEO Tags from caption hashtags (supports Unicode)
+      const hashtagMatches = (rawCaption.match(/#([^\s#,.]+)/gu) || [])
+        .map((t) => t.replace(/^#/, "").trim())
+        .filter((t) => t.length > 1 && t.length < 30);
+      const tags = [...new Set([...hashtagMatches, "Shorts", "Viral", "Trending", "Reels"])].slice(0, 15);
+
+      // Formatted YouTube Description
+      const sourceHandle = cleanHandle(item.handle || handle || "Instagram");
+      const description = [
+        cleanTitle,
+        "",
+        rawCaption ? `📝 ${rawCaption}` : "",
+        "",
+        "----------------------------------------",
+        `Original Video Credit: @${sourceHandle}`,
+        item.postUrl ? `Watch original: ${item.postUrl}` : "",
+        "",
+        tags.map((t) => `#${t}`).join(" "),
+      ]
+        .filter((line) => line !== null && line !== undefined)
+        .join("\n")
+        .slice(0, 5000);
+
       const nowIso = new Date().toISOString();
+      const scheduledPublishAt = new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000).toISOString();
 
       const project: VideoProjectDoc = {
         _id: projectId,
         workspaceId,
-        title: `${title} #Shorts`.slice(0, 100),
-        topic: title,
+        title: fullTitle,
+        topic: cleanTitle,
         niche: "entertainment",
         format: "short",
         compositionId: "UploadedVideo",
         channelKey,
-        hook: title,
+        hook: cleanTitle,
         script: rawCaption,
         scenes: [],
         seo: {
-          title: `${title} #Shorts`.slice(0, 100),
-          description: `${title}\n\nOriginal Reel: ${item.caption || ""}\n\n#Shorts #Reels #Viral`,
+          title: fullTitle,
+          description,
           tags,
           categoryId: "24", // Entertainment
           privacyStatus: "private",
-          publishAtIso: null,
+          publishAtIso: scheduledPublishAt,
         },
         status: "queued",
         createdAt: nowIso,
@@ -282,26 +516,43 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
         mp4Path: storedPath,
         mp4Url: `/api/auto-publisher/media/${projectId}`,
         thumbnailPath: null,
-        thumbnailUrl: null,
+        thumbnailUrl: item.thumbnail || null,
         fileSizeMb,
-        durationSec: 45, // default estimated reel duration
+        durationSec: 45,
         resolution: "1080x1920",
         fps: 30,
         renderedAt: nowIso,
       };
 
+      const record: InstagramImportDoc = {
+        _id: `rec_${crypto.randomUUID().slice(0, 10)}`,
+        workspaceId,
+        handle: sourceHandle,
+        postUrl: item.postUrl || item.url,
+        shortcode: item.shortcode,
+        title: fullTitle,
+        caption: rawCaption,
+        projectId,
+        channelKey,
+        scheduledPublishAt,
+        importedAt: nowIso,
+      };
+
       createdProjects.push(project);
       createdVideos.push({ projectId, videoId });
+      createdRecords.push(record);
 
       updateDb((draft) => {
         draft.video_projects.unshift(project);
         draft.rendered_videos.unshift(video);
+        draft.instagram_imports = draft.instagram_imports || [];
+        draft.instagram_imports.unshift(record);
       });
 
-      // Generate representative thumbnail in background
+      // Background thumbnail rendering
       void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
     } catch (downloadErr) {
-      console.warn(`[Instagram] Failed to import video ${item.url}:`, downloadErr instanceof Error ? downloadErr.message : downloadErr);
+      console.warn(`[Instagram] Failed to import ${item.url}:`, downloadErr instanceof Error ? downloadErr.message : downloadErr);
       if (fs.existsSync(storedPath)) {
         try {
           fs.unlinkSync(storedPath);
@@ -313,10 +564,12 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
   }
 
   if (createdProjects.length === 0) {
-    throw new Error("Could not download any videos from the provided Instagram source. Verify the link is accessible or try entering direct video download URLs.");
+    throw new Error(
+      `Could not download videos from the provided source. ${skippedCount > 0 ? `${skippedCount} videos were already imported previously.` : ""}`
+    );
   }
 
-  // Activate fully automatic scheduler on the workspace
+  // Activate fully automatic scheduler
   updateDb((draft) => {
     const idx = draft.automation_settings.findIndex((s) => s.workspaceId === workspaceId);
     if (idx >= 0) {
@@ -329,7 +582,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     }
   });
 
-  // Enqueue publishing jobs with the 3-hour staggered interval
+  // Enqueue publishing jobs with staggered schedule
   const createdJobs = createdVideos.map((item, index) => {
     const publishAt = new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000).toISOString();
     return enqueuePublishingJob({
@@ -341,7 +594,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     });
   });
 
-  // Trigger background upload to YouTube with publishAt schedule
+  // Background YouTube upload
   void (async () => {
     for (const job of createdJobs) {
       try {
@@ -355,6 +608,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
   return {
     success: true,
     importedCount: createdProjects.length,
+    skippedCount,
     projects: createdProjects,
   };
 }

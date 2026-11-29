@@ -63,7 +63,7 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
-import { importInstagramVideos } from "./services/instagramService";
+import { getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos } from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -999,6 +999,8 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
     socialAccounts: (db.social_accounts || []).filter((account) => account.workspaceId === wsId).map((account) => ({ _id: account._id, workspaceId: account.workspaceId, platform: account.platform, accountId: account.accountId, accountName: account.accountName, username: account.username, parentPageId: account.parentPageId, oauthEmail: account.oauthEmail, tokenExpiresAt: account.tokenExpiresAt, createdAt: account.createdAt, updatedAt: account.updatedAt })),
     socialPublishingJobs: (db.social_publishing_jobs || []).filter((job) => job.workspaceId === wsId),
     automationRuns: (db.daily_automation_runs || []).filter((run) => run.workspaceId === wsId).slice(0, 60),
+    instagramImports: (db.instagram_imports || []).filter((item) => item.workspaceId === wsId),
+    instagramHistory: getInstagramImportHistory(wsId),
   });
 });
 
@@ -1854,11 +1856,24 @@ app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authenti
   });
 });
 
+app.get("/api/instagram/history", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = readDb();
+  const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
+  res.json(getInstagramImportHistory(wsId));
+});
+
+app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = readDb();
+  const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
+  const set = getImportedUrlsSet(wsId);
+  res.json(Array.from(set));
+});
+
 app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
     const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
-    const { handle, urls, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos } = req.body ?? {};
+    const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos } = req.body ?? {};
 
     if (!channelKey) {
       res.status(400).json({ error: "Select a target YouTube channel for scheduling." });
@@ -1870,11 +1885,12 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
       channelKey: String(channelKey),
       handle: typeof handle === "string" ? handle : undefined,
       urls: Array.isArray(urls) ? urls.map(String) : typeof urls === "string" ? urls.split("\n").map((u) => u.trim()).filter(Boolean) : undefined,
+      items: Array.isArray(items) ? items : undefined,
       intervalMinutes: Number(intervalMinutes) || 180,
       startMode: startMode === "custom" ? "custom" : "now",
       startDate: typeof startDate === "string" ? startDate : undefined,
       timeIst: typeof timeIst === "string" ? timeIst : undefined,
-      maxVideos: Math.min(24, Math.max(1, Number(maxVideos) || 8)),
+      maxVideos: Math.min(100, Math.max(1, Number(maxVideos) || 50)),
     });
 
     res.status(201).json(result);
