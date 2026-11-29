@@ -1,12 +1,15 @@
 services:
   viralmotionstudio:
     build: .
-    container_name: viralmotionstudio-saas
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      # The app always listens on 5000 inside this container. Choose an unused
+      # localhost-only host port after inspecting the VPS before deployment.
+      PORT: "5000"
     ports:
-      - "5000:5000"
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_HOST_PORT:-5100}:5000"
     volumes:
       - ./data:/app/data
       - ./out:/app/out

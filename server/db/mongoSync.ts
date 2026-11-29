@@ -19,6 +19,9 @@ export async function syncDbToMongo(db: ViralMotionDatabase): Promise<void> {
       { name: "vms_rendered_videos", items: db.rendered_videos },
       { name: "vms_youtube_channels", items: db.youtube_channels },
       { name: "vms_youtube_tokens", items: db.youtube_tokens },
+      { name: "vms_social_accounts", items: db.social_accounts || [] },
+      { name: "vms_social_publishing_jobs", items: db.social_publishing_jobs || [] },
+      { name: "vms_daily_automation_runs", items: db.daily_automation_runs || [] },
       { name: "vms_channel_schedules", items: db.channel_schedules },
       { name: "vms_publishing_jobs", items: db.publishing_jobs },
       { name: "vms_publishing_history", items: db.publishing_history },
@@ -66,6 +69,9 @@ export async function hydrateFromMongo(
       const rendered_videos = await mongo.collection("vms_rendered_videos").find().toArray();
       const youtube_channels = await mongo.collection("vms_youtube_channels").find().toArray();
       const youtube_tokens = await mongo.collection("vms_youtube_tokens").find().toArray();
+      const social_accounts = await mongo.collection("vms_social_accounts").find().toArray();
+      const social_publishing_jobs = await mongo.collection("vms_social_publishing_jobs").find().toArray();
+      const daily_automation_runs = await mongo.collection("vms_daily_automation_runs").find().toArray();
       const channel_schedules = await mongo.collection("vms_channel_schedules").find().toArray();
       const publishing_jobs = await mongo.collection("vms_publishing_jobs").find().toArray();
       const publishing_history = await mongo.collection("vms_publishing_history").find().toArray();
@@ -82,6 +88,9 @@ export async function hydrateFromMongo(
         rendered_videos: (rendered_videos as unknown) as ViralMotionDatabase["rendered_videos"],
         youtube_channels: (youtube_channels as unknown) as ViralMotionDatabase["youtube_channels"],
         youtube_tokens: (youtube_tokens as unknown) as ViralMotionDatabase["youtube_tokens"],
+        social_accounts: (social_accounts as unknown) as NonNullable<ViralMotionDatabase["social_accounts"]>,
+        social_publishing_jobs: (social_publishing_jobs as unknown) as NonNullable<ViralMotionDatabase["social_publishing_jobs"]>,
+        daily_automation_runs: (daily_automation_runs as unknown) as NonNullable<ViralMotionDatabase["daily_automation_runs"]>,
         channel_schedules: (channel_schedules as unknown) as ViralMotionDatabase["channel_schedules"],
         publishing_jobs: (publishing_jobs as unknown) as ViralMotionDatabase["publishing_jobs"],
         publishing_history: (publishing_history as unknown) as ViralMotionDatabase["publishing_history"],

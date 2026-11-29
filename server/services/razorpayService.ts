@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import Razorpay from "razorpay";
 
-const keyId = process.env.RAZORPAY_KEY_ID || "rzp_test_S6GKiQ11vD62CF";
-const keySecret = process.env.RAZORPAY_KEY_SECRET || "X5Qab40z5wiSPgy3k51mqZoN";
+const keyId = process.env.RAZORPAY_KEY_ID || "";
+const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
 
 let rzpInstance: Razorpay | null = null;
 try {

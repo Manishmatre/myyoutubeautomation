@@ -27,6 +27,7 @@ export const GeographySingaporeSchema = z.object({
   gdpPerCapita: z.number().min(1000).max(250000),
   accentColor: z.string(),
   muted: z.boolean(),
+  bgmSrc: z.string().optional(),
 });
 
 export type GeographySingaporeProps = z.infer<typeof GeographySingaporeSchema>;
@@ -179,6 +180,7 @@ export const GeographySingaporeAnomaly: React.FC<GeographySingaporeProps> = ({
   gdpPerCapita,
   accentColor,
   muted,
+  bgmSrc,
 }) => {
   const theme = { ...TEMPLATE_PRESETS["geography-explained"], accent: accentColor };
 
@@ -255,7 +257,7 @@ export const GeographySingaporeAnomaly: React.FC<GeographySingaporeProps> = ({
       theme={theme}
       scenes={scenes}
       sfxCues={GEO_SFX}
-      bgmSrc={MANIFEST.bgmSrc}
+      bgmSrc={bgmSrc ?? MANIFEST.bgmSrc}
       bgmVolume={0.14}
       muted={muted}
       showProgressBar

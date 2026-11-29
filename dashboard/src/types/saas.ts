@@ -2,6 +2,7 @@ import type {
   AutomationSettingsDoc,
   BillingInvoiceDoc,
   ChannelScheduleDoc,
+  DailyAutomationRunDoc,
   CreditPackDefinition,
   CreditTransactionDoc,
   PlanDefinition,
@@ -47,6 +48,7 @@ export type AuthMeResponse =
   | {
       authenticated: true;
       user: SafeUser;
+      platformOwner?: boolean;
       workspace: WorkspaceDoc;
       plan: PlanDefinition;
       workspaces: WorkspaceDoc[];
@@ -57,10 +59,14 @@ export type AuthMeResponse =
       creditPacks: CreditPackDefinition[];
     };
 
-export type ChannelWithToken = YoutubeChannelDoc & { hasToken: boolean };
+export type ChannelWithToken = YoutubeChannelDoc & { hasToken: boolean; hasAnalyticsScope: boolean; hasChannelManageScope: boolean };
+export type SocialAccountView = { _id: string; workspaceId: string; platform: "facebook" | "instagram"; accountId: string; accountName: string; username: string | null; parentPageId: string | null; oauthEmail: string | null; tokenExpiresAt: string | null; createdAt: string; updatedAt: string };
+export type SocialJobView = { _id: string; workspaceId: string; accountId: string; platform: "facebook" | "instagram"; videoId: string; title: string; caption: string; publishAt: string; status: "scheduled" | "publishing" | "published" | "failed"; remotePostId: string | null; postUrl: string | null; lastError: string | null; createdAt: string; updatedAt: string };
 
 export type StudioState = {
   oauthConfigured: boolean;
+  metaConfigured: boolean;
+  dailyAutomationConfigured: boolean;
   stripeConfigured: boolean;
   appDomain: string;
   workspace: WorkspaceDoc;
@@ -72,6 +78,9 @@ export type StudioState = {
   renderedVideos: RenderedVideoDoc[];
   jobs: PublishingJobDoc[];
   history: PublishingHistoryDoc[];
+  socialAccounts: SocialAccountView[];
+  socialPublishingJobs: SocialJobView[];
+  automationRuns: DailyAutomationRunDoc[];
 };
 
 export type BillingOverview = {

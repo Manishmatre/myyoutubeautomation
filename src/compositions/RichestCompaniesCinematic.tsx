@@ -28,6 +28,7 @@ export const RichestCompaniesSchema = z.object({
   combinedTrillions: z.number().min(1).max(100),
   accentColor: z.string(),
   muted: z.boolean(),
+  bgmSrc: z.string().optional(),
 });
 
 export type RichestCompaniesProps = z.infer<typeof RichestCompaniesSchema>;
@@ -175,6 +176,7 @@ export const RichestCompaniesCinematic: React.FC<RichestCompaniesProps> = ({
   combinedTrillions,
   accentColor,
   muted,
+  bgmSrc,
 }) => {
   const baseTheme = TEMPLATE_PRESETS["business-stories"];
   const theme = { ...baseTheme, accent: accentColor };
@@ -290,7 +292,7 @@ export const RichestCompaniesCinematic: React.FC<RichestCompaniesProps> = ({
       theme={theme}
       scenes={scenes}
       sfxCues={SFX_CUES}
-      bgmSrc={MANIFEST.bgmSrc}
+      bgmSrc={bgmSrc ?? MANIFEST.bgmSrc}
       bgmVolume={0.14}
       muted={muted}
       showProgressBar

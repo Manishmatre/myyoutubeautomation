@@ -19,31 +19,17 @@ export function isStripeConfigured(): boolean {
 }
 
 export function assertChannelSlotAvailable(workspaceId: string): void {
-  const db = readDb();
-  const ws = db.workspaces.find((w) => w._id === workspaceId);
-  if (!ws) throw new Error("Workspace not found");
-  const count = db.youtube_channels.filter(
-    (c) => c.workspaceId === workspaceId,
-  ).length;
-  if (count >= ws.channelsLimit) {
-    throw new Error(
-      `Your ${getPlanDefinition(ws.planId).name} plan allows up to ${ws.channelsLimit} channel(s). Upgrade your plan in Billing & Plans to connect more channels.`,
-    );
-  }
+  if (!readDb().workspaces.some((ws) => ws._id === workspaceId)) throw new Error("Workspace not found");
 }
 
 export function assertFormatAllowed(
   workspaceId: string,
   format: VideoFormat,
 ): void {
-  const db = readDb();
-  const ws = db.workspaces.find((w) => w._id === workspaceId);
-  if (!ws) throw new Error("Workspace not found");
-  const plan = getPlanDefinition(ws.planId);
-  if (!plan.allowedFormats.includes(format)) {
-    throw new Error(
-      `Long-form (16:9) rendering requires Creator Pro or Agency Scale. Upgrade in Billing & Plans.`,
-    );
+  const workspace = readDb().workspaces.find((ws) => ws._id === workspaceId);
+  if (!workspace) throw new Error("Workspace not found");
+  if (!getPlanDefinition(workspace.planId).allowedFormats.includes(format)) {
+    throw new Error(`${getPlanDefinition(workspace.planId).name} does not allow ${format} video renders.`);
   }
 }
 
@@ -53,42 +39,24 @@ export function consumeRenderCredits(
   referenceId: string,
 ): number {
   const cost = getRenderCreditCost(format);
-  let remaining = 0;
-
+  let deducted = 0;
   updateDb((db) => {
-    const idx = db.workspaces.findIndex((w) => w._id === workspaceId);
-    if (idx < 0) throw new Error("Workspace not found");
-    const ws = db.workspaces[idx];
-    if (ws.creditsBalance < cost) {
-      throw new Error(
-        `Insufficient render credits (need ${cost}, available ${ws.creditsBalance}). Upgrade your plan or top up credits in Billing & Plans.`,
-      );
+    const index = db.workspaces.findIndex((ws) => ws._id === workspaceId);
+    if (index < 0) throw new Error("Workspace not found");
+    const related = db.credit_transactions.filter((transaction) => transaction.workspaceId === workspaceId && transaction.referenceId === referenceId);
+    const latest = related[0];
+    if (latest?.reason.startsWith("Render credit debit")) {
+      return;
     }
-    remaining = ws.creditsBalance - cost;
-    const nowIso = new Date().toISOString();
-    db.workspaces[idx] = {
-      ...ws,
-      creditsBalance: remaining,
-      updatedAt: nowIso,
-    };
-    db.credit_transactions.unshift({
-      _id: `tx_${crypto.randomUUID().slice(0, 8)}`,
-      workspaceId,
-      amount: -cost,
-      balanceAfter: remaining,
-      reason: `Remotion ${format === "long-form" ? "Long-form 16:9" : "Shorts 9:16"} MP4 render`,
-      referenceId,
-      createdAt: nowIso,
-    });
+    const workspace = db.workspaces[index];
+    if (workspace.creditsBalance < cost) throw new Error(`Insufficient render credits. This ${format} video needs ${cost} credit${cost === 1 ? "" : "s"}; ${workspace.creditsBalance} available.`);
+    const balanceAfter = workspace.creditsBalance - cost;
+    const now = new Date().toISOString();
+    db.workspaces[index] = { ...workspace, creditsBalance: balanceAfter, updatedAt: now };
+    db.credit_transactions.unshift({ _id: `tx_${crypto.randomUUID().slice(0, 8)}`, workspaceId, amount: -cost, balanceAfter, reason: `Render credit debit (${format})`, referenceId, createdAt: now });
+    deducted = cost;
   });
-
-  if (remaining <= 3) {
-    void dispatchWorkspaceWebhook(workspaceId, "credits.low", {
-      creditsBalance: remaining,
-    });
-  }
-
-  return cost;
+  return deducted;
 }
 
 export function refundRenderCredits(

@@ -28,6 +28,7 @@ export const AiAgentsHudSchema = z.object({
   automationPercent: z.number().min(10).max(100),
   accentColor: z.string(),
   muted: z.boolean(),
+  bgmSrc: z.string().optional(),
 });
 
 export type AiAgentsHudProps = z.infer<typeof AiAgentsHudSchema>;
@@ -237,6 +238,7 @@ export const AiAgentsHudTech: React.FC<AiAgentsHudProps> = ({
   automationPercent,
   accentColor,
   muted,
+  bgmSrc,
 }) => {
   const baseTheme = TEMPLATE_PRESETS["ai-technology"];
   const theme = { ...baseTheme, accent: accentColor };
@@ -280,7 +282,7 @@ export const AiAgentsHudTech: React.FC<AiAgentsHudProps> = ({
       theme={theme}
       scenes={scenes}
       sfxCues={AI_SFX_CUES}
-      bgmSrc={MANIFEST.bgmSrc}
+      bgmSrc={bgmSrc ?? MANIFEST.bgmSrc}
       bgmVolume={0.14}
       muted={muted}
       showProgressBar

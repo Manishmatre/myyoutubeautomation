@@ -5,130 +5,95 @@ type GenerateIdeaInput = {
   readonly workspaceId: string;
   readonly niche: string;
   readonly topic?: string;
+  readonly title?: string;
   readonly format: VideoFormat;
   readonly channelKey: string;
-};
-
-const NICHE_TOPIC_BANK: Record<
-  string,
-  readonly {
-    readonly topic: string;
-    readonly hook: string;
-    readonly tags: readonly string[];
-    readonly compositionShort: string;
-    readonly compositionLong: string;
-  }[]
-> = {
-  "Business stories": [
-    {
-      topic: "How NVIDIA Became a $3.3 Trillion AI Monopoly",
-      hook: "One decision in 2006 turned a gaming chip maker into the backbone of global AI.",
-      tags: ["nvidia", "business story", "ai chips", "tech monopoly", "finance"],
-      compositionShort: "RichestCompaniesCinematic",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-    {
-      topic: "Why Costco Makes Money Without Selling Products at a Markup",
-      hook: "Costco barely profits on what it sells — its real business is hidden in plain sight.",
-      tags: ["costco", "business model", "retail", "economics", "strategy"],
-      compositionShort: "RichestCompaniesCinematic",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-  ],
-  "Billionaires & money": [
-    {
-      topic: "How Compounding Built 90% of Warren Buffett's Wealth After Age 65",
-      hook: "Time, not stock picking, created nearly all of Warren Buffett's net worth.",
-      tags: ["warren buffett", "compounding", "billionaires", "investing", "wealth"],
-      compositionShort: "TemplatePlayground",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-    {
-      topic: "Why Sovereign Wealth Funds Quietly Own Half of Modern Tech",
-      hook: "Behind the world's biggest startups sits trillions in state-backed capital.",
-      tags: ["wealth", "finance", "sovereign funds", "capital", "economics"],
-      compositionShort: "RichestCompaniesCinematic",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-  ],
-  "AI & technology": [
-    {
-      topic: "Why AI Agents Will Replace Traditional Apps",
-      hook: "Traditional apps are dying because AI agents don't need buttons or menus.",
-      tags: ["ai", "ai agents", "automation", "software", "tech 2026"],
-      compositionShort: "AiAgentsHudTech",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-    {
-      topic: "The Hidden Bottleneck Inside Every Data Center",
-      hook: "AI isn't limited by code anymore — it's limited by copper, transformers, and power.",
-      tags: ["ai infrastructure", "energy", "chips", "technology", "future"],
-      compositionShort: "AiAgentsHudTech",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-  ],
-  "Geography explained": [
-    {
-      topic: "How One Tiny Island Out-Earned Empires",
-      hook: "Zero oil, zero farmland — how Singapore turned geography into an economic moat.",
-      tags: ["singapore", "geography", "trade routes", "economics", "history"],
-      compositionShort: "GeographySingaporeAnomaly",
-      compositionLong: "RichestCompaniesLongForm",
-    },
-  ],
+  readonly musicTrack?: "cinematic-tension.wav" | "cyber-pulse.wav" | "atlas-minimal.wav";
+  readonly visualCategory?: string;
+  readonly voice?: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
 };
 
 export function generateAiVideoProject({
   workspaceId,
   niche,
   topic,
+  title,
   format,
   channelKey,
+  voice = "en-US-AriaNeural",
 }: GenerateIdeaInput): VideoProjectDoc {
-  const bank = NICHE_TOPIC_BANK[niche] ?? NICHE_TOPIC_BANK["Business stories"];
-  const picked = bank[Math.floor(Math.random() * bank.length)];
-  const finalTopic = topic?.trim() ? topic.trim() : picked.topic;
+  const storyBrief = topic?.trim() ?? "";
+  if (storyBrief.length < 20) throw new Error("Enter a story brief with at least 20 characters.");
+  const detected = detectStoryCategory(storyBrief, niche);
+  const finalTopic = storyBrief.split(/\r?\n/)[0].trim().slice(0, 120) || storyBrief.slice(0, 120);
   const isShort = format === "short";
-  const compositionId = isShort
-    ? picked.compositionShort
-    : picked.compositionLong;
+  const compositionId = isShort ? "TemplatePlayground" : "TemplatePlaygroundLong";
 
-  const titleSuffix = isShort ? " #Shorts" : " — Full Documentary";
-  const seoTitle = `${finalTopic}${titleSuffix}`.slice(0, 98);
+  const titleSuffix = isShort ? " #Shorts" : " — Documentary";
+  const finalTitle = title?.trim() || finalTopic.replace(/[#*_`]/g, "").slice(0, 90);
+  const seoTitle = `${finalTitle}${titleSuffix}`.slice(0, 98);
   const nowIso = new Date().toISOString();
   const id = `proj_${crypto.randomUUID().slice(0, 8)}`;
 
   return {
     _id: id,
     workspaceId,
-    title: finalTopic,
+    title: finalTitle,
     topic: finalTopic,
-    niche,
+    niche: detected.niche,
     format,
+    musicTrack: detected.musicTrack,
+    visualCategory: detected.category,
+    voice,
     compositionId,
     channelKey,
-    hook: picked.hook,
-    script: `${picked.hook} In this breakdown, we trace the numbers, global map footprint, and turning points behind ${finalTopic}.`,
-    scenes: isShort
-      ? [
-          { id: "hook", label: "3D Visual Hook", visualDirection: "3D hero stage + kinetic headline + stat card", durationSec: 6 },
-          { id: "data", label: "Data & Map Proof", visualDirection: "Animated map flyover + market chart", durationSec: 12 },
-          { id: "insight", label: "Turning Point Duel", visualDirection: "Split comparison cards + sparkline", durationSec: 10 },
-          { id: "outro", label: "Cinematic CTA", visualDirection: "3D camera pullback + comment prompt", durationSec: 5 },
-        ]
-      : [
-          { id: "intro", label: "Widescreen 3D Cold Open", visualDirection: "16:9 3D skyline + documentary thesis", durationSec: 15 },
-          { id: "context", label: "Global Map & Ranked Comparison", visualDirection: "Dual-pane map + market cap bars", durationSec: 25 },
-        ],
+    hook: storyBrief.slice(0, 180),
+    script: storyBrief,
+    scenes: makeStoryScenes(storyBrief),
     seo: {
       title: seoTitle,
-      description: `${picked.hook}\n\nDeep dive on ${finalTopic} — produced automatically with ViralMotionStudio (Remotion + AI Motion Graphics).\n\n#${niche.replace(/[^a-zA-Z0-9]/g, "")} #MotionDesign #ViralMotionStudio`,
-      tags: [...picked.tags, format === "short" ? "shorts" : "documentary"],
-      categoryId: niche === "AI & technology" ? "28" : "27",
+      description: `${storyBrief.slice(0, 4700)}\n\n#${detected.niche.replace(/[^a-zA-Z0-9]/g, "")} #MotionDesign`,
+      tags: [...extractStoryTags(storyBrief), format === "short" ? "shorts" : "documentary"],
+      categoryId: detected.niche === "AI & technology" ? "28" : "27",
       privacyStatus: "private",
       publishAtIso: null,
     },
     status: "draft",
     createdAt: nowIso,
   };
+}
+
+function extractStoryTags(story: string): string[] {
+  const stopWords = new Set(["about", "after", "again", "because", "before", "could", "first", "from", "have", "into", "more", "other", "their", "there", "these", "thing", "this", "those", "through", "under", "what", "when", "where", "which", "while", "with", "would"]);
+  const counts = new Map<string, number>();
+  for (const word of story.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []) {
+    if (!stopWords.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([word]) => word);
+}
+
+function detectStoryCategory(story: string, fallbackNiche: string): { niche: string; category: string; musicTrack: "cinematic-tension.wav" | "cyber-pulse.wav" | "atlas-minimal.wav" } {
+  const text = story.toLowerCase();
+  if (/\b(map|country|city|island|border|ocean|river|continent|shipping|trade route|geograph)\b/.test(text)) return { niche: "Geography explained", category: "geography-explained", musicTrack: "atlas-minimal.wav" };
+  if (/\b(ai|artificial intelligence|software|robot|chip|data center|technology|algorithm)\b/.test(text)) return { niche: "AI & technology", category: "ai-technology", musicTrack: "cyber-pulse.wav" };
+  if (/\b(stock|invest|money|wealth|billion|market|finance|company|business|profit|revenue)\b/.test(text)) return { niche: /invest|stock|finance|money/.test(text) ? "Financial education" : "Business stories", category: /invest|stock|finance|money/.test(text) ? "financial-education" : "business-stories", musicTrack: "cinematic-tension.wav" };
+  if (/\b(brain|psychology|memory|behavior|emotion|habit)\b/.test(text)) return { niche: "Psychology facts", category: "psychology-facts", musicTrack: "cinematic-tension.wav" };
+  if (/\b(motivation|discipline|athlete|overcame|failure|success)\b/.test(text)) return { niche: "Motivational stories", category: "motivational-stories", musicTrack: "cinematic-tension.wav" };
+  const categoryMap: Record<string, string> = { "Billionaires & money": "billionaire-facts", "Interesting facts": "interesting-facts", "Financial education": "financial-education", "Psychology facts": "psychology-facts", "Motivational stories": "motivational-stories" };
+  return { niche: fallbackNiche || "Business stories", category: categoryMap[fallbackNiche] ?? "business-stories", musicTrack: "cinematic-tension.wav" };
+}
+
+function makeStoryScenes(story: string): VideoProjectDoc["scenes"] {
+  const sentences = story.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [story];
+  const groups: string[] = [];
+  for (const sentence of sentences) {
+    const words = sentence.split(/\s+/);
+    for (let index = 0; index < words.length; index += 18) groups.push(words.slice(index, index + 18).join(" "));
+  }
+  return groups.map((text, index) => ({
+    id: `story-${index + 1}`,
+    label: `Scene ${String(index + 1).padStart(2, "0")}`,
+    visualDirection: `Story passage: ${text}`,
+    durationSec: Math.max(2, Math.round(text.split(/\s+/).length / 2.4)),
+  }));
 }

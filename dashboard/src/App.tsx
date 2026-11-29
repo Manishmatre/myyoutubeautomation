@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   CalendarClock,
+  Bot,
+  ChevronDown,
   CheckCircle2,
-  Code2,
-  Copy,
-  CreditCard,
   Download,
-  ExternalLink,
   Film,
   History,
   Image,
@@ -14,52 +12,41 @@ import {
   LogOut,
   Menu,
   MoreHorizontal,
-  PauseCircle,
-  PlayCircle,
   Plus,
+  Share2,
   Search,
-  ShieldCheck,
   Tv,
+  Trash2,
+  Upload,
   Wand2,
   X,
 } from "lucide-react";
-import { CREDIT_PACKS, getRenderCreditCost, PLANS } from "../../server/config/plans";
+import { getRenderCreditCost } from "../../server/config/plans";
 import type {
   PublishingJobDoc,
-  PublishingMode,
   RenderedVideoDoc,
   VideoProjectDoc,
   YoutubeChannelDoc,
 } from "../../server/types/automation";
-import { BillingView } from "./components/BillingView";
 import { BrandLogo } from "./components/BrandLogo";
-import { DeveloperView } from "./components/DeveloperView";
 import { StudioLoader } from "./components/StudioLoader";
 import { AuthPage } from "./components/landing/AuthPage";
-import { HomePage } from "./pages/HomePage";
-import { FeaturesPage } from "./pages/FeaturesPage";
-import { HowItWorksPage } from "./pages/HowItWorksPage";
-import { ShowcasePage } from "./pages/ShowcasePage";
-import { PricingPage } from "./pages/PricingPage";
-import { FaqPage } from "./pages/FaqPage";
-import { AboutPage } from "./pages/AboutPage";
-import { ContactPage } from "./pages/ContactPage";
-import { PortalPage } from "./pages/PortalPage";
-import {
-  formatCreditCapacity,
-  VIRAL_TEMPLATES,
-  type ViralTemplate,
-} from "./config/viralTemplates";
-import type { AuthMeResponse, DemoVideoItem, PublicShowcaseResponse, StudioState } from "./types/saas";
+import { PublishingCalendar } from "./components/PublishingCalendar";
+import { YoutubeAnalyticsDashboard } from "./components/YoutubeAnalyticsDashboard";
+import { YouTubeChannelSettings } from "./components/YouTubeChannelSettings";
+import type { AuthMeResponse, StudioState } from "./types/saas";
 
 type TabKey =
   | "overview"
   | "channels"
+  | "social"
+  | "automation"
   | "generator"
   | "library"
   | "thumbnails"
   | "seo"
   | "scheduler"
+  | "auto-publisher"
   | "history"
   | "billing"
   | "developer"
@@ -71,44 +58,130 @@ type NavItem = {
   icon: React.ReactNode;
 };
 
-function getNavGroups(role?: string): { label: string; items: NavItem[] }[] {
-  const groups: { label: string; items: NavItem[] }[] = [
-    {
-      label: "Creation Studio",
-      items: [
-        { key: "overview", label: "Studio Overview", icon: <LayoutDashboard size={16} /> },
-        { key: "generator", label: "AI Video Creator", icon: <Wand2 size={16} /> },
-        { key: "library", label: "Video Library", icon: <Film size={16} /> },
-        { key: "thumbnails", label: "Thumbnail Studio", icon: <Image size={16} /> },
-        { key: "seo", label: "SEO Metadata", icon: <Search size={16} /> },
-      ],
-    },
-    {
-      label: "YouTube & Automation",
-      items: [
-        { key: "channels", label: "Connected Channels", icon: <Tv size={16} /> },
-        { key: "scheduler", label: "Scheduler (IST)", icon: <CalendarClock size={16} /> },
-        { key: "history", label: "Publishing History", icon: <History size={16} /> },
-      ],
-    },
-    {
-      label: "Account & Scale",
-      items: [
-        { key: "billing", label: "Billing & Credits", icon: <CreditCard size={16} /> },
-        { key: "developer", label: "API & Live Domain", icon: <Code2 size={16} /> },
-      ],
-    },
-  ];
+type RenderProgress = {
+  projectId: string;
+  status: "rendering" | "complete" | "failed";
+  phase: string;
+  progress: number;
+  error?: string;
+};
 
-  if (role === "owner") {
-    groups[2].items.push({
-      key: "portal",
-      label: "Platform Portal",
-      icon: <ShieldCheck size={16} />,
+type ProjectSeoDraft = {
+  title: string;
+  description: string;
+  tags: string;
+  privacyStatus: "private" | "unlisted" | "public";
+  publishAt: string;
+};
+
+type DailyAutomationDraft = {
+  enabled: boolean;
+  prompt: string;
+  timeIst: string;
+  format: "short" | "long-form";
+  leadTimeMinutes: number;
+  socialAccountIds: string[];
+  voice: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
+};
+
+function toLocalDateTimeValue(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
+async function makeVideoThumbnail(file: File): Promise<{ thumbnail: File | null; analysisFrames: File[]; durationSec: number; width: number; height: number } | null> {
+  const objectUrl = URL.createObjectURL(file);
+  let durationSec = 0;
+  let width = 0;
+  let height = 0;
+  try {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.preload = "auto";
+    video.src = objectUrl;
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => {
+        durationSec = Number.isFinite(video.duration) ? video.duration : 0;
+        width = video.videoWidth;
+        height = video.videoHeight;
+        resolve();
+      };
+      video.onerror = () => reject(new Error("This browser could not decode the video preview."));
     });
+    const canvas = document.createElement("canvas");
+    canvas.width = 1280;
+    canvas.height = 720;
+    const context = canvas.getContext("2d");
+    if (!context || !video.videoWidth || !video.videoHeight) return { thumbnail: null, analysisFrames: [], durationSec, width, height };
+    const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+    const drawWidth = video.videoWidth * scale;
+    const drawHeight = video.videoHeight * scale;
+    const analysisFrames: File[] = [];
+    for (const [frameIndex, point] of [0.08, 0.5, 0.92].entries()) {
+      if (durationSec > 0) {
+        const seekTime = Math.min(Math.max(0, durationSec - 0.05), Math.max(0.05, durationSec * point));
+        if (Math.abs(video.currentTime - seekTime) > 0.03) {
+          await new Promise<void>((resolve) => {
+            video.onseeked = () => resolve();
+            video.onerror = () => resolve();
+            video.currentTime = seekTime;
+          });
+        }
+      }
+      context.drawImage(video, (canvas.width - drawWidth) / 2, (canvas.height - drawHeight) / 2, drawWidth, drawHeight);
+      const frameBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
+      if (frameBlob) analysisFrames.push(new File([frameBlob], `${file.name.replace(/\.[^.]+$/, "")}-analysis-${frameIndex + 1}.jpg`, { type: "image/jpeg" }));
+    }
+    if (durationSec > 0) {
+      await new Promise<void>((resolve) => { video.onseeked = () => resolve(); video.currentTime = Math.min(Math.max(0, durationSec - 0.05), Math.max(0.05, durationSec * 0.08)); });
+    }
+    context.drawImage(video, (canvas.width - drawWidth) / 2, (canvas.height - drawHeight) / 2, drawWidth, drawHeight);
+    const shade = context.createLinearGradient(0, 240, 0, 720);
+    shade.addColorStop(0, "rgba(4, 7, 18, 0.02)");
+    shade.addColorStop(1, "rgba(4, 7, 18, 0.92)");
+    context.fillStyle = shade;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#22D3EE";
+    context.font = "700 23px Arial";
+    context.fillText("VIDEO UPLOAD", 72, 570);
+    context.font = "800 54px Arial";
+    const rawTitle = file.name.replace(/\.[^.]+$/, "").replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
+    const words = rawTitle.split(" ");
+    const lines: string[] = [];
+    let line = "";
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (context.measureText(candidate).width > 1120 && line) { lines.push(line); line = word; }
+      else line = candidate;
+    }
+    if (line) lines.push(line);
+    context.fillStyle = "#FFFFFF";
+    context.font = "800 54px Arial";
+    lines.slice(-2).forEach((titleLine, index) => context.fillText(titleLine, 72, 632 + index * 60, 1120));
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) return null;
+    return { thumbnail: new File([blob], `${file.name.replace(/\.[^.]+$/, "")}-thumbnail.jpg`, { type: "image/jpeg" }), analysisFrames, durationSec, width, height };
+  } catch {
+    return durationSec || width || height ? { thumbnail: null, analysisFrames: [], durationSec, width, height } : null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
+}
 
-  return groups;
+function getNavGroups(role?: string, platformOwner = false): { label: string; items: NavItem[] }[] {
+  void role;
+  void platformOwner;
+  return [{ label: "Publishing workspace", items: [
+    { key: "overview", label: "Dashboard", icon: <LayoutDashboard size={16} /> },
+    { key: "auto-publisher", label: "Upload videos", icon: <Upload size={16} /> },
+    { key: "scheduler", label: "Publishing calendar", icon: <CalendarClock size={16} /> },
+    { key: "library", label: "Video library", icon: <Film size={16} /> },
+    { key: "channels", label: "YouTube channels", icon: <Tv size={16} /> },
+    { key: "social", label: "Meta publishing", icon: <Share2 size={16} /> },
+    { key: "automation", label: "Daily AI automation", icon: <Bot size={16} /> },
+    { key: "history", label: "Published videos", icon: <History size={16} /> },
+  ] }];
 }
 
 function getChannelDisplay(
@@ -149,36 +222,89 @@ export const App: React.FC = () => {
     oauthConfigured: true,
     stripeConfigured: false,
     appDomain: "viralmotionstudio.toolio.tech",
-    plans: Object.values(PLANS),
-    creditPacks: [...CREDIT_PACKS],
+    plans: [],
+    creditPacks: [],
   });
   const [authChecked, setAuthChecked] = useState(false);
   const [state, setState] = useState<StudioState | null>(null);
   const [tab, setTab] = useState<TabKey>("overview");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [expandedScriptProjectId, setExpandedScriptProjectId] = useState<string | null>(null);
+  const [scriptDraftByProject, setScriptDraftByProject] = useState<Record<string, string>>({});
   const [activeSceneByProject, setActiveSceneByProject] = useState<Record<string, number>>({});
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [socialNotice, setSocialNotice] = useState<string | null>(null);
+  const [retryRenderProjectId, setRetryRenderProjectId] = useState<string | null>(null);
+  const [activeWorkflowProjectId, setActiveWorkflowProjectId] = useState<string | null>(null);
+  const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
+  const [projectSeoDrafts, setProjectSeoDrafts] = useState<Record<string, ProjectSeoDraft>>({});
+  const [automationDrafts, setAutomationDrafts] = useState<Record<string, DailyAutomationDraft>>({});
 
   // AI Idea Generator form
-  const [niche, setNiche] = useState("Business stories");
   const [topic, setTopic] = useState("");
   const [format, setFormat] = useState<"short" | "long-form">("short");
   const [channelKey, setChannelKey] = useState("channel_A");
-
-  // Add channel form
-  const [newChannelTitle, setNewChannelTitle] = useState("");
-  const [newChannelNiche, setNewChannelNiche] = useState("Motivational stories");
-  const [newChannelFormat, setNewChannelFormat] = useState<"short" | "long-form">("short");
-  const [newChannelTime, setNewChannelTime] = useState("18:00");
+  const [voice, setVoice] = useState<"en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural">("en-US-AriaNeural");
+  const [videoTitle, setVideoTitle] = useState("");
+  const [autoUploadFiles, setAutoUploadFiles] = useState<File[]>([]);
+  const [autoUploadMode, setAutoUploadMode] = useState<"now" | "schedule">("schedule");
+  const [autoUploadChannel, setAutoUploadChannel] = useState("");
+  const [autoUploadStartDate, setAutoUploadStartDate] = useState(() => {
+    const date = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  });
+  const [autoUploadTime, setAutoUploadTime] = useState("18:00");
+  const [autoUploadCadence, setAutoUploadCadence] = useState(1);
+  const [uploadedBatchIds, setUploadedBatchIds] = useState<string[]>([]);
+  const [libraryLayout, setLibraryLayout] = useState<"grid" | "list">("grid");
+  const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
+  const [socialAccountIds, setSocialAccountIds] = useState<string[]>([]);
+  const [socialVideoId, setSocialVideoId] = useState("");
+  const [socialTitle, setSocialTitle] = useState("");
+  const [socialCaption, setSocialCaption] = useState("");
+  const [socialPublishAt, setSocialPublishAt] = useState("");
 
   // Selected project for SEO Manager
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [seoTitle, setSeoTitle] = useState("");
   const [seoDescription, setSeoDescription] = useState("");
   const [seoTags, setSeoTags] = useState("");
+  const [seoPublishAt, setSeoPublishAt] = useState("");
+  const [seoPrivacyStatus, setSeoPrivacyStatus] = useState<"private" | "unlisted" | "public">("private");
+
+  useEffect(() => {
+    if (!state || autoUploadChannel) return;
+    const channel = state.channels.find((item) => item.connected && item.hasToken);
+    if (!channel) return;
+    setAutoUploadChannel(channel.channelKey);
+    const savedSlot = state.schedules.find((schedule) => schedule.channelKey === channel.channelKey);
+    if (savedSlot) setAutoUploadTime(savedSlot.timeIst);
+  }, [state, autoUploadChannel]);
+
+  useEffect(() => {
+    if (!state) return;
+    setAutomationDrafts((current) => {
+      let next = current;
+      for (const channel of state.channels.filter((item) => item.connected && item.hasToken)) {
+        if (current[channel.channelKey]) continue;
+        if (next === current) next = { ...current };
+        const saved = state.schedules.find((item) => item.channelKey === channel.channelKey);
+        next[channel.channelKey] = {
+          enabled: Boolean(saved?.autoGenerateEnabled),
+          prompt: saved?.automationPrompt || `${channel.niche}. Create distinct evergreen stories for this channel and avoid repeated topics.`,
+          timeIst: saved?.timeIst || "18:00",
+          format: saved?.format || channel.defaultFormat,
+          leadTimeMinutes: saved?.leadTimeMinutes || 360,
+          socialAccountIds: [...(saved?.socialAccountIds || [])],
+          voice: saved?.voice || "en-US-AriaNeural",
+        };
+      }
+      return next;
+    });
+  }, [state]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -196,65 +322,24 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const [demoVideos, setDemoVideos] = useState<DemoVideoItem[]>([]);
-  const [systemHealthy, setSystemHealthy] = useState(true);
-
-  useEffect(() => {
-    fetch("/api/public/showcase")
-      .then((res) => res.json())
-      .then((data: PublicShowcaseResponse) => {
-        if (Array.isArray(data.demoVideos)) {
-          setDemoVideos(data.demoVideos);
-        }
-      })
-      .catch(() => {});
-
-    fetch("/api/health")
-      .then((res) => res.json())
-      .then((data: { ok?: boolean }) => {
-        if (typeof data.ok === "boolean") {
-          setSystemHealthy(data.ok);
-        }
-      })
-      .catch(() => setSystemHealthy(false));
-  }, []);
-
-  // Pre-load cloned style if user clicked "Clone This Style" from landing showcase
-  useEffect(() => {
-    if (!pathname.startsWith("/dashboard") && !pathname.startsWith("/app")) return;
-    try {
-      const tplId = window.localStorage.getItem("vms_selected_template");
-      if (tplId) {
-        const found = VIRAL_TEMPLATES.find((t) => t.id === tplId);
-        if (found) {
-          setNiche(found.niche);
-          setTopic(found.prompt);
-          setFormat(found.format);
-          setTab("generator");
-        }
-        window.localStorage.removeItem("vms_selected_template");
-      }
-    } catch {
-      // Ignore storage failures
-    }
-  }, [pathname]);
-
   // Synchronize authenticated studio sub-path with tab
   useEffect(() => {
     if (pathname === "/app/projects" || pathname === "/dashboard/projects" || pathname === "/dashboard/library") {
       setTab("library");
-    } else if (
-      pathname === "/app/video-studio" ||
-      pathname === "/app/voiceovers" ||
-      pathname === "/dashboard/generator"
-    ) {
-      setTab("generator");
+    } else if (pathname === "/app/video-studio" || pathname === "/app/voiceovers" || pathname === "/dashboard/generator") {
+      setTab("auto-publisher");
     } else if (pathname === "/app/channels" || pathname === "/dashboard/channels") {
       setTab("channels");
+    } else if (pathname === "/app/social") {
+      setTab("social");
+    } else if (pathname === "/app/automation") {
+      setTab("automation");
     } else if (pathname === "/app/publishing" || pathname === "/dashboard/history") {
       setTab("history");
     } else if (pathname === "/app/scheduler" || pathname === "/dashboard/scheduler") {
       setTab("scheduler");
+    } else if (pathname === "/app/upload-queue") {
+      setTab("auto-publisher");
     } else if (pathname === "/app/settings" || pathname === "/dashboard/billing") {
       setTab("billing");
     } else if (pathname === "/app/developer" || pathname === "/dashboard/developer") {
@@ -268,16 +353,19 @@ export const App: React.FC = () => {
     setTab(nextTab);
     const pathMap: Record<TabKey, string> = {
       overview: "/app/dashboard",
-      generator: "/app/video-studio",
+      generator: "/app/upload-queue",
       library: "/app/projects",
       thumbnails: "/app/projects",
       seo: "/app/projects",
       channels: "/app/channels",
+      social: "/app/social",
+      automation: "/app/automation",
       scheduler: "/app/scheduler",
+      "auto-publisher": "/app/upload-queue",
       history: "/app/publishing",
-      billing: "/app/settings",
-      developer: "/app/settings",
-      portal: "/portal",
+      billing: "/app/dashboard",
+      developer: "/app/dashboard",
+      portal: "/app/dashboard",
     };
     const target = pathMap[nextTab] || "/app";
     if (window.location.pathname !== target) {
@@ -300,8 +388,9 @@ export const App: React.FC = () => {
     if (!res.ok) return;
     const data = (await res.json()) as StudioState;
     setState(data);
-    if (data.channels.length > 0 && !data.channels.some((c) => c.channelKey === channelKey)) {
-      setChannelKey(data.channels[0].channelKey);
+    const linkedChannels = data.channels.filter((channel) => channel.connected && channel.hasToken);
+    if (linkedChannels.length > 0 && !linkedChannels.some((c) => c.channelKey === channelKey)) {
+      setChannelKey(linkedChannels[0].channelKey);
     }
     if (!selectedProjectId && data.projects.length > 0) {
       const p = data.projects[0];
@@ -309,6 +398,8 @@ export const App: React.FC = () => {
       setSeoTitle(p.seo.title);
       setSeoDescription(p.seo.description);
       setSeoTags(p.seo.tags.join(", "));
+      setSeoPrivacyStatus(p.seo.privacyStatus);
+      setSeoPublishAt(p.seo.publishAtIso ? toLocalDateTimeValue(new Date(p.seo.publishAtIso)) : "");
     }
   }, [channelKey, selectedProjectId]);
 
@@ -320,53 +411,32 @@ export const App: React.FC = () => {
     return () => clearInterval(timer);
   }, [refresh]);
 
+  useEffect(() => {
+    if (!activeWorkflowProjectId || !auth.authenticated) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/render/${activeWorkflowProjectId}/status`, { credentials: "include" });
+        if (!response.ok) return;
+        const progress = (await response.json()) as RenderProgress;
+        if (!stopped) setRenderProgress(progress);
+      } catch {
+        // The render request remains authoritative; transient status polling failures are retried.
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 800);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [activeWorkflowProjectId, auth.authenticated]);
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     setState(null);
     await refresh();
     navigate("/");
-  }
-
-  async function updatePublishingMode(mode: PublishingMode) {
-    setErrorBanner(null);
-    setBusyMsg(`Switching publishing mode to ${mode}...`);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ publishingMode: mode }),
-      });
-      if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
-        setErrorBanner(body.error || "Unable to switch publishing mode");
-        return;
-      }
-      await refresh();
-    } finally {
-      setBusyMsg(null);
-    }
-  }
-
-  async function handleToggleSchedule(scheduleId: string, currentlyEnabled: boolean) {
-    setErrorBanner(null);
-    setBusyMsg(currentlyEnabled ? "Pausing schedule slot..." : "Enabling schedule slot...");
-    try {
-      const res = await fetch(`/api/schedules/${scheduleId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ enabled: !currentlyEnabled }),
-      });
-      if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
-        setErrorBanner(body.error || "Unable to update schedule slot");
-        return;
-      }
-      await refresh();
-    } finally {
-      setBusyMsg(null);
-    }
   }
 
   async function handleConnectChannel(chKey: string) {
@@ -381,44 +451,123 @@ export const App: React.FC = () => {
       );
       return;
     }
-    window.open(data.authUrl, "_blank", "noopener,noreferrer");
+    window.location.assign(data.authUrl);
   }
 
-  async function handleAddChannel(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newChannelTitle.trim()) return;
+  async function handleConnectMeta() {
     setErrorBanner(null);
-    setBusyMsg("Adding YouTube channel...");
+    try {
+      const response = await fetch("/api/meta/oauth/start", { credentials: "include" });
+      const body = await response.json() as { configured?: boolean; authUrl?: string; error?: string };
+      if (!response.ok || !body.configured || !body.authUrl) { setErrorBanner(body.error || "Meta OAuth is not configured on the server."); return; }
+      window.location.assign(body.authUrl);
+    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Could not start Meta authorization."); }
+  }
+
+  async function handleDisconnectMeta(accountId: string) {
+    const response = await fetch(`/api/meta/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE", credentials: "include" });
+    if (!response.ok) { setErrorBanner("Could not disconnect this account."); return; }
+    await refresh();
+  }
+
+  function getAutomationDraft(channelKey: string): DailyAutomationDraft {
+    return automationDrafts[channelKey] || { enabled: false, prompt: "", timeIst: "18:00", format: "short", leadTimeMinutes: 360, socialAccountIds: [] };
+  }
+
+  function patchAutomationDraft(channelKey: string, patch: Partial<DailyAutomationDraft>) {
+    setAutomationDrafts((drafts) => ({ ...drafts, [channelKey]: { ...getAutomationDraft(channelKey), ...patch } }));
+  }
+
+  async function saveAutomationDraft(channelKey: string): Promise<boolean> {
+    const draft = getAutomationDraft(channelKey);
+    setBusyMsg("Saving channel automation settings…");
+    setErrorBanner(null);
+    try {
+      const response = await fetch(`/api/automation/channels/${encodeURIComponent(channelKey)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({ autoGenerateEnabled: draft.enabled, automationPrompt: draft.prompt, timeIst: draft.timeIst, format: draft.format, leadTimeMinutes: draft.leadTimeMinutes, socialAccountIds: draft.socialAccountIds, voice: draft.voice }),
+      });
+      const body = await response.json() as { error?: string };
+      if (!response.ok) { setErrorBanner(body.error || "Could not save this channel's automation settings."); return false; }
+      setSocialNotice(`${state?.channels.find((item) => item.channelKey === channelKey)?.channelTitle || "Channel"} automation settings saved.`);
+      await refresh();
+      return true;
+    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Could not save this channel's automation settings."); return false; }
+    finally { setBusyMsg(null); }
+  }
+
+  async function runChannelAutomation(channelKey: string) {
+    if (!getAutomationDraft(channelKey).enabled) { setErrorBanner("Enable and save daily automation before starting a manual pipeline run."); return; }
+    if (!(await saveAutomationDraft(channelKey))) return;
+    setBusyMsg("Starting the AI writer and editor agents…");
+    setErrorBanner(null);
+    try {
+      const response = await fetch(`/api/automation/channels/${encodeURIComponent(channelKey)}/run`, { method: "POST", credentials: "include" });
+      const body = await response.json() as { error?: string; message?: string };
+      if (!response.ok) { setErrorBanner(body.error || "Could not start this channel run."); return; }
+      setSocialNotice(body.message || "AI production has started. Track each stage below.");
+      await refresh();
+    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Could not start this channel run."); }
+    finally { setBusyMsg(null); }
+  }
+
+  async function handleSocialPublish(event: React.FormEvent) {
+    event.preventDefault();
+    if (!socialAccountIds.length || !socialVideoId || !socialTitle.trim() || !socialCaption.trim()) { setErrorBanner("Choose a video and one or more connected accounts, then complete the title and caption."); return; }
+    setBusyMsg(socialPublishAt ? "Scheduling posts to selected accounts…" : "Publishing to selected accounts…");
+    setErrorBanner(null);
+    setSocialNotice(null);
+    try {
+      const response = await fetch("/api/social/publish", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ accountIds: socialAccountIds, videoId: socialVideoId, title: socialTitle, caption: socialCaption, publishAt: socialPublishAt ? new Date(socialPublishAt).toISOString() : new Date().toISOString() }) });
+      const body = await response.json() as { error?: string; errors?: string[]; message?: string; processing?: boolean };
+      if (!response.ok && response.status !== 207) { setErrorBanner(body.error || "Could not create the social post."); return; }
+      if (body.errors?.length) setErrorBanner(`Some destinations failed: ${body.errors.join(" · ")}`);
+      else setSocialNotice(body.message || (socialPublishAt ? "Posts scheduled. They will publish at the selected time." : "Publishing finished for the selected accounts."));
+      await refresh();
+    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Publishing request failed."); }
+    finally { setBusyMsg(null); }
+  }
+
+  async function handleAddChannel() {
+    setErrorBanner(null);
+    const unlinkedSlot = state?.channels.find((channel) => !channel.connected);
+    if (unlinkedSlot) {
+      await handleConnectChannel(unlinkedSlot.channelKey);
+      return;
+    }
+    setBusyMsg("Preparing secure YouTube connection...");
     try {
       const res = await fetch("/api/channels", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          channelTitle: newChannelTitle,
-          niche: newChannelNiche,
-          defaultFormat: newChannelFormat,
-          timeIst: newChannelTime,
-        }),
+        body: JSON.stringify({ channelTitle: `YouTube channel ${(state?.channels.length ?? 0) + 1}` }),
       });
-      if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
+      const body = await res.json() as { channelKey?: string; error?: string };
+      if (!res.ok || !body.channelKey) {
         setErrorBanner(body.error || "Failed to add channel");
         return;
       }
-      setNewChannelTitle("");
       await refresh();
+      await handleConnectChannel(body.channelKey);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Unable to start YouTube connection.");
     } finally {
       setBusyMsg(null);
     }
   }
 
   async function generateProject(params: {
-    niche: string;
     topic: string;
+    title: string;
     format: "short" | "long-form";
     channelKey: string;
+    voice: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
   }) {
+    if (params.topic.trim().length < 20) {
+      setErrorBanner("Add your complete story brief (at least 20 characters) before generating.");
+      return;
+    }
     setErrorBanner(null);
     setBusyMsg("Directing AI script, visual scene filmstrip & SEO package...");
     try {
@@ -433,9 +582,13 @@ export const App: React.FC = () => {
         setErrorBanner(body.error || "Generation blocked by plan quota");
         return;
       }
+      const project = (await res.json()) as VideoProjectDoc;
       setTopic("");
+      setVideoTitle("");
+      setActiveWorkflowProjectId(project._id);
+      setRenderProgress(null);
       await refresh();
-      setTab("library");
+      await handleRenderVideo(project._id);
     } finally {
       setBusyMsg(null);
     }
@@ -443,23 +596,76 @@ export const App: React.FC = () => {
 
   async function handleGenerateIdea(e: React.FormEvent) {
     e.preventDefault();
-    await generateProject({ niche, topic, format, channelKey });
+    await generateProject({ topic, title: videoTitle, format, channelKey, voice });
   }
 
-  async function handleCloneTemplate(tpl: ViralTemplate) {
-    await generateProject({
-      niche: tpl.niche,
-      topic: tpl.prompt,
-      format: tpl.format,
-      channelKey,
-    });
+  async function handleUploadAndSchedule(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorBanner(null);
+    if (!autoUploadFiles.length) {
+      setErrorBanner("Choose one or more videos to upload.");
+      return;
+    }
+    const batchFiles = [...autoUploadFiles];
+    setBusyMsg(`Preparing video 1 of ${batchFiles.length}...`);
+    try {
+      const formData = new FormData();
+      for (const [index, file] of batchFiles.entries()) {
+        setBusyMsg(`Preparing video ${index + 1} of ${batchFiles.length}...`);
+        formData.append("videos", file);
+        const details = await makeVideoThumbnail(file);
+        if (details) formData.set(`videoMeta_${index}`, JSON.stringify({ durationSec: details.durationSec, width: details.width, height: details.height }));
+        if (details?.thumbnail) formData.append("thumbnails", new File([details.thumbnail], `thumbnail-${index}.jpg`, { type: "image/jpeg" }));
+        details?.analysisFrames.forEach((frame, frameIndex) => formData.append("analysisFrames", new File([frame], `analysis-${index}-${frameIndex}.jpg`, { type: "image/jpeg" })));
+      }
+      formData.set("channelKey", autoUploadChannel);
+      formData.set("format", "short");
+      formData.set("publishMode", autoUploadMode);
+      if (autoUploadMode === "schedule") {
+        formData.set("startDate", autoUploadStartDate);
+        formData.set("timeIst", autoUploadTime);
+      }
+      formData.set("cadenceDays", String(autoUploadCadence));
+      setBusyMsg(`Uploading ${batchFiles.length} video${batchFiles.length === 1 ? "" : "s"} and reserving calendar slots...`);
+      const response = await fetch("/api/auto-publisher/upload", { method: "POST", credentials: "include", body: formData });
+      const result = await response.json() as { projects?: VideoProjectDoc[]; error?: string };
+      if (!response.ok || !result.projects) {
+        setErrorBanner(result.error || "Unable to upload and schedule these videos.");
+        return;
+      }
+      setUploadedBatchIds(result.projects.map((project) => project._id));
+      setAutoUploadFiles([]);
+      const fileInput = document.getElementById("auto-video-files") as HTMLInputElement | null;
+      if (fileInput) fileInput.value = "";
+      await refresh();
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Upload failed. Check the connection and try again.");
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   async function handleRenderVideo(projectId: string) {
     setErrorBanner(null);
+    setRetryRenderProjectId(projectId);
     setOpenMenuProjectId(null);
     setBusyMsg("Rendering 3D motion scenes, voiceover audio & HD thumbnail...");
     try {
+      const project = state?.projects.find((item) => item._id === projectId);
+      const scriptDraft = scriptDraftByProject[projectId];
+      if (project && scriptDraft !== undefined && scriptDraft.trim() !== project.script) {
+        const saveRes = await fetch(`/api/projects/${projectId}/script`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ script: scriptDraft }),
+        });
+        if (!saveRes.ok) {
+          const body = (await saveRes.json()) as { error?: string };
+          setErrorBanner(body.error || "Save the narration before rendering");
+          return;
+        }
+      }
       const res = await fetch(`/api/render/${projectId}`, {
         method: "POST",
         credentials: "include",
@@ -467,6 +673,30 @@ export const App: React.FC = () => {
       if (!res.ok) {
         const body = (await res.json()) as { error?: string };
         setErrorBanner(body.error || "Render failed");
+        return;
+      }
+      setRetryRenderProjectId(null);
+      await refresh();
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Render request failed. Please try again.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleSaveScript(projectId: string) {
+    setBusyMsg("Saving narration script...");
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/script`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ script: scriptDraftByProject[projectId] ?? "" }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        setErrorBanner(body.error || "Unable to save narration script");
         return;
       }
       await refresh();
@@ -500,24 +730,47 @@ export const App: React.FC = () => {
     setOpenMenuProjectId(null);
     setBusyMsg(`Queueing & uploading ${project.title}...`);
     try {
-      const enqueueRes = await fetch("/api/publish/enqueue", {
+      const draft = projectSeoDrafts[project._id];
+      const uploadProject = draft ? await handleSaveProjectSeo(project, draft) : project;
+      if (!uploadProject) return;
+      const existingJob = state?.jobs.find((job) => job.projectId === uploadProject._id && job.videoId === video._id && ["scheduled", "ready", "failed", "uploading", "published"].includes(job.status));
+      if (existingJob?.status === "published") { setErrorBanner("This video is already published on YouTube."); return; }
+      if (existingJob?.status === "uploading") { setErrorBanner("This video is already uploading to YouTube. Check the publishing calendar for progress."); return; }
+      let jobId = existingJob?._id;
+      if (!jobId) {
+        setBusyMsg("Preparing YouTube publish…");
+        const enqueueRes = await fetch("/api/publish/enqueue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            channelKey: uploadProject.channelKey,
+            projectId: uploadProject._id,
+            videoId: video._id,
+            publishAt: uploadProject.seo.publishAtIso ?? new Date().toISOString(),
+          }),
+        });
+        const job = (await enqueueRes.json()) as PublishingJobDoc & { error?: string };
+        if (!enqueueRes.ok || !job._id) {
+          setErrorBanner(job.error || "Unable to schedule this video");
+          return;
+        }
+        jobId = job._id;
+      }
+      setBusyMsg(uploadProject.seo.publishAtIso ? "Uploading and scheduling on YouTube…" : "Publishing publicly now… uploading to YouTube.");
+      const publishRes = await fetch(`/api/publish/run/${jobId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({
-          channelKey: project.channelKey,
-          projectId: project._id,
-          videoId: video._id,
-          publishAt: project.seo.publishAtIso ?? new Date(Date.now() + 3600_000).toISOString(),
-        }),
+        body: JSON.stringify({ publishNow: !uploadProject.seo.publishAtIso }),
       });
-      const job = (await enqueueRes.json()) as PublishingJobDoc;
-      await fetch(`/api/publish/run/${job._id}`, {
-        method: "POST",
-        credentials: "include",
-      });
+      if (!publishRes.ok) {
+        const body = (await publishRes.json()) as { error?: string };
+        setErrorBanner(body.error || "Video is queued, but YouTube upload did not start");
+        await refresh();
+        return;
+      }
       await refresh();
-      setTab("history");
     } finally {
       setBusyMsg(null);
     }
@@ -528,34 +781,105 @@ export const App: React.FC = () => {
     setSeoTitle(project.seo.title);
     setSeoDescription(project.seo.description);
     setSeoTags(project.seo.tags.join(", "));
+    setSeoPrivacyStatus(project.seo.privacyStatus);
+    setSeoPublishAt(project.seo.publishAtIso ? toLocalDateTimeValue(new Date(project.seo.publishAtIso)) : "");
     setOpenMenuProjectId(null);
     setTab("seo");
+  }
+
+  function setProjectPublishMode(projectId: string, draft: ProjectSeoDraft, mode: "now" | "schedule") {
+    setProjectSeoDrafts((drafts) => ({
+      ...drafts,
+      [projectId]: {
+        ...draft,
+        publishAt: mode === "now" ? "" : draft.publishAt || toLocalDateTimeValue(new Date(Date.now() + 60 * 60_000)),
+        privacyStatus: mode === "now" ? "public" : "private",
+      },
+    }));
+  }
+
+  async function handleSaveProjectSeo(project: VideoProjectDoc, draft: ProjectSeoDraft): Promise<VideoProjectDoc | null> {
+    setBusyMsg("Saving title, description & schedule...");
+    setErrorBanner(null);
+    try {
+      const response = await fetch(`/api/projects/${project._id}/seo`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          title: draft.title,
+          description: draft.description,
+          tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+          publishAtIso: draft.publishAt ? new Date(draft.publishAt).toISOString() : null,
+          privacyStatus: draft.privacyStatus,
+        }),
+      });
+      const body = await response.json() as VideoProjectDoc & { error?: string };
+      if (!response.ok) {
+        setErrorBanner(body.error || "Unable to save video details");
+        return null;
+      }
+      await refresh();
+      return body;
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Unable to save video details");
+      return null;
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleDeleteUploadedVideo(project: VideoProjectDoc) {
+    if (!window.confirm(`Remove “${project.title}” from your library? If it is scheduled, the YouTube video will be made private first. Published YouTube videos remain on your channel.`)) return;
+    setBusyMsg("Removing video from your library...");
+    setErrorBanner(null);
+    try {
+      const response = await fetch(`/api/projects/${project._id}`, { method: "DELETE", credentials: "include" });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) { setErrorBanner(result.error || "Unable to remove this video."); return; }
+      setProjectSeoDrafts((drafts) => { const next = { ...drafts }; delete next[project._id]; return next; });
+      await refresh();
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : "Unable to remove this video.");
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   async function handleSaveSeo(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedProjectId) return;
     setBusyMsg("Saving SEO metadata...");
-    await fetch(`/api/projects/${selectedProjectId}/seo`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        title: seoTitle,
-        description: seoDescription,
-        tags: seoTags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-      }),
-    });
-    await refresh();
-    setBusyMsg(null);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/projects/${selectedProjectId}/seo`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          title: seoTitle,
+          description: seoDescription,
+          tags: seoTags.split(",").map((t) => t.trim()).filter(Boolean),
+          publishAtIso: seoPublishAt ? new Date(seoPublishAt).toISOString() : null,
+          privacyStatus: seoPrivacyStatus,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        setErrorBanner(body.error || "Unable to save video details");
+        return;
+      }
+      await refresh();
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   useEffect(() => {
     if (!authChecked) return;
     if ((pathname === "/login" || pathname === "/signup" || pathname === "/register") && auth.authenticated && state) {
+      navigate("/app");
+    } else if (pathname === "/" && auth.authenticated && state) {
       navigate("/app");
     } else if ((pathname.startsWith("/dashboard") || pathname.startsWith("/app")) && !auth.authenticated) {
       navigate("/login");
@@ -571,9 +895,7 @@ export const App: React.FC = () => {
   if (isAppRoute && !auth.authenticated) {
     return (
       <AuthPage
-        mode="login"
         oauthConfigured={auth.oauthConfigured}
-        appDomain={auth.appDomain}
         onNavigate={navigate}
         onAuthSuccess={refresh}
       />
@@ -587,9 +909,7 @@ export const App: React.FC = () => {
     }
     return (
       <AuthPage
-        mode="login"
         oauthConfigured={auth.oauthConfigured}
-        appDomain={auth.appDomain}
         onNavigate={navigate}
         onAuthSuccess={refresh}
       />
@@ -603,133 +923,50 @@ export const App: React.FC = () => {
     }
     return (
       <AuthPage
-        mode="signup"
         oauthConfigured={auth.oauthConfigured}
-        appDomain={auth.appDomain}
         onNavigate={navigate}
         onAuthSuccess={refresh}
       />
     );
   }
 
-  if (pathname === "/features") {
-    return (
-      <FeaturesPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/how-it-works") {
-    return (
-      <HowItWorksPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/showcase") {
-    return (
-      <ShowcasePage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        demoVideos={demoVideos}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/pricing") {
-    return (
-      <PricingPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        plans={auth.plans}
-        creditPacks={auth.creditPacks}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/faq") {
-    return (
-      <FaqPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/about") {
-    return (
-      <AboutPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/contact") {
-    return (
-      <ContactPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (pathname === "/portal") {
-    if (!auth.authenticated || auth.user.role !== "owner") {
-      return (
-        <AuthPage
-          mode="login"
-          oauthConfigured={auth.oauthConfigured}
-          appDomain={auth.appDomain}
-          onNavigate={navigate}
-          onAuthSuccess={refresh}
-        />
-      );
+  if (!isAppRoute) {
+    if (auth.authenticated && state) {
+      navigate("/app");
+      return <StudioLoader label="Opening your YouTube workspace..." />;
     }
     return (
-      <PortalPage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
+      <AuthPage
+        oauthConfigured={auth.oauthConfigured}
         onNavigate={navigate}
+        onAuthSuccess={refresh}
       />
     );
   }
 
-  if (!isAppRoute || !auth.authenticated || !state) {
-    return (
-      <HomePage
-        authenticated={auth.authenticated}
-        appDomain={auth.appDomain}
-        systemHealthy={systemHealthy}
-        plans={auth.plans}
-        creditPacks={auth.creditPacks}
-        demoVideos={demoVideos}
-        onNavigate={navigate}
-      />
-    );
-  }
+  if (!auth.authenticated) return <AuthPage oauthConfigured={auth.oauthConfigured} onNavigate={navigate} onAuthSuccess={refresh} />;
+  if (!state) return <StudioLoader label="Loading your YouTube workspace..." />;
 
   const userInitial = (state.user.name || state.user.email || "C").charAt(0).toUpperCase();
-  const creditSummary = formatCreditCapacity(state.workspace.creditsBalance);
+  const connectedChannelCount = state.channels.filter((channel) => channel.connected && channel.hasToken).length;
+  const libraryProjects = state.projects.filter((project) => project.compositionId === "UploadedVideo");
+  const activeWorkflowProject = activeWorkflowProjectId
+    ? state.projects.find((project) => project._id === activeWorkflowProjectId) ?? null
+    : null;
+  const activeWorkflowVideo = activeWorkflowProject
+    ? state.renderedVideos.find((video) => video.projectId === activeWorkflowProject._id) ?? null
+    : null;
+  const activeWorkflowSeoDraft: ProjectSeoDraft | null = activeWorkflowProject
+    ? projectSeoDrafts[activeWorkflowProject._id] ?? {
+        title: activeWorkflowProject.seo.title,
+        description: activeWorkflowProject.seo.description,
+        tags: activeWorkflowProject.seo.tags.join(", "),
+        privacyStatus: activeWorkflowProject.seo.privacyStatus,
+        publishAt: activeWorkflowProject.seo.publishAtIso
+          ? toLocalDateTimeValue(new Date(activeWorkflowProject.seo.publishAtIso))
+          : "",
+      }
+    : null;
 
   return (
     <div className="layout">
@@ -741,7 +978,7 @@ export const App: React.FC = () => {
 
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
-          <BrandLogo size={32} animate showWordmark subtitle={state.appDomain} />
+          <BrandLogo size={32} animate showWordmark subtitle="Creator Workspace" />
           {drawerOpen ? (
             <button
               type="button"
@@ -756,7 +993,7 @@ export const App: React.FC = () => {
         </div>
 
         <nav className="nav" aria-label="Studio workspace navigation">
-          {getNavGroups(state.user.role).map((group) => (
+          {getNavGroups(state.user.role, auth.authenticated && auth.platformOwner).map((group) => (
             <div key={group.label} className="nav-group">
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => (
@@ -777,30 +1014,10 @@ export const App: React.FC = () => {
           ))}
         </nav>
 
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className="btn secondary"
-            style={{ width: "100%", marginBottom: 6 }}
-            onClick={() => navigate("/")}
-          >
-            <ExternalLink size={14} />
-            <span>View Public Showcase</span>
-          </button>
-          <div className="pill purple" style={{ alignSelf: "flex-start" }}>
-            {state.workspace.planId.toUpperCase()} · {state.workspace.creditsBalance} CREDITS
-          </div>
-          <div className="muted" style={{ fontSize: 11.5 }}>
-            {creditSummary} remaining
-          </div>
-          <div className="pill green" style={{ fontSize: 11 }}>
-            <span className="status-dot online" />
-            <span>System Operational</span>
-          </div>
-        </div>
+        <div className="sidebar-footer"><span className="workspace-status-dot connected" /> <span className="muted">Personal YouTube workspace</span></div>
       </aside>
 
-      <main className="main">
+      <main className={`main${tab === "library" ? " main-library" : ""}`}>
         <header className="topbar card">
           <div className="topbar-left">
             <button
@@ -812,32 +1029,19 @@ export const App: React.FC = () => {
               <Menu size={18} />
             </button>
             <div>
-              <strong style={{ fontSize: 15 }}>{state.workspace.name}</strong>
-              <div className="muted">
-                {state.channels.length}/{state.workspace.channelsLimit} channels ·{" "}
-                {state.workspace.dailyPublishLimit}/day target · {creditSummary}
-              </div>
+              <strong style={{ fontSize: 15 }}>My YouTube Studio</strong>
+              <div className="workspace-subtitle"><span className={connectedChannelCount > 0 ? "workspace-status-dot connected" : "workspace-status-dot"} />{connectedChannelCount} linked YouTube channel{connectedChannelCount === 1 ? "" : "s"}</div>
             </div>
           </div>
 
-          <div className="row">
+          <div className="topbar-actions">
             <button
               type="button"
               className="btn sm"
-              onClick={() => setTab("generator")}
+              onClick={() => handleSelectTab("auto-publisher")}
             >
               <Plus size={15} />
-              <span>New AI Video</span>
-            </button>
-
-            <button
-              type="button"
-              className="pill purple"
-              style={{ cursor: "pointer" }}
-              onClick={() => setTab("billing")}
-              title={`1 Short = 1 credit · 1 Long-form = 3 credits (${creditSummary})`}
-            >
-              {state.workspace.creditsBalance} Credits · ~{state.workspace.creditsBalance} Shorts
+              <span>Upload videos</span>
             </button>
 
             <div className="row" style={{ gap: 8 }}>
@@ -852,22 +1056,18 @@ export const App: React.FC = () => {
                   {userInitial}
                 </span>
               )}
-              <div style={{ fontSize: 12 }}>
-                <strong>{state.user.name}</strong>
-                <div className="muted" style={{ fontSize: 11 }}>
-                  {state.user.email}
-                </div>
-              </div>
+              <button type="button" className="profile-menu-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen((open) => !open)}>
+                <span className="profile-trigger-copy"><strong>{state.user.name}</strong><span>{state.user.email}</span></span>
+                <ChevronDown size={15} />
+              </button>
             </div>
-
-            <button
-              type="button"
-              className="btn secondary sm"
-              onClick={() => void handleLogout()}
-            >
-              <LogOut size={14} />
-              <span>Sign Out</span>
-            </button>
+            {profileMenuOpen ? (
+              <div className="profile-menu" role="menu">
+                <div className="profile-menu-heading"><strong>{state.user.name}</strong><span>{state.user.email}</span></div>
+                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); handleSelectTab("channels"); }}><Tv size={15} /> My connected channels</button>
+                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); void handleLogout(); }}><LogOut size={15} /> Sign out</button>
+              </div>
+            ) : null}
           </div>
         </header>
 
@@ -900,9 +1100,11 @@ export const App: React.FC = () => {
           >
             <strong style={{ color: "#f87171", fontSize: 13 }}>{errorBanner}</strong>
             <div className="row">
-              <button type="button" className="btn sm" onClick={() => setTab("billing")}>
-                Upgrade Plan
-              </button>
+              {retryRenderProjectId && /voiceover synthesis failed/i.test(errorBanner) ? (
+                <button type="button" className="btn sm" onClick={() => void handleRenderVideo(retryRenderProjectId)}>
+                  Retry Render
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn secondary sm"
@@ -916,126 +1118,22 @@ export const App: React.FC = () => {
 
         {tab === "overview" ? (
           <>
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <div>
-                <h2 style={{ margin: 0 }}>AI Production &amp; Publishing Overview</h2>
-                <span className="muted">
-                  Obsidian Studio · {state.settings.dailyProductionTarget} videos/day ·{" "}
-                  {state.settings.monthlyTarget} videos/month · {state.settings.formatScope}
-                </span>
-              </div>
-              <div className="row">
-                {(["manual", "semi-automatic", "fully-automatic"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={state.settings.publishingMode === m ? "btn sm" : "btn secondary sm"}
-                    onClick={() => void updatePublishingMode(m)}
-                  >
-                    {m.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <YoutubeAnalyticsDashboard channels={state.channels} onManageChannels={() => handleSelectTab("channels")} onReconnectChannel={(key) => void handleConnectChannel(key)} />
 
-            <div className="grid">
-              <div
-                className="card vms-kpi-card"
-                style={{ "--kpi-accent": "linear-gradient(90deg, #8247FF, #22D3EE)" } as React.CSSProperties}
-              >
-                <span className="muted">Connected Channels</span>
-                <div className="kpi">
-                  {state.channels.length} / {state.workspace.channelsLimit}
-                </div>
-                <span className="pill cyan">{state.settings.channelMode} mode</span>
-              </div>
-              <div
-                className="card vms-kpi-card"
-                style={{ "--kpi-accent": "linear-gradient(90deg, #3677FF, #22D3EE)" } as React.CSSProperties}
-              >
-                <span className="muted">Daily / Monthly Target</span>
-                <div className="kpi">
-                  {state.settings.dailyProductionTarget} / {state.settings.monthlyTarget}
-                </div>
-                <span className="pill cyan">{state.settings.formatScope}</span>
-              </div>
-              <div
-                className="card vms-kpi-card"
-                style={{ "--kpi-accent": "linear-gradient(90deg, #34D399, #22D3EE)" } as React.CSSProperties}
-              >
-                <span className="muted">Videos Ready to Upload</span>
-                <div className="kpi">{state.renderedVideos.length}</div>
-                <span className="pill green">
-                  <span className="status-dot rendered" />
-                  <span>H.264 30 FPS Studio Mix</span>
-                </span>
-              </div>
-              <div
-                className="card vms-kpi-card"
-                style={{ "--kpi-accent": "linear-gradient(90deg, #8247FF, #A78BFA)" } as React.CSSProperties}
-              >
-                <span className="muted">Render Credits Balance</span>
-                <div className="kpi">{state.workspace.creditsBalance}</div>
-                <span className="pill purple">{creditSummary} remaining</span>
-              </div>
-            </div>
-
-            <div className="card">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <h3 style={{ margin: 0 }}>Daily IST Publishing Slots</h3>
-                <span className="muted">Toggle individual daily release slots live</span>
-              </div>
-              <div className="grid">
-                {state.schedules.map((sch) => {
-                  const chInfo = getChannelDisplay(state.channels, sch.channelKey);
-                  return (
-                    <div key={sch._id} className="card" style={{ background: "rgba(9,9,14,0.8)" }}>
-                      <div className="row" style={{ justifyContent: "space-between" }}>
-                        <strong style={{ color: chInfo.color }}>{sch.timeIst} IST</strong>
-                        <span className="pill cyan">{sch.format}</span>
-                      </div>
-                      <div className="channel-badge">
-                        <span
-                          className="channel-avatar"
-                          style={{ background: chInfo.color }}
-                        >
-                          {chInfo.initial}
-                        </span>
-                        <div>
-                          <strong>{chInfo.title}</strong>
-                          <div className="muted" style={{ fontSize: 11.5 }}>
-                            {chInfo.niche} · {sch.category}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="row" style={{ justifyContent: "space-between", marginTop: "auto" }}>
-                        <span className={sch.enabled ? "pill green" : "pill slate"}>
-                          <span className={sch.enabled ? "status-dot rendered" : "status-dot"} />
-                          <span>{sch.enabled ? "Active Slot" : "Paused"}</span>
-                        </span>
-                        <button
-                          type="button"
-                          className="btn secondary sm"
-                          onClick={() => void handleToggleSchedule(sch._id, sch.enabled)}
-                        >
-                          {sch.enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
-                          <span>{sch.enabled ? "Pause" : "Resume"}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+            <div className="card personal-next-up">
+              <div className="row" style={{ justifyContent: "space-between" }}><div><h3 style={{ margin: 0 }}>Next scheduled</h3><span className="muted">Upcoming videos across your connected channels</span></div><button type="button" className="btn secondary sm" onClick={() => handleSelectTab("scheduler")}>View calendar</button></div>
+              {state.jobs.filter((job) => ["scheduled", "ready", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).slice(0, 5).map((job) => <div className="personal-next-row" key={job._id}><div><strong>{job.metadata.title}</strong><span className="muted">{getChannelDisplay(state.channels, job.channelKey).title}</span></div><span className="pill purple">{new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span></div>)}
+              {state.jobs.filter((job) => ["scheduled", "ready", "uploading"].includes(job.status)).length === 0 ? <p className="muted">Nothing scheduled yet. Upload videos to start filling your calendar.</p> : null}
             </div>
           </>
         ) : null}
 
         {tab === "channels" ? (
           <>
-            <h2 style={{ margin: 0 }}>Connected YouTube Channels</h2>
-            <div className="grid">
-              {state.channels.map((ch) => (
-                <div key={ch._id} className="card">
+            <div className="channels-heading"><div><h2 style={{ margin: 0 }}>Connected YouTube channels</h2><span className="muted">Only channels authorized with Google appear here.</span></div><button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}><Plus size={18} /> Connect a channel</button></div>
+            <div className="channels-card-grid">
+              {state.channels.filter((channel) => channel.connected && channel.hasToken).map((ch) => (
+                <article key={ch._id} className="card connected-channel-card">
                   <div className="row" style={{ justifyContent: "space-between" }}>
                     <div className="channel-badge">
                       <span
@@ -1048,134 +1146,71 @@ export const App: React.FC = () => {
                     </div>
                     <span className={ch.connected ? "pill green" : "pill slate"}>
                       <span className={ch.connected ? "status-dot rendered" : "status-dot"} />
-                      {ch.connected ? (
-                        <>
-                          <CheckCircle2 size={12} />
-                          <span>YouTube Verified</span>
-                        </>
-                      ) : (
-                        <span>Not Linked</span>
-                      )}
+                      <><CheckCircle2 size={12} /><span>YouTube verified</span></>
                     </span>
                   </div>
-                  <div className="muted">
-                    Niche: <strong>{ch.niche}</strong> · Default Format:{" "}
-                    <strong>{ch.defaultFormat}</strong>
-                  </div>
-                  <div className="muted">
-                    OAuth Security:{" "}
-                    {ch.hasToken
-                      ? `AES-256-GCM Encrypted (${ch.oauthEmail ?? "Authorized"})`
-                      : "Authorize via Google YouTube Data API v3"}
-                  </div>
+                  <div className="muted">Connected as <strong>{ch.oauthEmail ?? "Google account"}</strong></div>
+                  {ch.connected && (!ch.hasAnalyticsScope || !ch.hasChannelManageScope) ? <div className="channel-scope-notice">Reconnect to enable live analytics and editable channel settings.</div> : null}
                   <button
                     type="button"
                     className="btn"
                     onClick={() => void handleConnectChannel(ch.channelKey)}
                   >
-                    {ch.connected ? "Reconnect YouTube Channel" : "Connect YouTube (OAuth 2.0)"}
+                    Reconnect YouTube channel
                   </button>
-                </div>
+                  {ch.connected ? <YouTubeChannelSettings channel={ch} onReconnect={() => void handleConnectChannel(ch.channelKey)} /> : null}
+                </article>
               ))}
             </div>
-
-            <form className="card" onSubmit={(e) => void handleAddChannel(e)}>
-              <h3 style={{ margin: 0 }}>
-                Add New Channel ({state.channels.length}/{state.workspace.channelsLimit} used)
-              </h3>
-              <div className="grid">
-                <input
-                  placeholder="Channel Title (e.g. Wealth Mindset)"
-                  value={newChannelTitle}
-                  onChange={(e) => setNewChannelTitle(e.target.value)}
-                />
-                <input
-                  placeholder="Niche"
-                  value={newChannelNiche}
-                  onChange={(e) => setNewChannelNiche(e.target.value)}
-                />
-                <select
-                  value={newChannelFormat}
-                  onChange={(e) => setNewChannelFormat(e.target.value as "short" | "long-form")}
-                >
-                  <option value="short">Shorts (9:16 Vertical)</option>
-                  <option value="long-form">Long-form (16:9 Widescreen)</option>
-                </select>
-                <input
-                  placeholder="IST Slot (HH:mm)"
-                  value={newChannelTime}
-                  onChange={(e) => setNewChannelTime(e.target.value)}
-                />
-              </div>
-              <button className="btn" type="submit" style={{ alignSelf: "flex-start" }}>
-                Create Channel Slot
-              </button>
-            </form>
+            {state.channels.filter((channel) => channel.connected && channel.hasToken).length === 0 ? <div className="card channels-empty"><Tv size={24} /><strong>No connected YouTube channels</strong><span className="muted">Connect Google to see your channel details here.</span><button className="btn" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}><Plus size={16} /> Connect your first channel</button></div> : null}
           </>
+        ) : null}
+
+        {tab === "social" ? (
+          <div className="social-publishing-page">
+            {socialNotice ? <div className="card" role="status"><strong>{socialNotice}</strong></div> : null}
+            <div className="channels-heading"><div><h2 style={{ margin: 0 }}>Meta accounts</h2><span className="muted">Connect Facebook Pages and their linked Instagram professional accounts.</span></div><button className="btn channels-add-button" type="button" onClick={() => void handleConnectMeta()} disabled={busyMsg !== null}><Plus size={18} /> Connect Meta account</button></div>
+            {!state.metaConfigured ? <div className="card" role="status"><strong>Meta connection needs app credentials</strong><p className="muted">Add META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI to the server environment. Register the exact callback URL in Meta Login settings:</p><code>http://localhost:4000/api/meta/oauth/callback</code><br /><code>https://{state.appDomain}/api/meta/oauth/callback</code></div> : null}
+            <p className="muted">Each Meta login adds the Pages you can publish to and any linked Instagram professional account. To connect a different Facebook login, sign out of Facebook in the browser first, then connect again.</p>
+            <div className="channels-card-grid">
+              {state.socialAccounts.map((account) => <article className="card connected-channel-card" key={account._id}>
+                <div className="row" style={{ justifyContent: "space-between" }}><div className="channel-badge"><span className="channel-avatar" style={{ background: account.platform === "instagram" ? "#C13584" : "#1877F2" }}>{account.platform === "instagram" ? "IG" : "f"}</span><strong>{account.accountName}</strong></div><span className="pill green">{account.platform === "instagram" ? "Instagram" : "Facebook Page"}</span></div>
+                {account.oauthEmail ? <div className="muted">Authorized by <strong>{account.oauthEmail}</strong></div> : null}
+                {account.parentPageId ? <div className="muted">Linked to Facebook Page {account.parentPageId}</div> : null}
+                <button className="btn secondary sm" type="button" onClick={() => void handleDisconnectMeta(account._id)}>Disconnect</button>
+              </article>)}
+              {!state.socialAccounts.length ? <div className="card channels-empty"><Share2 size={24} /><strong>No Meta publishing accounts connected</strong><span className="muted">Connect a Facebook login to discover your Pages and linked Instagram accounts.</span><button className="btn" type="button" onClick={() => void handleConnectMeta()} disabled={!state.metaConfigured}><Plus size={16} /> Connect Meta</button></div> : null}
+            </div>
+            <form className="card social-compose-card" onSubmit={(event) => void handleSocialPublish(event)}>
+              <div><h2 style={{ margin: 0 }}>Publish across your connected channels</h2><span className="muted">Choose one library video, edit its title and caption, select YouTube, Facebook Pages, or linked Instagram accounts, then publish or schedule everything together.</span></div>
+              <label>Video<select value={socialVideoId} onChange={(event) => { const id = event.target.value; setSocialVideoId(id); const project = state.projects.find((item) => item._id === state.renderedVideos.find((video) => video._id === id)?.projectId); if (project) { setSocialTitle(project.seo.title); setSocialCaption(project.seo.description); } }}><option value="">Select a rendered video</option>{state.renderedVideos.map((video) => <option key={video._id} value={video._id}>{state.projects.find((project) => project._id === video.projectId)?.seo.title || "Untitled video"} · {video.resolution}</option>)}</select></label>
+              <div className="social-account-options"><strong>Publish to</strong>{state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <label key={`youtube:${channel.channelKey}`} className="social-account-option"><input type="checkbox" checked={socialAccountIds.includes(`youtube:${channel.channelKey}`)} onChange={(event) => setSocialAccountIds((ids) => event.target.checked ? [...ids, `youtube:${channel.channelKey}`] : ids.filter((id) => id !== `youtube:${channel.channelKey}`))} /><span><strong>{channel.channelTitle}</strong><small>YouTube · {channel.oauthEmail || "Google account"}</small></span></label>)}{state.socialAccounts.map((account) => <label key={account._id} className="social-account-option"><input type="checkbox" checked={socialAccountIds.includes(account._id)} onChange={(event) => setSocialAccountIds((ids) => event.target.checked ? [...ids, account._id] : ids.filter((id) => id !== account._id))} /><span><strong>{account.accountName}</strong><small>{account.platform === "instagram" ? "Instagram Reel" : "Facebook video"} · {account.oauthEmail || "Meta account"}</small></span></label>)}{!state.socialAccounts.length && !state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="muted">Connect YouTube or Meta accounts to select destinations.</span> : null}</div>
+              <label>Title<input maxLength={255} value={socialTitle} onChange={(event) => setSocialTitle(event.target.value)} placeholder="Post title" /></label>
+              <label>Caption<textarea rows={5} maxLength={2200} value={socialCaption} onChange={(event) => setSocialCaption(event.target.value)} placeholder="Write or edit the post caption" /></label>
+              <div className="social-schedule-row"><label>Schedule (leave blank to publish now)<input type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={socialPublishAt} onChange={(event) => setSocialPublishAt(event.target.value)} /></label><button className="btn" type="submit" disabled={!state.socialAccounts.length && !state.channels.some((channel) => channel.connected && channel.hasToken) || !state.renderedVideos.length || busyMsg !== null}>{busyMsg || (socialPublishAt ? "Schedule selected accounts" : "Publish now")}</button></div>
+            </form>
+            <section className="card"><h2 style={{ marginTop: 0 }}>Meta publishing queue</h2>{state.socialPublishingJobs.length ? state.socialPublishingJobs.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((job) => { const account = state.socialAccounts.find((item) => item._id === job.accountId); return <div className="personal-next-row" key={job._id}><div><strong>{job.title}</strong><span className="muted">{account?.accountName || "Disconnected account"} · {job.platform}</span>{job.lastError ? <span className="channel-scope-notice">{job.lastError}</span> : null}</div><span className={`pill ${job.status === "published" ? "green" : job.status === "failed" ? "slate" : "purple"}`}>{job.status === "scheduled" ? new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) + " IST" : job.status}</span></div>; }) : <p className="muted">No Meta posts yet.</p>}</section>
+          </div>
         ) : null}
 
         {tab === "generator" ? (
           <>
-            <div className="card">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <h2 style={{ margin: 0 }}>Clone a Viral Motion Style</h2>
-                  <span className="muted">
-                    Launch a proven scene architecture &amp; storyboard in one click
-                  </span>
-                </div>
-                <span className="pill purple">{creditSummary} remaining</span>
-              </div>
-              <div className="template-strip">
-                {VIRAL_TEMPLATES.map((tpl) => (
-                  <div key={tpl.id} className="template-card">
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong style={{ color: tpl.accentColor, fontSize: 13.5 }}>
-                        {tpl.title}
-                      </strong>
-                      <span className="pill slate">{tpl.creditCost} cr</span>
-                    </div>
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      {tpl.styleLabel} · {tpl.durationLabel}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn secondary sm"
-                      onClick={() => {
-                        setNiche(tpl.niche);
-                        setTopic(tpl.prompt);
-                        setFormat(tpl.format);
-                      }}
-                    >
-                      <Copy size={13} />
-                      <span>Use Style Prompt</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
             <form className="card" onSubmit={(e) => void handleGenerateIdea(e)}>
-              <h2 style={{ margin: 0 }}>AI Video Idea, Script &amp; Storyboard Creator</h2>
+              <div>
+                <h2 style={{ margin: 0 }}>Create a video from your story</h2>
+                <span className="muted">Your story becomes the narration and drives each storyboard scene. Category, visual treatment, and soundtrack are selected from the brief.</span>
+              </div>
               <div className="grid">
                 <div>
                   <label className="muted">Target Channel</label>
                   <select value={channelKey} onChange={(e) => setChannelKey(e.target.value)}>
-                    {state.channels.map((ch) => (
+                    {state.channels.filter((channel) => channel.connected && channel.hasToken).map((ch) => (
                       <option key={ch._id} value={ch.channelKey}>
-                        {ch.channelTitle} ({ch.niche})
+                        {ch.channelTitle} · {ch.oauthEmail ?? "Google account"}
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="muted">Content Niche</label>
-                  <select value={niche} onChange={(e) => setNiche(e.target.value)}>
-                    <option>Business stories</option>
-                    <option>Billionaires &amp; money</option>
-                    <option>AI &amp; technology</option>
-                    <option>Geography explained</option>
-                  </select>
+                  {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="muted">Connect a YouTube channel first to select where this video will be published.</span> : null}
                 </div>
                 <div>
                   <label className="muted">Video Format</label>
@@ -1187,82 +1222,167 @@ export const App: React.FC = () => {
                     <option value="long-form">Long-form Documentary (1920×1080 · 3 Credits)</option>
                   </select>
                 </div>
+                <div>
+                  <label className="muted">Narration voice</label>
+                  <select value={voice} onChange={(e) => setVoice(e.target.value as typeof voice)}>
+                    <option value="en-US-AriaNeural">Aria · US English · feminine</option>
+                    <option value="en-US-GuyNeural">Guy · US English · masculine</option>
+                    <option value="en-GB-SoniaNeural">Sonia · UK English · feminine</option>
+                    <option value="en-IN-NeerjaNeural">Neerja · Indian English · feminine</option>
+                  </select>
+                  <span className="muted" style={{ fontSize: 11 }}>Narration is synthesized from your saved script when you render.</span>
+                </div>
               </div>
-              <div>
-                <label className="muted">Custom Topic (optional — leave blank for AI pick)</label>
-                <input
-                  placeholder="e.g. How NVIDIA Built a $3.3T Compute Monopoly"
-                  value={topic}
-                  onChange={(e) => setTopic(e.target.value)}
-                />
+              <div className="generator-brief-grid">
+                <div>
+                  <label className="muted">Video title</label>
+                  <input placeholder="Add a clear, audience-friendly title" value={videoTitle} onChange={(e) => setVideoTitle(e.target.value)} maxLength={90} />
+                </div>
+                <div>
+                  <label className="muted">Your story or complete narration</label>
+                  <textarea required rows={12} minLength={20} maxLength={6000} placeholder="Paste or write the story you want in the video. It will be narrated as provided and divided into matching scenes." value={topic} onChange={(e) => setTopic(e.target.value)} />
+                  <span className="muted" style={{ fontSize: 11 }}>{topic.length}/6,000 characters · the complete text is saved as the narration script.</span>
+                </div>
               </div>
               <button className="btn" type="submit" style={{ alignSelf: "flex-start" }}>
                 <Wand2 size={15} />
                 <span>
-                  Generate Storyboard &amp; SEO (Renders for {getRenderCreditCost(format)}{" "}
+                  Generate &amp; Render Video ({getRenderCreditCost(format)}{" "}
                   {getRenderCreditCost(format) === 1 ? "Credit" : "Credits"})
                 </span>
               </button>
             </form>
+            {activeWorkflowProject && activeWorkflowSeoDraft ? (
+              <section className="card creator-workflow" aria-live="polite">
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div>
+                    <h2 style={{ margin: 0 }}>Your video</h2>
+                    <strong>{activeWorkflowProject.title}</strong>
+                  </div>
+                  <span className={activeWorkflowVideo ? "pill green" : "pill purple"}>
+                    {activeWorkflowVideo ? "Ready for review" : renderProgress?.status === "failed" ? "Needs attention" : "Generating"}
+                  </span>
+                </div>
+                {!activeWorkflowVideo ? (
+                  <div className="creator-progress">
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <span>{renderProgress?.phase ?? "Starting video render"}</span>
+                      <strong>{renderProgress?.progress ?? 0}%</strong>
+                    </div>
+                    <progress max={100} value={renderProgress?.progress ?? 0} aria-label="Video generation progress" />
+                    {renderProgress?.error ? <span className="muted">{renderProgress.error}</span> : null}
+                  </div>
+                ) : (
+                  <div className="creator-preview-grid">
+                    <div>
+                      <label className="muted">Rendered video preview</label>
+                      <video src={activeWorkflowVideo.mp4Url} controls poster={activeWorkflowVideo.thumbnailUrl ?? undefined} style={{ width: "100%", maxHeight: 460, borderRadius: 12, background: "#050610" }} />
+                    </div>
+                    <div>
+                      <label className="muted">YouTube thumbnail preview</label>
+                      {activeWorkflowVideo.thumbnailUrl ? <img src={activeWorkflowVideo.thumbnailUrl} alt={`Thumbnail for ${activeWorkflowProject.title}`} style={{ width: "100%", borderRadius: 12 }} /> : <div className="muted">Thumbnail is being prepared.</div>}
+                      <span className="muted">{activeWorkflowVideo.resolution} · {activeWorkflowVideo.durationSec}s · {activeWorkflowVideo.fileSizeMb} MB</span>
+                    </div>
+                  </div>
+                )}
+                <div className="creator-publish-fields">
+                  <label className="muted" htmlFor="workflow-title">YouTube title</label>
+                  <input id="workflow-title" maxLength={100} value={activeWorkflowSeoDraft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [activeWorkflowProject._id]: { ...activeWorkflowSeoDraft, title: event.target.value } }))} />
+                  <label className="muted" htmlFor="workflow-description">Description</label>
+                  <textarea id="workflow-description" rows={6} maxLength={5000} value={activeWorkflowSeoDraft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [activeWorkflowProject._id]: { ...activeWorkflowSeoDraft, description: event.target.value } }))} />
+                  <label className="muted" htmlFor="workflow-tags">Tags (comma separated)</label>
+                  <input id="workflow-tags" value={activeWorkflowSeoDraft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [activeWorkflowProject._id]: { ...activeWorkflowSeoDraft, tags: event.target.value } }))} />
+                  <label className="muted" htmlFor="workflow-visibility">Visibility</label>
+                  <select id="workflow-visibility" value={activeWorkflowSeoDraft.privacyStatus} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [activeWorkflowProject._id]: { ...activeWorkflowSeoDraft, privacyStatus: event.target.value as ProjectSeoDraft["privacyStatus"] } }))}>
+                    <option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>
+                  </select>
+                  <div className="publish-mode-toggle" role="group" aria-label="When to publish"><button type="button" className={!activeWorkflowSeoDraft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(activeWorkflowProject._id, activeWorkflowSeoDraft, "now")}>Publish publicly now</button><button type="button" className={activeWorkflowSeoDraft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(activeWorkflowProject._id, activeWorkflowSeoDraft, "schedule")}>Schedule</button></div>
+                  {activeWorkflowSeoDraft.publishAt ? <><label className="muted" htmlFor="workflow-publish-at">Schedule date &amp; time</label><input id="workflow-publish-at" type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={activeWorkflowSeoDraft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [activeWorkflowProject._id]: { ...activeWorkflowSeoDraft, publishAt: event.target.value } }))} /></> : <span className="muted">The video will be uploaded with public visibility as soon as YouTube accepts it.</span>}
+                </div>
+                <div className="row creator-workflow-actions">
+                  <button type="button" className="btn secondary" onClick={() => void handleSaveProjectSeo(activeWorkflowProject, activeWorkflowSeoDraft)}>Save title &amp; upload details</button>
+                  {activeWorkflowVideo ? (
+                    <button type="button" className="btn" disabled={activeWorkflowProject.status === "published" || busyMsg !== null} onClick={() => getChannelDisplay(state.channels, activeWorkflowProject.channelKey).connected ? void handleQueueAndPublish(activeWorkflowProject, activeWorkflowVideo) : void handleConnectChannel(activeWorkflowProject.channelKey)}>
+                      {getChannelDisplay(state.channels, activeWorkflowProject.channelKey).connected ? activeWorkflowSeoDraft.publishAt ? "Schedule on YouTube" : "Publish publicly now" : "Connect YouTube to upload"}
+                    </button>
+                  ) : null}
+                  {activeWorkflowVideo ? <a className="btn secondary" href={activeWorkflowVideo.mp4Url} download><Download size={15} /> Download MP4</a> : null}
+                </div>
+                <span className="muted">The title, description, tags, visibility, and schedule are saved to this video and included when you upload it.</span>
+              </section>
+            ) : null}
           </>
         ) : null}
 
         {tab === "library" ? (
           <>
-            <div className="row" style={{ justifyContent: "space-between" }}>
+            <div className="row library-toolbar" style={{ justifyContent: "space-between" }}>
               <div>
-                <h2 style={{ margin: 0 }}>Video Library &amp; Storyboard Filmstrips</h2>
-                <span className="muted">
-                  Clone a viral preset below or render directly with clear credit pricing
-                </span>
+                <h2 style={{ margin: 0 }}>Video library</h2>
+                <span className="muted">Review your uploaded videos, edit YouTube details, reschedule, download, or remove them.</span>
               </div>
-              <button type="button" className="btn sm" onClick={() => setTab("generator")}>
-                <Plus size={14} />
-                <span>Custom AI Video</span>
+              <button type="button" className="btn sm" onClick={() => handleSelectTab("auto-publisher")}>
+                <Upload size={14} />
+                <span>Upload videos</span>
               </button>
+              <div className="library-view-toggle" role="group" aria-label="Library layout"><button type="button" className={libraryLayout === "grid" ? "active" : ""} onClick={() => setLibraryLayout("grid")}>Cards</button><button type="button" className={libraryLayout === "list" ? "active" : ""} onClick={() => setLibraryLayout("list")}>List</button></div>
             </div>
 
-            {/* One-Click Clone Viral Style Gallery */}
-            <div className="template-strip">
-              {VIRAL_TEMPLATES.map((tpl) => (
-                <div key={tpl.id} className="template-card">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <strong style={{ color: tpl.accentColor, fontSize: 13 }}>{tpl.title}</strong>
-                    <span className="pill purple">{tpl.badge}</span>
-                  </div>
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {tpl.styleLabel}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn secondary sm"
-                    onClick={() => void handleCloneTemplate(tpl)}
-                  >
-                    <Copy size={13} />
-                    <span>Clone Style Immediately</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {state.projects.length === 0 ? (
+            {libraryProjects.length === 0 ? (
               <div className="card" style={{ alignItems: "flex-start" }}>
-                <strong>No video projects in this workspace yet</strong>
-                <span className="muted">
-                  Click any viral style card above or build a custom prompt — generate AI scripts,
-                  storyboard filmstrips, voiceovers, and YouTube SEO in under 30 seconds.
-                </span>
-                <button type="button" className="btn" onClick={() => setTab("generator")}>
-                  <Wand2 size={15} />
-                  <span>Create Your First AI Video</span>
+                <strong>No videos uploaded yet</strong>
+                <span className="muted">Choose one or more finished videos. Your uploads and their channel schedules will appear here.</span>
+                <button type="button" className="btn" onClick={() => handleSelectTab("auto-publisher")}>
+                  <Upload size={15} />
+                  <span>Upload your first videos</span>
                 </button>
               </div>
             ) : null}
 
-            <div className="grid">
-              {state.projects.map((p) => {
+            <div className={`video-library-grid ${libraryLayout}`}>
+              {libraryProjects.map((p) => {
                 const video = state.renderedVideos.find((v) => v.projectId === p._id);
                 const chInfo = getChannelDisplay(state.channels, p.channelKey);
+                const draft = projectSeoDrafts[p._id] ?? {
+                  title: p.seo.title,
+                  description: p.seo.description,
+                  tags: p.seo.tags.join(", "),
+                  privacyStatus: p.seo.privacyStatus,
+                  publishAt: p.seo.publishAtIso ? toLocalDateTimeValue(new Date(p.seo.publishAtIso)) : "",
+                };
+                if (p.compositionId === "UploadedVideo") return (
+                  <article key={p._id} className="card video-library-card">
+                    <div className="video-library-media">{video ? <video className="video-library-preview" src={video.mp4Url} controls preload="metadata" poster={video.thumbnailUrl ?? undefined} /> : <div className="auto-thumbnail-pending">Video preview unavailable</div>}</div>
+                    <div className="video-library-content">
+                      <div className="row video-library-channel-row" style={{ justifyContent: "space-between" }}><div className="channel-badge"><span className="channel-avatar" style={{ background: chInfo.color }}>{chInfo.initial}</span><strong>{chInfo.title}</strong></div><span className={p.status === "published" ? "pill green" : "pill purple"}>{p.status === "published" ? "Published" : "In schedule"}</span></div>
+                      <strong className="video-library-title">{draft.title}</strong>
+                      <div className="muted video-library-meta">{video ? `${video.durationSec ? `${video.durationSec}s · ` : ""}${video.resolution} · ${video.fileSizeMb} MB` : "Video details unavailable"}</div>
+                      <div className="row library-card-actions"><button type="button" className="btn sm" onClick={() => setEditingLibraryProjectId(p._id)}>Edit details</button>{video ? <a href={video.mp4Url} download className="btn secondary sm"><Download size={14} /> Download</a> : null}<button type="button" className="btn secondary sm" onClick={() => void handleDeleteUploadedVideo(p)}><Trash2 size={14} /> Remove</button></div>
+                    </div>
+                    {editingLibraryProjectId === p._id ? <div className="library-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingLibraryProjectId(null); }}><section className="card library-edit-modal" role="dialog" aria-modal="true" aria-labelledby={`library-edit-heading-${p._id}`}><div className="row" style={{ justifyContent: "space-between" }}><div><h3 id={`library-edit-heading-${p._id}`} style={{ margin: 0 }}>Edit video details</h3><span className="muted">Review metadata, thumbnail, privacy, and schedule.</span></div><button className="icon-btn" type="button" aria-label="Close editor" onClick={() => setEditingLibraryProjectId(null)}><X size={18} /></button></div>
+                    <label className="muted" htmlFor={`library-thumb-${p._id}`}>Custom thumbnail · JPG, up to 5 MB</label>
+                    <input id={`library-thumb-${p._id}`} type="file" accept="image/jpeg,.jpg,.jpeg" onChange={async (event) => {
+                      const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
+                      if (file.size > 5 * 1024 * 1024) { setErrorBanner("Thumbnail image must be 5 MB or smaller."); return; }
+                      const formData = new FormData(); formData.set("thumbnail", file); setBusyMsg("Saving custom thumbnail...");
+                      try {
+                        const response = await fetch(`/api/auto-publisher/${p._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
+                        const result = await response.json() as { error?: string; warning?: string | null };
+                        if (!response.ok) { setErrorBanner(result.error || "Unable to save thumbnail."); return; }
+                        if (result.warning) setErrorBanner(result.warning);
+                        await refresh();
+                      } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail."); }
+                      finally { setBusyMsg(null); }
+                    }} />
+                    <label className="muted" htmlFor={`library-title-${p._id}`}>YouTube title</label><input id={`library-title-${p._id}`} maxLength={100} value={draft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, title: event.target.value } }))} />
+                    <label className="muted" htmlFor={`library-description-${p._id}`}>Description</label><textarea id={`library-description-${p._id}`} rows={5} maxLength={5000} value={draft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, description: event.target.value } }))} />
+                    <label className="muted" htmlFor={`library-tags-${p._id}`}>Tags</label><input id={`library-tags-${p._id}`} value={draft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, tags: event.target.value } }))} />
+                    <label className="muted" htmlFor={`library-visibility-${p._id}`}>Visibility</label><select id={`library-visibility-${p._id}`} value={draft.privacyStatus} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, privacyStatus: event.target.value as ProjectSeoDraft["privacyStatus"] } }))}><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select>
+                    <div className="publish-mode-toggle" role="group" aria-label="When to publish"><button type="button" className={!draft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(p._id, draft, "now")}>Publish publicly now</button><button type="button" className={draft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(p._id, draft, "schedule")}>Schedule</button></div>
+                    {draft.publishAt ? <><label className="muted" htmlFor={`library-date-${p._id}`}>Publish date &amp; time</label><input id={`library-date-${p._id}`} type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={draft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, publishAt: event.target.value } }))} /></> : <span className="muted">Publish immediately and make the video public.</span>}
+                    <div className="row library-actions"><button type="button" className="btn secondary" disabled={busyMsg !== null} onClick={async () => { const saved = await handleSaveProjectSeo(p, draft); if (saved) setEditingLibraryProjectId(null); }}>Save details</button>{video ? <button type="button" className="btn" disabled={p.status === "published" || busyMsg !== null} onClick={async () => { const saved = await handleSaveProjectSeo(p, draft); if (saved) { setEditingLibraryProjectId(null); await handleQueueAndPublish(saved, video); } }}>Publish now</button> : null}<button type="button" className="btn secondary" onClick={() => setEditingLibraryProjectId(null)}>Cancel</button></div></section></div> : null}
+                  </article>
+                );
                 const creditCost = getRenderCreditCost(p.format);
                 const activeSceneIdx = activeSceneByProject[p._id] ?? 0;
                 const activeScene = p.scenes[activeSceneIdx] ?? p.scenes[0];
@@ -1308,6 +1428,10 @@ export const App: React.FC = () => {
                     </div>
 
                     <strong style={{ fontSize: 15 }}>{p.title}</strong>
+                    <div className="row">
+                      <span className="pill cyan">{p.format === "short" ? "Vertical · 9:16" : "Widescreen · 16:9"}</span>
+                      {p.musicTrack ? <span className="pill slate">Music · {p.musicTrack.replace(".wav", "").replaceAll("-", " ")}</span> : null}
+                    </div>
 
                     {video ? (
                       <div className="video-stage-wrap">
@@ -1365,11 +1489,13 @@ export const App: React.FC = () => {
                     </div>
 
                     {showScript ? (
-                      <div className="storyboard-box">
-                        <strong style={{ fontSize: 12, color: "var(--vms-lavender)" }}>
-                          Opening Hook: {p.hook}
-                        </strong>
-                        <span className="muted">{p.script}</span>
+                      <div className="storyboard-box narration-editor">
+                        <label className="muted" htmlFor={`script-${p._id}`}>Narration script · edited text is synthesized at render</label>
+                        <textarea id={`script-${p._id}`} rows={10} maxLength={6000} value={scriptDraftByProject[p._id] ?? p.script} onChange={(e) => setScriptDraftByProject((drafts) => ({ ...drafts, [p._id]: e.target.value }))} />
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <span className="muted" style={{ fontSize: 11 }}>{(scriptDraftByProject[p._id] ?? p.script).length}/6,000 · {voice.replace("Neural", "")}</span>
+                          <button type="button" className="btn secondary sm" onClick={() => void handleSaveScript(p._id)}>Save narration</button>
+                        </div>
                       </div>
                     ) : null}
 
@@ -1379,9 +1505,10 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           className="btn action-primary"
-                          onClick={() => void handleQueueAndPublish(p, video)}
+                          disabled={p.status === "published" || busyMsg !== null}
+                          onClick={() => chInfo.connected ? void handleQueueAndPublish(p, video) : void handleConnectChannel(p.channelKey)}
                         >
-                          Upload to YouTube
+                          {!chInfo.connected ? "Connect YouTube to upload" : p.status === "published" ? "Published on YouTube" : p.seo.publishAtIso && new Date(p.seo.publishAtIso).getTime() > Date.now() + 60_000 ? "Schedule on YouTube" : "Publish publicly now"}
                         </button>
                       ) : (
                         <button
@@ -1446,6 +1573,7 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
+                                setScriptDraftByProject((drafts) => ({ ...drafts, [p._id]: p.script }));
                                 setExpandedScriptProjectId(showScript ? null : p._id);
                                 setOpenMenuProjectId(null);
                               }}
@@ -1519,6 +1647,8 @@ export const App: React.FC = () => {
                   setSeoTitle(found.seo.title);
                   setSeoDescription(found.seo.description);
                   setSeoTags(found.seo.tags.join(", "));
+                  setSeoPrivacyStatus(found.seo.privacyStatus);
+                  setSeoPublishAt(found.seo.publishAtIso ? toLocalDateTimeValue(new Date(found.seo.publishAtIso)) : "");
                 }
               }}
             >
@@ -1541,78 +1671,171 @@ export const App: React.FC = () => {
             />
             <label className="muted">Tags (comma separated)</label>
             <input value={seoTags} onChange={(e) => setSeoTags(e.target.value)} />
+            <label className="muted">YouTube visibility</label>
+            <select value={seoPrivacyStatus} onChange={(e) => setSeoPrivacyStatus(e.target.value as typeof seoPrivacyStatus)}>
+              <option value="private">Private</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="public">Public</option>
+            </select>
+            <label className="muted">Schedule YouTube publish (your local time, optional)</label>
+            <input type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={seoPublishAt} onChange={(e) => setSeoPublishAt(e.target.value)} />
             <button className="btn" type="submit" style={{ alignSelf: "flex-start" }}>
               Save SEO Metadata
             </button>
           </form>
         ) : null}
 
-        {tab === "scheduler" ? (
-          <div className="card">
-            <h2 style={{ margin: 0 }}>Publishing Scheduler (IST Slots &amp; Upload Queue)</h2>
-            <div className="grid">
-              {state.jobs.map((job) => {
-                const chInfo = getChannelDisplay(state.channels, job.channelKey);
-                return (
-                  <div key={job._id} className="card" style={{ background: "rgba(16, 19, 41, 0.72)" }}>
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <span className={job.status === "published" ? "pill green" : "pill purple"}>
-                        <span className={job.status === "published" ? "status-dot rendered" : "status-dot pulse-cyan"} />
-                        <span>{job.status}</span>
-                      </span>
-                      <span className="pill cyan">{job.format}</span>
-                    </div>
-                    <strong>{job.metadata.title}</strong>
-                    <div className="channel-badge">
-                      <span
-                        className="channel-avatar"
-                        style={{ background: chInfo.color }}
-                      >
-                        {chInfo.initial}
-                      </span>
-                      <span className="muted">
-                        {chInfo.title} · {new Date(job.publishAt).toLocaleString()}
-                      </span>
-                    </div>
-                    {job.status !== "published" ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() =>
-                          void fetch(`/api/publish/run/${job._id}`, {
-                            method: "POST",
-                            credentials: "include",
-                          }).then(refresh)
-                        }
-                      >
-                        Execute Upload Now
-                      </button>
-                    ) : null}
-                  </div>
-                );
+        {tab === "scheduler" ? <PublishingCalendar jobs={state.jobs} history={state.history} channels={state.channels} /> : null}
+
+        {tab === "automation" ? (
+          <div className="daily-automation-page">
+            {socialNotice ? <div className="card" role="status"><strong>{socialNotice}</strong></div> : null}
+            <div className="daily-automation-heading"><div><h2 style={{ margin: 0 }}>Daily AI video automation</h2><span className="muted">Set a separate daily production brief and publish time for each connected YouTube channel.</span></div></div>
+            <div className="card daily-automation-info">
+              <strong>Writer agent → editorial review → voiceover and motion-graphics render → YouTube schedule → optional Meta cross-post</strong>
+              {!state.dailyAutomationConfigured ? <span className="channel-scope-notice">Set GEMINI_API_KEY or GROQ_API_KEY on the server before enabling the AI writing agents.</span> : null}
+              <span className="muted">Each Short uses 1 render credit; each long-form video uses 3. Runs stop if the workspace has insufficient credits or a channel token has expired. Automated scripts are evergreen and are not checked against live web sources; include trusted source material in the channel brief when factual details matter.</span>
+              <span className="muted">The current video renderer edits with its existing motion-graphics engine and category imagery. It does not generate a unique photoreal image for every scene; that requires a configured image-generation provider.</span>
+              <span className="pill purple">Available credits: {state.workspace.creditsBalance}</span>
+            </div>
+            {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <div className="card channels-empty"><Tv size={22} /><strong>Connect a YouTube channel to automate it</strong><span className="muted">Daily AI production is configured per authorized channel.</span><button className="btn" type="button" onClick={() => handleSelectTab("channels")}>Open connected channels</button></div> : null}
+            <div className="daily-automation-grid">
+              {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => {
+                const draft = getAutomationDraft(channel.channelKey);
+                const recentRun = state.automationRuns.filter((run) => run.channelKey === channel.channelKey).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+                const statusClass = recentRun?.status === "published" ? "green" : recentRun?.status === "failed" ? "slate" : recentRun ? "purple" : "slate";
+                return <article className="card daily-automation-card" key={channel.channelKey}>
+                  <div className="daily-automation-card-heading"><div className="channel-badge"><span className="channel-avatar" style={{ background: channel.brandingColor }}>{channel.channelTitle.charAt(0).toUpperCase()}</span><div><strong>{channel.channelTitle}</strong><span className="muted">{channel.oauthEmail || "Connected YouTube channel"}</span></div></div><label className="daily-automation-switch"><input type="checkbox" checked={draft.enabled} onChange={(event) => patchAutomationDraft(channel.channelKey, { enabled: event.target.checked })} /><span>Automate daily</span></label></div>
+                  <label>Channel brief<textarea rows={4} maxLength={1200} value={draft.prompt} onChange={(event) => patchAutomationDraft(channel.channelKey, { prompt: event.target.value })} placeholder="Describe the audience, story topics, tone, and any source material the agents should use." /></label>
+                  <div className="daily-automation-fields"><label>Publish format<select value={draft.format} onChange={(event) => patchAutomationDraft(channel.channelKey, { format: event.target.value as DailyAutomationDraft["format"] })}><option value="short">Short · 9:16 · 1 credit/day</option><option value="long-form">Long form · 16:9 · 3 credits/day</option></select></label><label>Daily publish time · IST<input type="time" value={draft.timeIst} onChange={(event) => patchAutomationDraft(channel.channelKey, { timeIst: event.target.value })} /></label><label>Production lead time<select value={draft.leadTimeMinutes} onChange={(event) => patchAutomationDraft(channel.channelKey, { leadTimeMinutes: Number(event.target.value) })}><option value={180}>3 hours before</option><option value={360}>6 hours before</option><option value={720}>12 hours before</option><option value={1440}>24 hours before</option></select></label></div>
+                  <label className="daily-automation-voice">Voiceover voice<select value={draft.voice} onChange={(event) => patchAutomationDraft(channel.channelKey, { voice: event.target.value as DailyAutomationDraft["voice"] })}><option value="en-US-AriaNeural">Aria · US English</option><option value="en-US-GuyNeural">Guy · US English</option><option value="en-GB-SoniaNeural">Sonia · UK English</option><option value="en-IN-NeerjaNeural">Neerja · Indian English</option></select></label>
+                  <div className="daily-automation-destinations"><strong>Also cross-post this channel’s daily video to</strong>{state.socialAccounts.length ? state.socialAccounts.map((account) => <label className="social-account-option" key={`${channel.channelKey}-${account._id}`}><input type="checkbox" checked={draft.socialAccountIds.includes(account._id)} onChange={(event) => patchAutomationDraft(channel.channelKey, { socialAccountIds: event.target.checked ? [...draft.socialAccountIds, account._id] : draft.socialAccountIds.filter((id) => id !== account._id) })} /><span><strong>{account.accountName}</strong><small>{account.platform === "instagram" ? "Instagram Reel" : "Facebook video"} · {account.oauthEmail || "Meta account"}</small></span></label>) : <span className="muted">Optional: connect Facebook Pages or linked Instagram accounts in Meta publishing.</span>}</div>
+                  {recentRun ? <div className="daily-automation-run"><div className="row" style={{ justifyContent: "space-between" }}><strong>{recentRun.storyTitle || recentRun.currentStep}</strong><span className={`pill ${statusClass}`}>{recentRun.status}</span></div><span className="muted">{recentRun.currentStep} · Publish target {new Date(recentRun.targetPublishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span>{recentRun.error ? <span className="channel-scope-notice">{recentRun.error}</span> : null}<progress max={100} value={recentRun.status === "scheduled" || recentRun.status === "published" ? 100 : recentRun.status === "failed" ? 0 : recentRun.status === "rendering" ? 55 : recentRun.status === "scheduling" ? 85 : 25} /></div> : null}
+                  <div className="row daily-automation-actions"><button type="button" className="btn secondary" disabled={busyMsg !== null} onClick={() => void saveAutomationDraft(channel.channelKey)}>Save channel automation</button><button type="button" className="btn" disabled={!draft.enabled || busyMsg !== null} onClick={() => void runChannelAutomation(channel.channelKey)}><Wand2 size={15} /> Run next cycle</button></div>
+                </article>;
               })}
             </div>
           </div>
         ) : null}
 
+        {tab === "auto-publisher" ? (
+          <>
+            <div>
+              <h2 style={{ margin: 0 }}>Upload and schedule videos</h2>
+              <span className="muted">Drop in finished videos. AI reviews representative frames, drafts accurate upload details, then publishes now or schedules them on your selected channel.</span>
+            </div>
+            <form className="card auto-publisher-form" onSubmit={(event) => void handleUploadAndSchedule(event)}>
+              <label className="video-dropzone" htmlFor="auto-video-files" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); setAutoUploadFiles((current) => [...current, ...Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(file.name))].slice(0, 12)); }}><span className="video-dropzone-icon"><Upload size={24} /></span><strong>Drop your videos here</strong><span className="muted">or browse files · MP4, MOV, M4V, WebM · up to 12 videos</span><input id="auto-video-files" className="video-file-input" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" multiple onChange={(event) => setAutoUploadFiles((current) => [...current, ...Array.from(event.target.files ?? [])].slice(0, 12))} /></label>
+              {autoUploadFiles.length ? <div className="auto-file-list upload-file-cards">{autoUploadFiles.map((file, index) => <div key={`${file.name}-${file.size}-${index}`}><span className="upload-file-type"><Film size={16} /></span><span className="upload-file-copy"><strong>{file.name}</strong><span className="muted">{(file.size / (1024 * 1024)).toFixed(1)} MB · Ready for video review</span></span><button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => setAutoUploadFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))}><X size={16} /></button></div>)}</div> : null}
+              <div className="grid auto-schedule-options"><div>
+                <label className="muted" htmlFor="auto-upload-channel">YouTube channel</label>
+                <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
+                  {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} · {channel.oauthEmail ?? "Google account"}</option>)}
+                </select>
+                {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="muted">Connect a YouTube channel before publishing.</span> : null}
+              </div></div>
+              <div className="publish-mode-toggle" role="group" aria-label="When to publish"><button type="button" className={autoUploadMode === "now" ? "active" : ""} onClick={() => setAutoUploadMode("now")}>Publish now</button><button type="button" className={autoUploadMode === "schedule" ? "active" : ""} onClick={() => setAutoUploadMode("schedule")}>Schedule videos</button></div>
+              {autoUploadMode === "schedule" ? <div className="grid auto-schedule-options">
+                {autoUploadMode === "schedule" ? <>
+                <div>
+                  <label className="muted" htmlFor="auto-upload-date">First publish date</label>
+                  <input id="auto-upload-date" type="date" min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())} value={autoUploadStartDate} onChange={(event) => setAutoUploadStartDate(event.target.value)} required />
+                </div>
+                <div>
+                  <label className="muted" htmlFor="auto-upload-time">Channel posting time · IST</label>
+                  <input id="auto-upload-time" type="time" value={autoUploadTime} onChange={(event) => setAutoUploadTime(event.target.value)} required />
+                  <span className="muted">Pre-filled from this channel’s saved schedule slot when available. Adjust any time.</span>
+                </div>
+                <div>
+                  <label className="muted" htmlFor="auto-upload-cadence">Space videos</label>
+                  <select id="auto-upload-cadence" value={autoUploadCadence} onChange={(event) => setAutoUploadCadence(Number(event.target.value))}>
+                    <option value={1}>Every day</option><option value={2}>Every 2 days</option><option value={3}>Every 3 days</option><option value={7}>Every week</option>
+                  </select>
+                </div>
+                </> : null}
+              </div> : <div className="card publish-now-note"><strong>Videos will upload to the selected channel and be public as soon as YouTube finishes processing them.</strong><span className="muted">Each video is analyzed and published one at a time. You can still edit its details from the library.</span></div>}
+              <button className="btn" type="submit" disabled={!autoUploadFiles.length || !autoUploadChannel || busyMsg !== null}>
+                <Upload size={15} /><span>{autoUploadMode === "now" ? `Publish ${autoUploadFiles.length || "videos"} now` : `Upload & schedule ${autoUploadFiles.length || "videos"}`}</span>
+              </button>
+              <span className="muted">{autoUploadMode === "now" ? "Videos are uploaded as public. Confirm your selected channel and metadata before publishing." : "Videos are queued as private on YouTube first. Your selected date/time controls when each scheduled video goes public; generated title, description, tags, and thumbnail can be reviewed in the queue below."}</span>
+            </form>
+
+            <div className="card auto-calendar">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <div><h3 style={{ margin: 0 }}>Publishing calendar</h3><span className="muted">Upcoming uploads · India Standard Time</span></div>
+                {uploadedBatchIds.length ? <span className="pill cyan">Latest batch · {uploadedBatchIds.length} videos</span> : null}
+              </div>
+                  {state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).length === 0 ? <span className="muted">Your scheduled videos will appear here.</span> : (
+                <div className="auto-calendar-list">
+                  {state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).map((job) => {
+                    const project = state.projects.find((item) => item._id === job.projectId);
+                    const video = state.renderedVideos.find((item) => item.projectId === job.projectId);
+                    if (!project || !video) return null;
+                    const draft = projectSeoDrafts[project._id] ?? {
+                      title: project.seo.title,
+                      description: project.seo.description,
+                      tags: project.seo.tags.join(", "),
+                      privacyStatus: project.seo.privacyStatus,
+                      publishAt: toLocalDateTimeValue(new Date(job.publishAt)),
+                    };
+                    return (
+                      <article className="auto-calendar-item" key={job._id}>
+                        <div className="auto-calendar-video">
+                          <video className="auto-calendar-player" src={video.mp4Url} controls preload="metadata" poster={video.thumbnailUrl ?? undefined} aria-label={`Play ${draft.title}`} />
+                          <div className="auto-calendar-video-copy"><strong>{draft.title}</strong><span className="muted">{getChannelDisplay(state.channels, job.channelKey).title} · {new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span><span className={job.status === "failed" ? "pill slate" : job.status === "published" ? "pill green" : "pill purple"}>{job.status === "uploading" ? `Uploading ${job.uploadProgressPct}%` : job.status}</span>{video.durationSec ? <span className="muted">{video.durationSec}s · {video.resolution} · {video.fileSizeMb} MB</span> : null}{job.lastError ? <span className="muted" role="status">{job.lastError}</span> : null}</div>
+                        </div>
+                        <details className="auto-card-details"><summary>Edit details, thumbnail &amp; schedule</summary><div className="auto-calendar-fields">
+                          <label className="muted" htmlFor={`auto-thumbnail-${project._id}`}>Custom thumbnail · JPG, max 5 MB</label>
+                          <input id={`auto-thumbnail-${project._id}`} type="file" accept="image/jpeg,.jpg,.jpeg" onChange={async (event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (!file) return;
+                            if (file.size > 5 * 1024 * 1024) { setErrorBanner("Thumbnail image must be 5 MB or smaller."); return; }
+                            const formData = new FormData();
+                            formData.set("thumbnail", file);
+                            setBusyMsg("Saving custom thumbnail...");
+                            try {
+                              const response = await fetch(`/api/auto-publisher/${project._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
+                              const result = await response.json() as { error?: string; warning?: string | null };
+                              if (!response.ok) { setErrorBanner(result.error || "Unable to save thumbnail."); return; }
+                              if (result.warning) setErrorBanner(result.warning);
+                              await refresh();
+                            } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail."); }
+                            finally { setBusyMsg(null); }
+                          }} />
+                          <label className="muted" htmlFor={`auto-title-${project._id}`}>Title</label>
+                          <input id={`auto-title-${project._id}`} maxLength={100} value={draft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, title: event.target.value } }))} />
+                          <label className="muted" htmlFor={`auto-description-${project._id}`}>Description</label>
+                          <textarea id={`auto-description-${project._id}`} rows={4} maxLength={5000} value={draft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, description: event.target.value } }))} />
+                          <label className="muted" htmlFor={`auto-tags-${project._id}`}>Tags</label>
+                          <input id={`auto-tags-${project._id}`} value={draft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, tags: event.target.value } }))} />
+                          <label className="muted" htmlFor={`auto-datetime-${project._id}`}>Publish date &amp; time</label>
+                          <input id={`auto-datetime-${project._id}`} type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={draft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, publishAt: event.target.value } }))} />
+                          <div className="row"><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={() => void handleSaveProjectSeo(project, draft)}>Save details &amp; schedule</button><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={async () => { const saved = await handleSaveProjectSeo(project, draft); if (saved) await handleRenderThumbnail(project._id); }}>Save &amp; regenerate thumbnail</button><a href={video.mp4Url} download className="btn secondary sm"><Download size={14} /> Download original</a></div>
+                        </div></details>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        ) : null}
+
         {tab === "history" ? (
           <div className="card">
-            <h2 style={{ margin: 0 }}>Publishing History &amp; Links</h2>
-            {state.history.length === 0 ? (
+            <h2 style={{ margin: 0 }}>Published on YouTube</h2>
+            {state.history.filter((item) => !item.simulated).length === 0 ? (
               <span className="muted">
-                No uploads executed yet. Click &ldquo;Upload to YouTube&rdquo; in Video Library or
-                Scheduler to publish or schedule.
+                No confirmed YouTube uploads yet. Videos appear here after YouTube accepts them.
               </span>
             ) : (
               <div className="grid">
-                {state.history.map((item) => (
+                {state.history.filter((item) => !item.simulated).map((item) => (
                   <div key={item._id} className="card" style={{ background: "rgba(16, 19, 41, 0.72)" }}>
                     <div className="row" style={{ justifyContent: "space-between" }}>
                       <strong>{item.channelTitle}</strong>
-                      <span className={item.simulated ? "pill purple" : "pill green"}>
-                        <span className={item.simulated ? "status-dot pulse-cyan" : "status-dot rendered"} />
-                        <span>{item.simulated ? "Preview Mode" : "Uploaded to YouTube"}</span>
-                      </span>
+                      <span className="pill green"><span className="status-dot rendered" /><span>Uploaded to YouTube</span></span>
                     </div>
                     <div>{item.title}</div>
                     <div className="muted">
@@ -1633,26 +1856,7 @@ export const App: React.FC = () => {
           </div>
         ) : null}
 
-        {tab === "billing" ? (
-          <BillingView onWorkspaceUpdated={refresh} setBusyMsg={setBusyMsg} />
-        ) : null}
 
-        {tab === "developer" ? (
-          <DeveloperView
-            appDomain={state.appDomain}
-            oauthConfigured={state.oauthConfigured}
-            stripeConfigured={state.stripeConfigured}
-          />
-        ) : null}
-
-        {tab === "portal" && state.user.role === "owner" ? (
-          <PortalPage
-            authenticated={auth.authenticated}
-            appDomain={auth.appDomain}
-            systemHealthy={systemHealthy}
-            onNavigate={navigate}
-          />
-        ) : null}
       </main>
     </div>
   );

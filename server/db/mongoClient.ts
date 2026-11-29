@@ -9,9 +9,13 @@ let lastError: string | null = null;
 const MONGODB_URI =
   process.env.MONGO_URI ||
   process.env.MONGODB_URI ||
-  "mongodb+srv://matremanish52:matre58@cluster0.9vwzolf.mongodb.net/arioFinance?retryWrites=true&w=majority&appName=Cluster0";
+  "";
 
 export async function initMongo(): Promise<Db | null> {
+  if (!MONGODB_URI) {
+    lastError = "MongoDB is not configured.";
+    return null;
+  }
   if (dbInstance && isConnected) {
     return dbInstance;
   }

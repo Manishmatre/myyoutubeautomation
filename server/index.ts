@@ -2,6 +2,7 @@ import "dotenv/config";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import multer from "multer";
 import cors from "cors";
 import express, { type Request, type Response } from "express";
 import { CREDIT_PACKS, PLANS, getPlanDefinition } from "./config/plans";
@@ -21,6 +22,7 @@ import {
   verifyPassword,
 } from "./security/crypto";
 import { generateAiVideoProject } from "./services/aiEngine";
+import { generateUploadMetadata } from "./services/groqMetadataService";
 import {
   applyCreditPackPurchase,
   applyPlanUpgrade,
@@ -32,10 +34,12 @@ import {
 } from "./services/billingService";
 import {
   enqueuePublishingJob,
+  publishJobNow,
   processPublishingJob,
   startAutomationScheduler,
 } from "./services/queueService";
 import {
+  getRenderProgress,
   renderProjectVideo,
   renderThumbnailForProject,
 } from "./services/renderService";
@@ -45,17 +49,55 @@ import {
   handleGoogleLoginCallback,
   handleYouTubeOAuthCallback,
   isGoogleOAuthConfigured,
+  cancelScheduledYouTubeVideo,
+  describeYouTubeAuthorizationError,
+  getYouTubeChannelAnalytics,
+  getYouTubeChannelSettings,
+  updateYouTubeChannelSettings,
+  updateScheduledYouTubeVideo,
 } from "./services/youtubeService";
 import { getMongoStatus } from "./db/mongoClient";
 import { hydrateFromMongo, syncDbToMongo } from "./db/mongoSync";
 import { getCloudinaryStatus, uploadMediaToCloudinary } from "./services/cloudinaryService";
+import { startDailyAutomationRun, startDailyAutomationScheduler } from "./services/dailyAutomationService";
+import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
+import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
-import type { BillingInterval, PlanId, UserDoc, WorkspaceDoc } from "./types/automation";
+import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 5000);
 const APP_DOMAIN = process.env.APP_DOMAIN || "viralmotionstudio.toolio.tech";
+const INCOMING_DIR = path.resolve(process.cwd(), "out", "incoming");
+const incomingVideoUpload = multer({
+  dest: INCOMING_DIR,
+  limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 36 },
+  fileFilter: (_req, file, callback) => {
+    if (file.fieldname === "thumbnails" || file.fieldname === "thumbnail" || file.fieldname === "analysisFrames") {
+      callback(null, file.mimetype === "image/jpeg");
+      return;
+    }
+    const extension = path.extname(file.originalname).toLowerCase();
+    const supported = new Set([".mp4", ".mov", ".m4v", ".webm"]);
+    if (!supported.has(extension) || !["video/mp4", "video/quicktime", "video/webm", "application/octet-stream"].includes(file.mimetype)) {
+      callback(new Error("Upload MP4, MOV, M4V, or WebM videos only."));
+      return;
+    }
+    callback(null, true);
+  },
+});
+const incomingThumbnailUpload = multer({
+  dest: INCOMING_DIR,
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (file.mimetype !== "image/jpeg") {
+      callback(new Error("Use a JPG/JPEG thumbnail image."));
+      return;
+    }
+    callback(null, true);
+  },
+});
 
 app.set("trust proxy", 1);
 
@@ -173,6 +215,12 @@ function sanitizeUser(user: UserDoc) {
   };
 }
 
+function isPlatformOwner(user: UserDoc | undefined): boolean {
+  const configuredOwner = process.env.PLATFORM_OWNER_EMAIL?.trim().toLowerCase() ||
+    process.env.OWNER_EMAIL?.trim().toLowerCase();
+  return Boolean(configuredOwner && user?.email.toLowerCase() === configuredOwner);
+}
+
 function resolveSafeRedirectTarget(rawTarget: string | undefined): string {
   if (!rawTarget) return "/";
   if (rawTarget.startsWith("/") && !rawTarget.startsWith("//")) {
@@ -205,6 +253,7 @@ app.get("/api/health", (_req, res) => {
     ok: true,
     domain: APP_DOMAIN,
     oauthConfigured: isGoogleOAuthConfigured(),
+    dailyAutomationConfigured: isDailyStoryAgentConfigured(),
     stripeConfigured: isStripeConfigured(),
     timestamp: new Date().toISOString(),
   });
@@ -313,6 +362,7 @@ app.get("/api/auth/me", optionalAuth, (req: AuthenticatedRequest, res) => {
   res.json({
     authenticated: true,
     user: sanitizeUser(req.authUser),
+    platformOwner: isPlatformOwner(req.authUser),
     workspace: req.workspace,
     plan: getPlanDefinition(req.workspace.planId),
     workspaces,
@@ -376,15 +426,15 @@ async function handleUnifiedGoogleOAuthCallback(req: Request, res: Response) {
         : "ws_founder";
 
     const info = await handleYouTubeOAuthCallback(code, channelKey, workspaceId);
+    const returnUrl = `${process.env.PUBLIC_APP_URL?.replace(/\/$/, "") ?? "http://localhost:5173"}/app/channels`;
     res.send(
       `<html><body style="font-family:Inter,sans-serif;background:#090B18;color:#F8FAFC;padding:48px;max-width:560px;margin:auto;">
+        <meta http-equiv="refresh" content="2;url=${returnUrl}">
         <div style="border:1px solid rgba(167,139,250,0.34);border-radius:16px;padding:28px;background:#151832;">
           <div style="color:#22D3EE;font-weight:700;font-size:13px;letter-spacing:0.08em;">YOUTUBE CHANNEL CONNECTED</div>
-          <h2 style="margin:10px 0 8px;color:#A78BFA;">${info.channelTitle}</h2>
-          <p style="color:#9299B0;font-size:14px;line-height:1.6;">
-            Channel ID <code>${info.channelId}</code> linked to slot <strong>${info.channelKey}</strong> with AES-256-GCM encrypted token storage.
-          </p>
-          <p style="color:#9299B0;font-size:13px;">You can close this tab and return to your ViralMotionStudio dashboard.</p>
+          <h2 style="margin:10px 0 8px;color:#A78BFA;">${info.channels.length} YouTube channel${info.channels.length === 1 ? "" : "s"} connected</h2>
+          <p style="color:#9299B0;font-size:14px;line-height:1.6;">Your selected Google account’s available channels are now linked to this workspace.</p>
+          <p style="color:#9299B0;font-size:13px;">Returning you to your connected channels… <a style="color:#A78BFA" href="${returnUrl}">Continue now</a></p>
         </div>
       </body></html>`,
     );
@@ -394,10 +444,29 @@ async function handleUnifiedGoogleOAuthCallback(req: Request, res: Response) {
   }
 }
 
+app.get("/api/meta/oauth/callback", async (req: Request, res: Response) => {
+  const code = String(req.query.code ?? "");
+  const state = verifyOAuthState(String(req.query.state ?? ""));
+  const oauthError = String(req.query.error_description ?? req.query.error ?? "");
+  if (oauthError) { res.status(400).send(`Meta authorization was cancelled or denied: ${oauthError}`); return; }
+  if (!code || state?.purpose !== "meta" || !state.workspaceId || !state.userId) { res.status(400).send("Invalid or expired Meta authorization state. Return to Social accounts and reconnect."); return; }
+  const ownsWorkspace = readDb().workspaces.some((workspace) => workspace._id === state.workspaceId && workspace.ownerUserId === state.userId);
+  if (!ownsWorkspace) { res.status(403).send("This Meta connection state does not match the workspace owner."); return; }
+  try {
+    const count = await handleMetaOAuthCallback(code, state);
+    const returnUrl = `${process.env.PUBLIC_APP_URL?.replace(/\/$/, "") ?? "http://localhost:5173"}/app/channels?meta=connected`;
+    res.send(`<html><body style="font-family:Arial;background:#0b1020;color:#fff;padding:48px"><h2>Meta accounts connected</h2><p>${count} Facebook Page and linked Instagram destination(s) found.</p><a href="${returnUrl}" style="color:#9b8cff">Return to Social accounts</a><script>setTimeout(()=>location.href=${JSON.stringify(returnUrl)},1600)</script></body></html>`);
+  } catch (error) { res.status(502).send(`Meta connection failed: ${error instanceof Error ? error.message : String(error)}`); }
+});
+
 app.get("/api/auth/google/callback", handleUnifiedGoogleOAuthCallback);
 app.get("/api/youtube/oauth/callback", handleUnifiedGoogleOAuthCallback);
 
 app.post("/api/auth/register", rateLimitAuth, (req, res) => {
+  if (readDb().users.length > 0) {
+    res.status(403).json({ error: "This is a private YouTube workspace. New account registration is disabled." });
+    return;
+  }
   const { email, password, name } = req.body as {
     email?: string;
     password?: string;
@@ -463,6 +532,11 @@ app.post("/api/auth/login", rateLimitAuth, (req, res) => {
     password?: string;
   };
   const cleanEmail = email?.trim().toLowerCase() ?? "";
+  const allowedOwnerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
+  if (allowedOwnerEmail && cleanEmail !== allowedOwnerEmail) {
+    res.status(401).json({ error: "This private YouTube workspace is restricted to its owner account." });
+    return;
+  }
   const db = readDb();
   const user = db.users.find((u) => u.email === cleanEmail);
   if (!user || !user.passwordHash || !verifyPassword(password ?? "", user.passwordHash)) {
@@ -884,6 +958,7 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
 
   res.json({
     oauthConfigured: isGoogleOAuthConfigured(),
+    metaConfigured: Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET),
     stripeConfigured: isStripeConfigured(),
     appDomain: APP_DOMAIN,
     workspace: req.workspace,
@@ -892,24 +967,22 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
     channels: channels.map((ch) => ({
       ...ch,
       hasToken: tokens.some((t) => t.channelKey === ch.channelKey),
+      hasAnalyticsScope: tokens.some((t) => t.channelKey === ch.channelKey && (t.scope ?? "").includes("https://www.googleapis.com/auth/yt-analytics.readonly")),
+      hasChannelManageScope: tokens.some((t) => t.channelKey === ch.channelKey && (t.scope ?? "").includes("https://www.googleapis.com/auth/youtube.force-ssl")),
     })),
     schedules: db.channel_schedules.filter((s) => s.workspaceId === wsId),
     projects: db.video_projects.filter((p) => p.workspaceId === wsId),
-    renderedVideos: db.rendered_videos.filter((v) => v.workspaceId === wsId),
+    renderedVideos: db.rendered_videos.filter((v) => v.workspaceId === wsId).map((video) => ({ ...video, mp4Path: "" })),
     jobs: db.publishing_jobs.filter((j) => j.workspaceId === wsId),
     history: db.publishing_history.filter((h) => h.workspaceId === wsId),
+    socialAccounts: (db.social_accounts || []).filter((account) => account.workspaceId === wsId).map((account) => ({ _id: account._id, workspaceId: account.workspaceId, platform: account.platform, accountId: account.accountId, accountName: account.accountName, username: account.username, parentPageId: account.parentPageId, oauthEmail: account.oauthEmail, tokenExpiresAt: account.tokenExpiresAt, createdAt: account.createdAt, updatedAt: account.updatedAt })),
+    socialPublishingJobs: (db.social_publishing_jobs || []).filter((job) => job.workspaceId === wsId),
+    automationRuns: (db.daily_automation_runs || []).filter((run) => run.workspaceId === wsId).slice(0, 60),
   });
 });
 
 app.patch("/api/settings", requireAuth, (req: AuthenticatedRequest, res) => {
   const body = req.body as Record<string, unknown>;
-  const plan = getPlanDefinition(req.workspace!.planId);
-  if (body.publishingMode === "fully-automatic" && !plan.allowFullAuto) {
-    res.status(403).json({
-      error: "Fully-automatic scheduled publishing requires Creator Pro or Agency Scale.",
-    });
-    return;
-  }
 
   let saved = null;
   updateDb((db) => {
@@ -1013,6 +1086,91 @@ app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res
   res.json(result);
 });
 
+app.get("/api/meta/oauth/start", requireAuth, (req: AuthenticatedRequest, res) => {
+  const result = getMetaAuthUrl(req.workspaceId!, req.authUser!._id);
+  if (!result.configured) { res.status(503).json({ error: "Meta connection is not configured. Set META_APP_ID and META_APP_SECRET in the server environment." }); return; }
+  res.json(result);
+});
+
+app.delete("/api/meta/accounts/:id", requireAuth, (req: AuthenticatedRequest, res) => {
+  updateDb((db) => {
+    db.social_accounts = (db.social_accounts || []).filter((account) => !(account.workspaceId === req.workspaceId && account._id === req.params.id));
+  });
+  res.json({ ok: true });
+});
+
+app.post("/api/social/publish", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const body = req.body as { accountIds?: unknown; videoId?: unknown; title?: unknown; caption?: unknown; publishAt?: unknown };
+  const accountIds = Array.isArray(body.accountIds) ? [...new Set(body.accountIds.filter((id): id is string => typeof id === "string" && id.length < 160))] : [];
+  const videoId = typeof body.videoId === "string" ? body.videoId : "";
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 255) : "";
+  const caption = typeof body.caption === "string" ? body.caption.trim().slice(0, 2200) : "";
+  const publishAt = typeof body.publishAt === "string" ? new Date(body.publishAt) : new Date();
+  if (!accountIds.length || !videoId || !title || !caption || !Number.isFinite(publishAt.getTime())) { res.status(400).json({ error: "Choose at least one account and video, then add a title, caption, and valid publish time." }); return; }
+  const db = readDb();
+  const accounts = (db.social_accounts || []).filter((account) => account.workspaceId === req.workspaceId && accountIds.includes(account._id));
+  const youtubeChannels = db.youtube_channels.filter((channel) => accountIds.includes(`youtube:${channel.channelKey}`) && channel.workspaceId === req.workspaceId && channel.connected && db.youtube_tokens.some((token) => token.workspaceId === req.workspaceId && token.channelKey === channel.channelKey));
+  const video = db.rendered_videos.find((item) => item.workspaceId === req.workspaceId && item._id === videoId);
+  if (accounts.length + youtubeChannels.length !== accountIds.length) { res.status(403).json({ error: "One or more selected destinations are not connected to this workspace." }); return; }
+  if (!video) { res.status(404).json({ error: "Select a video from this workspace's library." }); return; }
+  const jobs = accounts.map((account) => makeSocialJob({ workspaceId: req.workspaceId!, accountId: account._id, platform: account.platform, videoId, title, caption, publishAt: publishAt.toISOString() }));
+  updateDb((draft) => { draft.social_publishing_jobs ||= []; draft.social_publishing_jobs.unshift(...jobs); });
+  const immediate = publishAt.getTime() <= Date.now() + 30_000;
+  const project = db.video_projects.find((item) => item._id === video.projectId && item.workspaceId === req.workspaceId);
+  if (!project) { res.status(404).json({ error: "The selected video has no library project metadata." }); return; }
+  const youtubeJobs = youtubeChannels.map((channel) => enqueuePublishingJob({ workspaceId: req.workspaceId!, channelKey: channel.channelKey, projectId: project._id, videoId: video._id, publishAt: publishAt.toISOString(), metadata: { title, description: caption, privacyStatus: immediate ? "public" : "private" } }));
+  if (immediate) {
+    res.status(202).json({ processing: true, jobs, youtubeJobs, message: "Publishing has started. Check this queue and the YouTube calendar for progress and results." });
+    void Promise.allSettled([...jobs.map((job) => runMetaPublishingJob(job._id, req.workspaceId!)), ...youtubeJobs.map((job) => publishJobNow(job._id, req.workspaceId!))]).then((results) => {
+      for (const result of results) if (result.status === "rejected") console.error("[Social publisher] Immediate publish failed:", result.reason instanceof Error ? result.reason.message : result.reason);
+    });
+    return;
+  }
+  // Upload scheduled YouTube posts privately now, with YouTube's scheduled release timestamp.
+  res.status(201).json({ jobs, youtubeJobs, message: "Posts added to the schedule." });
+  void Promise.allSettled(youtubeJobs.map((job) => processPublishingJob(job._id, req.workspaceId!))).then((results) => {
+    for (const result of results) if (result.status === "rejected") console.error("[Social publisher] Scheduled YouTube upload failed:", result.reason instanceof Error ? result.reason.message : result.reason);
+  });
+});
+
+app.get("/api/youtube/channels/:channelKey/settings", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    res.json(await getYouTubeChannelSettings(req.workspaceId!, String(req.params.channelKey)));
+  } catch (error) {
+    const authorizationError = describeYouTubeAuthorizationError(error);
+    const message = authorizationError ?? (error instanceof Error ? error.message : "Unable to load YouTube channel settings.");
+    res.status(authorizationError ? 401 : /reconnect|connect this/i.test(message) ? 403 : 502).json({ error: message });
+  }
+});
+
+app.patch("/api/youtube/channels/:channelKey/settings", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const body = req.body as Record<string, unknown>;
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
+  const defaultLanguage = typeof body.defaultLanguage === "string" ? body.defaultLanguage.trim() : "";
+  const keywords = typeof body.keywords === "string" ? body.keywords.trim() : "";
+  try {
+    res.json(await updateYouTubeChannelSettings({ workspaceId: req.workspaceId!, channelKey: String(req.params.channelKey), description, country, defaultLanguage, keywords }));
+  } catch (error) {
+    const authorizationError = describeYouTubeAuthorizationError(error);
+    const message = authorizationError ?? (error instanceof Error ? error.message : "Unable to save YouTube channel settings.");
+    res.status(authorizationError ? 401 : /reconnect|connect this|forbidden|insufficient/i.test(message) ? 403 : 400).json({ error: message });
+  }
+});
+
+app.get("/api/youtube/channels/:channelKey/analytics", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const ranges: Record<string, number> = { "7d": 7, "28d": 28, "90d": 90, "365d": 365 };
+  const range = String(req.query.range ?? "28d");
+  if (!(range in ranges)) { res.status(400).json({ error: "Choose an analytics range of 7, 28, 90, or 365 days." }); return; }
+  try {
+    res.json(await getYouTubeChannelAnalytics({ workspaceId: req.workspaceId!, channelKey: String(req.params.channelKey), days: ranges[range] }));
+  } catch (error) {
+    const authorizationError = describeYouTubeAuthorizationError(error);
+    const message = authorizationError ?? (error instanceof Error ? error.message : "Unable to load YouTube Analytics.");
+    res.status(authorizationError ? 401 : /reconnect|connect this/i.test(message) ? 403 : 502).json({ error: message });
+  }
+});
+
 app.patch("/api/schedules/:id", requireAuth, (req: AuthenticatedRequest, res) => {
   const { id } = req.params;
   const patch = req.body as Record<string, unknown>;
@@ -1031,18 +1189,84 @@ app.patch("/api/schedules/:id", requireAuth, (req: AuthenticatedRequest, res) =>
   res.json({ ok: true });
 });
 
+app.patch("/api/automation/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, res) => {
+  const channelKey = String(req.params.channelKey);
+  const body = req.body as { autoGenerateEnabled?: unknown; automationPrompt?: unknown; timeIst?: unknown; format?: unknown; leadTimeMinutes?: unknown; socialAccountIds?: unknown; voice?: unknown };
+  const db = readDb();
+  const workspace = db.workspaces.find((item) => item._id === req.workspaceId);
+  const channel = db.youtube_channels.find((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey);
+  const schedule = db.channel_schedules.find((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey);
+  if (!workspace || !channel || !schedule) { res.status(404).json({ error: "Connected channel schedule not found." }); return; }
+  if (typeof body.autoGenerateEnabled !== "boolean") { res.status(400).json({ error: "Choose whether daily AI automation is enabled for this channel." }); return; }
+  const autoGenerateEnabled = body.autoGenerateEnabled;
+  const prompt = typeof body.automationPrompt === "string" ? body.automationPrompt.trim() : "";
+  const timeIst = typeof body.timeIst === "string" ? body.timeIst : "";
+  const format = body.format === "long-form" ? "long-form" : body.format === "short" ? "short" : null;
+  const leadTimeMinutes = Number(body.leadTimeMinutes);
+  const voice = ["en-US-AriaNeural", "en-US-GuyNeural", "en-GB-SoniaNeural", "en-IN-NeerjaNeural"].includes(String(body.voice)) ? String(body.voice) as "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural" : "en-US-AriaNeural";
+  const socialAccountIds = Array.isArray(body.socialAccountIds) ? [...new Set(body.socialAccountIds.filter((item): item is string => typeof item === "string"))] : [];
+  if (body.autoGenerateEnabled && !isDailyStoryAgentConfigured()) { res.status(503).json({ error: "Configure GEMINI_API_KEY or GROQ_API_KEY on the server before enabling the daily AI writer and editor agents." }); return; }
+  if (body.autoGenerateEnabled && (!channel.connected || !db.youtube_tokens.some((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey))) { res.status(409).json({ error: "Connect this YouTube channel before enabling automatic publishing." }); return; }
+  const plan = getPlanDefinition(workspace.planId);
+  if (body.autoGenerateEnabled && !plan.allowFullAuto) { res.status(403).json({ error: `${plan.name} does not include fully automatic publishing.` }); return; }
+  if (body.autoGenerateEnabled && !["active", "trialing"].includes(workspace.subscriptionStatus)) { res.status(403).json({ error: "The workspace subscription must be active to run daily automation." }); return; }
+  if (body.autoGenerateEnabled && !plan.allowedFormats.includes(format || "short")) { res.status(403).json({ error: `${plan.name} does not allow this video format.` }); return; }
+  if (!format || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst) || !Number.isInteger(leadTimeMinutes) || leadTimeMinutes < 60 || leadTimeMinutes > 1440 || (body.autoGenerateEnabled && (prompt.length < 20 || prompt.length > 1200))) {
+    res.status(400).json({ error: "Set a valid format, IST publishing time, 60–1,440 minute preparation window, and channel brief of 20–1,200 characters." }); return;
+  }
+  const permittedAccounts = (db.social_accounts || []).filter((item) => item.workspaceId === req.workspaceId && socialAccountIds.includes(item._id));
+  if (permittedAccounts.length !== socialAccountIds.length) { res.status(403).json({ error: "One or more selected Meta accounts are outside this workspace." }); return; }
+  if (body.autoGenerateEnabled) {
+    const activeScheduleCount = db.channel_schedules.filter((item) => item.workspaceId === req.workspaceId && item.channelKey !== channelKey && item.autoGenerateEnabled).length;
+    if (activeScheduleCount + 1 > Math.max(1, plan.maxDailyPublishes)) { res.status(403).json({ error: `Your ${plan.name} plan allows ${plan.maxDailyPublishes} daily channel post(s). Disable another channel or change plans.` }); return; }
+  }
+  updateDb((draft) => {
+    const index = draft.channel_schedules.findIndex((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey);
+    if (index >= 0) draft.channel_schedules[index] = { ...draft.channel_schedules[index], enabled: autoGenerateEnabled, autoGenerateEnabled, automationPrompt: prompt, timeIst, format, leadTimeMinutes, socialAccountIds, voice, updatedAt: new Date().toISOString() };
+    const settingsIndex = draft.automation_settings.findIndex((item) => item.workspaceId === req.workspaceId);
+    if (settingsIndex >= 0 && body.autoGenerateEnabled) draft.automation_settings[settingsIndex] = { ...draft.automation_settings[settingsIndex], schedulerRunning: true, publishingMode: "fully-automatic", updatedAt: new Date().toISOString() };
+  });
+  res.json({ ok: true, schedule: readDb().channel_schedules.find((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey) });
+});
+
+app.post("/api/automation/channels/:channelKey/run", requireAuth, (req: AuthenticatedRequest, res) => {
+  try {
+    const db = readDb();
+    const channelKey = String(req.params.channelKey);
+    const schedule = db.channel_schedules.find((item) => item.workspaceId === req.workspaceId && item.channelKey === channelKey);
+    const workspace = db.workspaces.find((item) => item._id === req.workspaceId);
+    const plan = workspace ? getPlanDefinition(workspace.planId) : null;
+    if (!schedule?.autoGenerateEnabled) { res.status(409).json({ error: "Enable and save daily automation for this channel first." }); return; }
+    if (!plan?.allowFullAuto) { res.status(403).json({ error: "This workspace plan does not allow automated AI production." }); return; }
+    if (!isDailyStoryAgentConfigured()) { res.status(503).json({ error: "Configure GEMINI_API_KEY or GROQ_API_KEY on the server before starting the AI agents." }); return; }
+    const run = startDailyAutomationRun(req.workspaceId!, channelKey, true);
+    res.status(202).json({ run, message: "The writer/editor agents have started. The completed video will be scheduled for this channel's next available daily slot." });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not start this channel's automation." });
+  }
+});
+
 app.post("/api/ai/generate", requireAuth, (req: AuthenticatedRequest, res) => {
   const {
     niche = "Business stories",
     topic,
+    title,
     format = "short",
     channelKey = "channel_A",
+    voice = "en-US-AriaNeural",
   } = req.body as {
     niche?: string;
     topic?: string;
+    title?: string;
     format?: "short" | "long-form";
     channelKey?: string;
+    voice?: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
   };
+
+  if (typeof topic !== "string" || topic.trim().length < 20 || topic.length > 6000) {
+    res.status(400).json({ error: "Enter a complete story brief between 20 and 6,000 characters." });
+    return;
+  }
 
   try {
     assertFormatAllowed(req.workspaceId!, format);
@@ -1063,8 +1287,12 @@ app.post("/api/ai/generate", requireAuth, (req: AuthenticatedRequest, res) => {
     workspaceId: req.workspaceId!,
     niche,
     topic,
+    title,
     format,
     channelKey: resolvedChannelKey,
+    voice: ["en-US-AriaNeural", "en-US-GuyNeural", "en-GB-SoniaNeural", "en-IN-NeerjaNeural"].includes(voice)
+      ? voice
+      : "en-US-AriaNeural",
   });
   updateDb((db) => {
     db.video_projects.unshift(project);
@@ -1072,9 +1300,32 @@ app.post("/api/ai/generate", requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(201).json(project);
 });
 
-app.patch("/api/projects/:id/seo", requireAuth, (req: AuthenticatedRequest, res) => {
+app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest, res) => {
   const id = String(req.params.id);
-  const seoPatch = req.body as Record<string, unknown>;
+  const body = req.body as { title?: unknown; description?: unknown; tags?: unknown; publishAtIso?: unknown; privacyStatus?: unknown };
+  if (typeof body.title !== "string" || body.title.trim().length < 1 || body.title.length > 100 ||
+      typeof body.description !== "string" || body.description.length > 5000 ||
+      !Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string" || tag.length > 100) ||
+      !["private", "unlisted", "public"].includes(String(body.privacyStatus))) {
+    res.status(400).json({ error: "Enter a title, description, and valid tags." });
+    return;
+  }
+  let publishAtIso: string | null = null;
+  if (body.publishAtIso !== null && body.publishAtIso !== undefined && body.publishAtIso !== "") {
+    const date = new Date(String(body.publishAtIso));
+    if (Number.isNaN(date.getTime()) || date.getTime() < Date.now() + 30 * 60_000) {
+      res.status(400).json({ error: "Choose a publish time at least 30 minutes in the future so YouTube can receive and process the upload." });
+      return;
+    }
+    publishAtIso = date.toISOString();
+  }
+  const seoPatch = {
+    title: body.title.trim(),
+    description: body.description,
+    tags: body.tags.map((tag) => (tag as string).trim()).filter(Boolean).slice(0, 30),
+    publishAtIso,
+    privacyStatus: body.privacyStatus as "private" | "unlisted" | "public",
+  };
   let updatedProject = null;
   updateDb((db) => {
     const idx = db.video_projects.findIndex(
@@ -1083,6 +1334,7 @@ app.patch("/api/projects/:id/seo", requireAuth, (req: AuthenticatedRequest, res)
     if (idx >= 0) {
       db.video_projects[idx] = {
         ...db.video_projects[idx],
+        title: seoPatch.title,
         seo: {
           ...db.video_projects[idx].seo,
           ...seoPatch,
@@ -1090,12 +1342,100 @@ app.patch("/api/projects/:id/seo", requireAuth, (req: AuthenticatedRequest, res)
       };
       updatedProject = db.video_projects[idx];
     }
+
+    db.publishing_jobs = db.publishing_jobs.map((job) => {
+      if (job.workspaceId !== req.workspaceId || job.projectId !== id || !["scheduled", "ready", "failed"].includes(job.status)) return job;
+      return {
+        ...job,
+        metadata: {
+          ...job.metadata,
+          title: seoPatch.title,
+          description: seoPatch.description,
+          tags: seoPatch.tags,
+          privacyStatus: seoPatch.privacyStatus,
+        },
+        ...(publishAtIso ? { publishAt: publishAtIso } : {}),
+        status: "scheduled",
+        lastError: null,
+        updatedAt: new Date().toISOString(),
+      };
+    });
   });
   if (!updatedProject) {
     res.status(404).json({ error: "Project not found" });
     return;
   }
+  const scheduledJob = readDb().publishing_jobs.find(
+    (job) => job.workspaceId === req.workspaceId && job.projectId === id && job.youtubeVideoId && job.status === "scheduled",
+  );
+  if (scheduledJob) {
+    try {
+      await updateScheduledYouTubeVideo(scheduledJob);
+    } catch (error) {
+      res.status(502).json({ error: `Video details were saved, but YouTube could not update the scheduled upload: ${error instanceof Error ? error.message : String(error)}` });
+      return;
+    }
+  }
   res.json(updatedProject);
+});
+
+app.patch("/api/projects/:id/script", requireAuth, (req: AuthenticatedRequest, res) => {
+  const script = (req.body as { script?: unknown }).script;
+  if (typeof script !== "string" || script.trim().length < 20 || script.length > 6000) {
+    res.status(400).json({ error: "The narration script must be between 20 and 6,000 characters." });
+    return;
+  }
+  let updated: VideoProjectDoc | null = null;
+  updateDb((db) => {
+    const index = db.video_projects.findIndex((project) => project._id === req.params.id && project.workspaceId === req.workspaceId);
+    if (index >= 0) {
+      db.video_projects[index] = { ...db.video_projects[index], script: script.trim() };
+      updated = db.video_projects[index];
+    }
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Video project not found" });
+    return;
+  }
+  res.json(updated);
+});
+
+app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const projectId = String(req.params.id);
+  const db = readDb();
+  const project = db.video_projects.find((item) => item._id === projectId && item.workspaceId === req.workspaceId);
+  if (!project) { res.status(404).json({ error: "Video not found." }); return; }
+  if (project.compositionId !== "UploadedVideo") { res.status(400).json({ error: "Only videos imported into the personal library can be removed here." }); return; }
+  const projectJobs = db.publishing_jobs.filter((job) => job.workspaceId === req.workspaceId && job.projectId === projectId);
+  if (projectJobs.some((job) => job.status === "uploading")) { res.status(409).json({ error: "This video is uploading. Wait for it to finish before removing it." }); return; }
+  try {
+    for (const job of projectJobs.filter((item) => item.status === "scheduled" && item.youtubeVideoId)) await cancelScheduledYouTubeVideo(job);
+  } catch (error) {
+    res.status(502).json({ error: `Could not cancel the YouTube schedule, so the library item was kept. ${error instanceof Error ? error.message : ""}` });
+    return;
+  }
+  const video = db.rendered_videos.find((item) => item.workspaceId === req.workspaceId && item.projectId === projectId);
+  for (const filePath of [video?.mp4Path, video?.thumbnailPath]) {
+    if (!filePath) continue;
+    const uploadsRoot = path.resolve(process.cwd(), "data", "uploads", String(req.workspaceId));
+    const relative = path.relative(uploadsRoot, path.resolve(filePath));
+    if (!relative.startsWith("..") && !path.isAbsolute(relative) && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  updateDb((draft) => {
+    draft.video_projects = draft.video_projects.filter((item) => !(item.workspaceId === req.workspaceId && item._id === projectId));
+    draft.rendered_videos = draft.rendered_videos.filter((item) => !(item.workspaceId === req.workspaceId && item.projectId === projectId));
+    draft.publishing_jobs = draft.publishing_jobs.filter((item) => !(item.workspaceId === req.workspaceId && item.projectId === projectId));
+  });
+  res.json({ ok: true });
+});
+
+app.get("/api/render/:projectId/status", requireAuth, (req: AuthenticatedRequest, res) => {
+  const progress = getRenderProgress(String(req.params.projectId), req.workspaceId!);
+  if (!progress) {
+    res.status(404).json({ error: "Render status is not available for this project." });
+    return;
+  }
+  res.json(progress);
 });
 
 app.post("/api/render/:projectId", requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -1118,6 +1458,13 @@ app.post("/api/thumbnail/:projectId", requireAuth, async (req: AuthenticatedRequ
       String(req.params.projectId),
       req.workspaceId!,
     );
+    const scheduledJob = readDb().publishing_jobs.find((job) =>
+      job.workspaceId === req.workspaceId &&
+      job.projectId === req.params.projectId &&
+      job.youtubeVideoId &&
+      job.status === "scheduled",
+    );
+    if (scheduledJob) await updateScheduledYouTubeVideo(scheduledJob);
     res.json(thumb);
   } catch (err) {
     res.status(500).json({
@@ -1149,12 +1496,334 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
   }
 });
 
+app.get("/api/auto-publisher/media/:projectId", requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = readDb();
+  const video = db.rendered_videos.find((item) => item.projectId === req.params.projectId && item.workspaceId === req.workspaceId);
+  const project = db.video_projects.find((item) => item._id === req.params.projectId && item.workspaceId === req.workspaceId);
+  if (!video || project?.compositionId !== "UploadedVideo" || !fs.existsSync(video.mp4Path)) {
+    res.status(404).json({ error: "Uploaded video not found." });
+    return;
+  }
+  res.sendFile(video.mp4Path);
+});
+
+app.get("/api/auto-publisher/thumbnail/:projectId", requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = readDb();
+  const video = db.rendered_videos.find((item) => item.projectId === req.params.projectId && item.workspaceId === req.workspaceId);
+  const project = db.video_projects.find((item) => item._id === req.params.projectId && item.workspaceId === req.workspaceId);
+  if (!video?.thumbnailPath || project?.compositionId !== "UploadedVideo" || !fs.existsSync(video.thumbnailPath)) {
+    res.status(404).json({ error: "Video thumbnail is not available." });
+    return;
+  }
+  res.sendFile(video.thumbnailPath);
+});
+
+app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  incomingVideoUpload.fields([{ name: "videos", maxCount: 12 }, { name: "thumbnails", maxCount: 12 }, { name: "analysisFrames", maxCount: 60 }])(req, res, (uploadError) => {
+    if (uploadError) {
+      discardIncomingVideos(Object.values((req.files ?? {}) as Record<string, Express.Multer.File[]>).flat());
+      res.status(400).json({ error: uploadError instanceof Error ? uploadError.message : "Upload failed." });
+      return;
+    }
+    void (async () => {
+      const uploadFields = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+      const files = uploadFields.videos ?? [];
+      const thumbnails = uploadFields.thumbnails ?? [];
+      const analysisFrames = uploadFields.analysisFrames ?? [];
+      const workspaceId = req.workspaceId!;
+      const channelKey = String(req.body.channelKey ?? "");
+      const fallbackFormat = req.body.format === "long-form" ? "long-form" : "short";
+      const publishNow = req.body.publishMode === "now";
+      const startDate = String(req.body.startDate ?? "");
+      const timeIst = String(req.body.timeIst ?? "18:00");
+      const cadenceDays = Math.max(1, Math.min(30, Number(req.body.cadenceDays) || 1));
+      const db = readDb();
+      const channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
+      const tokenExists = db.youtube_tokens.some((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
+      const workspace = db.workspaces.find((item) => item._id === workspaceId);
+      if (!files.length) {
+        discardIncomingVideos([...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: "Choose at least one video file." });
+        return;
+      }
+      const totalBytes = [...files, ...thumbnails].reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes > 8 * 1024 * 1024 * 1024) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        res.status(413).json({ error: "A batch can contain up to 8 GB total. Split this upload into smaller batches." });
+        return;
+      }
+      if (!channel?.connected || !tokenExists) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: "Connect the selected YouTube channel before scheduling uploads." });
+        return;
+      }
+      if (!publishNow && (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst))) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: "Choose a valid first publish date and IST time." });
+        return;
+      }
+      const [year, month, day] = startDate.split("-").map(Number);
+      const [hour, minute] = timeIst.split(":").map(Number);
+      const firstPublishAt = publishNow ? new Date() : new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+      if (!publishNow && (Number.isNaN(firstPublishAt.getTime()) || firstPublishAt.getTime() < Date.now() + 30 * 60_000 || firstPublishAt.getTime() + (files.length - 1) * cadenceDays * 24 * 60 * 60 * 1000 > Date.now() + 365 * 24 * 60 * 60 * 1000)) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: "Choose a first publish time at least 30 minutes ahead. All batch videos must fit within the next 12 months." });
+        return;
+      }
+      const perDayLimit = Math.max(1, Math.min(workspace?.dailyPublishLimit ?? 1, channel.dailyLimit || 1));
+      const plannedDays = files.map((_file, index) => istDayKey(new Date(firstPublishAt.getTime() + index * cadenceDays * 24 * 60 * 60 * 1000)));
+      const overbookedDay = publishNow ? undefined : plannedDays.find((day, index) => {
+        const existingCount = db.publishing_jobs.filter((job) =>
+          job.workspaceId === workspaceId && job.channelKey === channelKey &&
+          ["scheduled", "ready", "uploading"].includes(job.status) && istDayKey(new Date(job.publishAt)) === day,
+        ).length;
+        const addedCount = plannedDays.slice(0, index + 1).filter((plannedDay) => plannedDay === day).length;
+        return existingCount + addedCount > perDayLimit;
+      });
+      if (overbookedDay) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: `The ${overbookedDay} IST slot already reaches this channel's ${perDayLimit} video/day limit. Choose a later start date or space videos further apart.` });
+        return;
+      }
+
+      const uploadRoot = path.resolve(process.cwd(), "data", "uploads", workspaceId);
+      fs.mkdirSync(uploadRoot, { recursive: true });
+      const createdProjects: VideoProjectDoc[] = [];
+      const createdVideos: Array<{ projectId: string; videoId: string; originalName: string }> = [];
+      try {
+        for (const [index, file] of files.entries()) {
+          const originalName = path.basename(file.originalname).replace(/[<>:"/\\|?*]/g, " ").replaceAll("\0", "").trim();
+          const extension = path.extname(originalName).toLowerCase();
+          const topicText = path.basename(originalName, extension)
+            .replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
+          let title = titleCaseUpload(topicText).slice(0, 90) || "Untitled video";
+          const tags = extractUploadTags(topicText);
+          let inferredCategoryId = inferYouTubeCategoryId(topicText);
+          let inferredNiche = inferUploadNiche(topicText, channel.niche);
+          let sourceMeta: { durationSec?: number; width?: number; height?: number } = {};
+          try {
+            const parsed = JSON.parse(String(req.body[`videoMeta_${index}`] ?? "{}")) as Record<string, unknown>;
+            const width = Number(parsed.width);
+            const height = Number(parsed.height);
+            const durationSec = Number(parsed.durationSec);
+            sourceMeta = {
+              ...(Number.isFinite(width) && width > 0 && width <= 16384 ? { width } : {}),
+              ...(Number.isFinite(height) && height > 0 && height <= 16384 ? { height } : {}),
+              ...(Number.isFinite(durationSec) && durationSec > 0 && durationSec <= 24 * 60 * 60 ? { durationSec } : {}),
+            };
+          } catch { /* Use the selected fallback video format if metadata is unavailable. */ }
+          const format = sourceMeta.width && sourceMeta.height && sourceMeta.width / sourceMeta.height > 1.15 ? "long-form" : sourceMeta.width && sourceMeta.height ? "short" : fallbackFormat;
+          const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
+          const videoId = `vid_${crypto.randomUUID().slice(0, 8)}`;
+          const storedName = `${projectId}${extension}`;
+          const storedPath = path.join(uploadRoot, storedName);
+          const thumbnail = thumbnails.find((item) => path.basename(item.originalname) === `thumbnail-${index}.jpg`);
+          const storedThumbnailPath = thumbnail ? path.join(uploadRoot, `${projectId}-thumbnail.jpg`) : null;
+          const fallbackDescription = `${title}\n\n${topicText || title}\n\n${[...new Set([...tags.slice(0, 5), inferredNiche.toLowerCase()])].map((tag) => `#${tag.replace(/\s+/g, "")}`).join(" ")}`.slice(0, 5000);
+          const videoAnalysisFrames = analysisFrames.filter((item) => path.basename(item.originalname).startsWith(`analysis-${index}-`));
+          const aiMetadata = await generateUploadMetadata({
+            filename: originalName,
+            format,
+            fallbackTitle: title,
+            fallbackDescription,
+            fallbackTags: tags,
+            fallbackCategoryId: inferredCategoryId,
+            fallbackNiche: inferredNiche,
+            thumbnailPaths: videoAnalysisFrames.map((item) => item.path),
+          });
+          for (const analysisFrame of videoAnalysisFrames) if (fs.existsSync(analysisFrame.path)) fs.unlinkSync(analysisFrame.path);
+          if (!aiMetadata) throw new Error(`AI could not analyze “${originalName}”. Check GROQ_API_KEY and retry; the file has not been scheduled.`);
+          title = aiMetadata.title;
+          inferredCategoryId = aiMetadata.categoryId;
+          inferredNiche = aiMetadata.niche;
+          fs.renameSync(file.path, storedPath);
+          if (thumbnail && storedThumbnailPath) fs.renameSync(thumbnail.path, storedThumbnailPath);
+          const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
+          const nowIso = new Date().toISOString();
+          const project: VideoProjectDoc = {
+            _id: projectId,
+            workspaceId,
+            title,
+            topic: topicText || title,
+            niche: inferredNiche,
+            format,
+            compositionId: "UploadedVideo",
+            channelKey,
+            hook: title,
+            script: "",
+            scenes: [],
+            seo: {
+              title: format === "short" && !/#shorts/i.test(title) ? `${title} #Shorts`.slice(0, 100) : title.slice(0, 100),
+              description: aiMetadata.description || fallbackDescription,
+              tags: aiMetadata.tags,
+              categoryId: inferredCategoryId,
+              privacyStatus: publishNow ? "public" : "private",
+              publishAtIso: null,
+            },
+            status: "queued",
+            createdAt: nowIso,
+          };
+          const video: RenderedVideoDoc = {
+            _id: videoId,
+            workspaceId,
+            projectId,
+            compositionId: "UploadedVideo",
+            format,
+            mp4Path: storedPath,
+            mp4Url: `/api/auto-publisher/media/${projectId}`,
+            thumbnailPath: storedThumbnailPath,
+            thumbnailUrl: storedThumbnailPath ? `/api/auto-publisher/thumbnail/${projectId}` : null,
+            fileSizeMb,
+            durationSec: Math.round(sourceMeta.durationSec ?? 0),
+            resolution: sourceMeta.width && sourceMeta.height ? `${sourceMeta.width}x${sourceMeta.height}` : format === "short" ? "1080x1920 target" : "1920x1080 target",
+            fps: 0,
+            renderedAt: nowIso,
+          };
+          createdProjects.push(project);
+          createdVideos.push({ projectId, videoId, originalName });
+          updateDb((draft) => {
+            draft.video_projects.unshift(project);
+            draft.rendered_videos.unshift(video);
+          });
+        }
+
+        updateDb((draft) => {
+          const index = draft.automation_settings.findIndex((item) => item.workspaceId === workspaceId);
+          if (index >= 0) draft.automation_settings[index] = {
+            ...draft.automation_settings[index],
+            schedulerRunning: true,
+            publishingMode: "fully-automatic",
+            updatedAt: new Date().toISOString(),
+          };
+        });
+
+        for (const project of createdProjects) {
+          const video = readDb().rendered_videos.find((item) => item.projectId === project._id && item.workspaceId === workspaceId);
+          if (video?.thumbnailPath) continue;
+          try { await renderThumbnailForProject(project._id, workspaceId); }
+          catch (error) { console.error(`[AutoPublisher] Thumbnail generation failed for ${project._id}:`, error); }
+        }
+
+        const createdJobs = createdVideos.map((video, index) => {
+          const publishAt = new Date(firstPublishAt.getTime() + (publishNow ? index * 1000 : index * cadenceDays * 24 * 60 * 60 * 1000)).toISOString();
+          return enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
+        });
+        if (publishNow) void (async () => {
+          for (const job of createdJobs) {
+            try { await processPublishingJob(job._id, workspaceId); }
+            catch (error) { console.error(`[AutoPublisher] Immediate YouTube publish failed for ${job._id}:`, error); }
+          }
+        })();
+
+        res.status(201).json({
+          projects: createdProjects,
+          videos: createdVideos,
+          jobs: readDb().publishing_jobs.filter((job) => createdProjects.some((project) => project._id === job.projectId)),
+          schedulerEnabled: true,
+          recommendedTimeIst: timeIst,
+        });
+      } catch (error) {
+        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
+        const failedProjectIds = new Set(createdProjects.map((project) => project._id));
+        const storedVideos = readDb().rendered_videos.filter((video) => failedProjectIds.has(video.projectId) && video.workspaceId === workspaceId);
+        updateDb((draft) => {
+          draft.video_projects = draft.video_projects.filter((project) => !failedProjectIds.has(project._id));
+          draft.rendered_videos = draft.rendered_videos.filter((video) => !failedProjectIds.has(video.projectId));
+        });
+        for (const video of storedVideos) for (const storedPath of [video.mp4Path, video.thumbnailPath]) if (storedPath && fs.existsSync(storedPath)) fs.rmSync(storedPath, { force: true });
+        for (const video of createdVideos) {
+          const videoPath = path.join(uploadRoot, `${video.projectId}${path.extname(video.originalName).toLowerCase()}`);
+          if (fs.existsSync(videoPath)) fs.rmSync(videoPath, { force: true });
+        }
+        res.status(500).json({ error: error instanceof Error ? error.message : "Unable to prepare uploaded videos." });
+      }
+    })();
+  });
+});
+
+app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  incomingThumbnailUpload.single("thumbnail")(req, res, async (uploadError) => {
+    if (uploadError) {
+      res.status(400).json({ error: uploadError instanceof Error ? uploadError.message : "Thumbnail upload failed." });
+      return;
+    }
+    const file = req.file;
+    const projectId = String(req.params.projectId);
+    const db = readDb();
+    const project = db.video_projects.find((item) => item._id === projectId && item.workspaceId === req.workspaceId && item.compositionId === "UploadedVideo");
+    const video = db.rendered_videos.find((item) => item.projectId === projectId && item.workspaceId === req.workspaceId);
+    if (!file || !project || !video) {
+      if (file && fs.existsSync(file.path)) fs.rmSync(file.path, { force: true });
+      res.status(404).json({ error: "Uploaded video or thumbnail file not found." });
+      return;
+    }
+    const thumbnailPath = path.join(path.dirname(video.mp4Path), `${projectId}-thumbnail-${crypto.randomUUID().slice(0, 6)}.jpg`);
+    try {
+      fs.renameSync(file.path, thumbnailPath);
+      const previousThumbnailPath = video.thumbnailPath;
+      updateDb((draft) => {
+        const index = draft.rendered_videos.findIndex((item) => item._id === video._id && item.workspaceId === req.workspaceId);
+        if (index >= 0) draft.rendered_videos[index] = { ...draft.rendered_videos[index], thumbnailPath, thumbnailUrl: `/api/auto-publisher/thumbnail/${projectId}` };
+      });
+      if (previousThumbnailPath && previousThumbnailPath !== thumbnailPath) {
+        const dataRoot = path.resolve(process.cwd(), "data", "uploads", String(req.workspaceId));
+        const oldPath = path.resolve(previousThumbnailPath);
+        if (oldPath.startsWith(`${dataRoot}${path.sep}`) && fs.existsSync(oldPath)) fs.rmSync(oldPath, { force: true });
+      }
+      const scheduledJob = readDb().publishing_jobs.find((job) => job.workspaceId === req.workspaceId && job.projectId === projectId && job.youtubeVideoId && job.status === "scheduled");
+      const warning = scheduledJob ? await updateScheduledYouTubeVideo(scheduledJob) : null;
+      res.json({ thumbnailUrl: `/api/auto-publisher/thumbnail/${projectId}`, warning });
+    } catch (error) {
+      if (fs.existsSync(file.path)) fs.rmSync(file.path, { force: true });
+      res.status(500).json({ error: error instanceof Error ? error.message : "Unable to save thumbnail." });
+    }
+  });
+});
+
+function discardIncomingVideos(files: readonly Express.Multer.File[]): void {
+  for (const file of files) if (fs.existsSync(file.path)) fs.rmSync(file.path, { force: true });
+}
+
+function titleCaseUpload(value: string): string {
+  return value.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+function istDayKey(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+function extractUploadTags(value: string): string[] {
+  const ignored = new Set(["with", "from", "that", "this", "have", "your", "video", "final", "export", "edited", "copy", "version", "the", "and", "for", "are", "was", "were", "into", "about", "what", "when", "where", "who", "will", "how", "why", "part", "full", "short", "shorts", "youtube"]);
+  const terms = value.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  return [...new Set(terms.filter((term) => !ignored.has(term)))].slice(0, 12);
+}
+
+function inferYouTubeCategoryId(value: string): string {
+  const text = value.toLowerCase();
+  if (/\b(game|gaming|gameplay|esports)\b/.test(text)) return "20";
+  if (/\b(music|song|album|concert|cover)\b/.test(text)) return "10";
+  if (/\b(sport|football|soccer|basketball|cricket|tennis)\b/.test(text)) return "17";
+  if (/\b(software|technology|ai|robot|computer|phone|chip|internet)\b/.test(text)) return "28";
+  if (/\b(travel|country|city|culture|history|documentary)\b/.test(text)) return "19";
+  return "27";
+}
+
+function inferUploadNiche(value: string, fallback: string): string {
+  const text = value.toLowerCase();
+  if (/\b(game|gaming|gameplay|esports)\b/.test(text)) return "Gaming";
+  if (/\b(music|song|album|concert|cover)\b/.test(text)) return "Music";
+  if (/\b(sport|football|soccer|basketball|cricket|tennis)\b/.test(text)) return "Sports";
+  if (/\b(software|technology|ai|robot|computer|phone|chip|internet)\b/.test(text)) return "Science & Technology";
+  if (/\b(travel|country|city|culture|history|documentary)\b/.test(text)) return "Travel & Culture";
+  return fallback;
+}
+
 app.post("/api/publish/run/:jobId", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const updatedJob = await processPublishingJob(
-      String(req.params.jobId),
-      req.workspaceId!,
-    );
+    const jobId = String(req.params.jobId);
+    const updatedJob = (req.body as { publishNow?: boolean })?.publishNow
+      ? await publishJobNow(jobId, req.workspaceId!)
+      : await processPublishingJob(jobId, req.workspaceId!);
     res.json(updatedJob);
   } catch (err) {
     res.status(500).json({
@@ -1166,7 +1835,7 @@ app.post("/api/publish/run/:jobId", requireAuth, async (req: AuthenticatedReques
 // ---------------- PLATFORM PORTAL & AUDIT TELEMETRY (SECURED FOR OWNER) ----------------
 
 app.get("/api/portal/overview", requireAuth, async (req: AuthenticatedRequest, res) => {
-  if (req.authUser?.role !== "owner") {
+  if (!isPlatformOwner(req.authUser)) {
     res.status(403).json({ error: "Access denied. Platform Portal is restricted to platform owners." });
     return;
   }
@@ -1243,7 +1912,7 @@ app.get("/api/portal/overview", requireAuth, async (req: AuthenticatedRequest, r
 });
 
 app.post("/api/portal/sync-mongo", requireAuth, async (req: AuthenticatedRequest, res) => {
-  if (req.authUser?.role !== "owner") {
+  if (!isPlatformOwner(req.authUser)) {
     res.status(403).json({ error: "Access denied. Owner authorization required." });
     return;
   }
@@ -1257,7 +1926,7 @@ app.post("/api/portal/sync-mongo", requireAuth, async (req: AuthenticatedRequest
 });
 
 app.post("/api/portal/test-email", requireAuth, async (req: AuthenticatedRequest, res) => {
-  if (req.authUser?.role !== "owner") {
+  if (!isPlatformOwner(req.authUser)) {
     res.status(403).json({ error: "Access denied. Owner authorization required." });
     return;
   }
@@ -1272,7 +1941,7 @@ app.post("/api/portal/test-email", requireAuth, async (req: AuthenticatedRequest
 });
 
 app.post("/api/portal/test-cloudinary", requireAuth, async (req: AuthenticatedRequest, res) => {
-  if (req.authUser?.role !== "owner") {
+  if (!isPlatformOwner(req.authUser)) {
     res.status(403).json({ error: "Access denied. Owner authorization required." });
     return;
   }
@@ -1307,6 +1976,7 @@ if (fs.existsSync(DASHBOARD_DIST)) {
 }
 
 startAutomationScheduler();
+startDailyAutomationScheduler();
 
 hydrateFromMongo(readDb())
   .then(() => {

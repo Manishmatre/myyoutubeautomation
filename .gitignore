@@ -4,7 +4,13 @@ dashboard/dist
 .DS_Store
 .env
 .chrome-temp-profile
+.agents/
+skills-lock.json
 *.log
 
 # Ignore the output video from Git but not videos you import into src/.
 out
+data/uploads/
+/data/viralmotion-db.json
+/public/uploads/
+/public/voiceover/generated/

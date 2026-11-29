@@ -162,8 +162,23 @@ export const RemotionRoot: React.FC = () => {
             category: "financial-education",
             topic: "The Rule of 72 Compounding",
             headline: "HOW MONEY DOUBLES WHILE YOU SLEEP",
-            statValue: 10.4,
-            statSuffix: "x",
+            script: "A clear explanation of the Rule of 72 and how it estimates the time needed for an investment to double.",
+            muted: false,
+          }}
+        />
+        <Composition
+          id="TemplatePlaygroundLong"
+          component={TemplateCategoryDemo}
+          durationInFrames={TEMPLATE_DEMO_DURATION}
+          fps={30}
+          width={1920}
+          height={1080}
+          schema={TemplateDemoSchema}
+          defaultProps={{
+            category: "business-stories",
+            topic: "Story documentary",
+            headline: "STORY DOCUMENTARY",
+            script: "A story told from the supplied brief.",
             muted: false,
           }}
         />

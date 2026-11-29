@@ -144,7 +144,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({
   const [activeTab, setActiveTab] = useState<"overview" | "database" | "media" | "channels" | "billing">("overview");
   const [syncingMongo, setSyncingMongo] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
-  const [testEmailRecipient, setTestEmailRecipient] = useState("arionextech@gmail.com");
+  const [testEmailRecipient, setTestEmailRecipient] = useState("");
 
   async function fetchOverview() {
     try {

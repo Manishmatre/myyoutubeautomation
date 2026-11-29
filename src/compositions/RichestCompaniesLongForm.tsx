@@ -19,6 +19,7 @@ export const LongFormSchema = z.object({
   subtitle: z.string(),
   accentColor: z.string(),
   muted: z.boolean(),
+  bgmSrc: z.string().optional(),
 });
 
 export type LongFormProps = z.infer<typeof LongFormSchema>;
@@ -108,6 +109,7 @@ export const RichestCompaniesLongForm: React.FC<LongFormProps> = ({
   subtitle,
   accentColor,
   muted,
+  bgmSrc,
 }) => {
   const theme = { ...TEMPLATE_PRESETS["business-stories"], accent: accentColor };
 
@@ -158,7 +160,7 @@ export const RichestCompaniesLongForm: React.FC<LongFormProps> = ({
       theme={theme}
       scenes={scenes}
       sfxCues={LONG_FORM_SFX}
-      bgmSrc={MANIFEST.bgmSrc}
+      bgmSrc={bgmSrc ?? MANIFEST.bgmSrc}
       bgmVolume={0.14}
       muted={muted}
       showProgressBar

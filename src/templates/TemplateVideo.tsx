@@ -142,7 +142,10 @@ const GenericStoryboardScene: React.FC<{
 export const TemplateVideo: React.FC<{
   readonly storyboard: Storyboard;
   readonly muted?: boolean;
-}> = ({ storyboard, muted = false }) => {
+  readonly bgmSrc?: string;
+  readonly voiceoverSrc?: string;
+  readonly voiceoverCaptions?: Storyboard["captions"];
+}> = ({ storyboard, muted = false, bgmSrc, voiceoverSrc, voiceoverCaptions }) => {
   const theme = TEMPLATE_PRESETS[storyboard.category];
   const defaultPhoto =
     DEFAULT_PHOTO_BY_CATEGORY[storyboard.category] ?? "assets/scenes/manhattan-skyline.jpg";
@@ -166,8 +169,10 @@ export const TemplateVideo: React.FC<{
     <VideoComposition
       theme={theme}
       scenes={scenes}
-      captions={storyboard.captions}
+      captions={voiceoverCaptions ?? storyboard.captions}
       sfxCues={storyboard.sfxCues}
+      bgmSrc={bgmSrc}
+      voiceoverSrc={voiceoverSrc}
       muted={muted}
       showHudOverlay={storyboard.visualStyle === "futuristic-hud"}
       hudLeftLabel={`ENGINE // ${storyboard.visualStyle.toUpperCase()}`}

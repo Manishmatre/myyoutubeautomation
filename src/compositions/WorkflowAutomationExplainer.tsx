@@ -42,6 +42,7 @@ import { EDITORIAL_EASE, enterSpring } from "../utils/motion";
 export const WorkflowAutomationSchema = z.object({
   accentColor: z.string(),
   muted: z.boolean(),
+  bgmSrc: z.string().optional(),
 });
 
 export type WorkflowAutomationProps = z.infer<typeof WorkflowAutomationSchema>;
@@ -673,6 +674,7 @@ const WORKFLOW_SFX = buildWorkflowSfx();
 export const WorkflowAutomationExplainer: React.FC<WorkflowAutomationProps> = ({
   accentColor,
   muted,
+  bgmSrc,
 }) => {
   const theme = { ...TEMPLATE_PRESETS["ai-technology"], accent: accentColor };
 
@@ -709,7 +711,7 @@ export const WorkflowAutomationExplainer: React.FC<WorkflowAutomationProps> = ({
       theme={theme}
       scenes={scenes}
       sfxCues={WORKFLOW_SFX}
-      bgmSrc={MANIFEST.bgmSrc}
+      bgmSrc={bgmSrc ?? MANIFEST.bgmSrc}
       bgmVolume={0.14}
       muted={muted}
       showProgressBar

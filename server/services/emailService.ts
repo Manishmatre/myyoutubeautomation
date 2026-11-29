@@ -1,23 +1,20 @@
 import nodemailer from "nodemailer";
 
-const smtpHost = process.env.SMTP_HOST || "smtp-relay.brevo.com";
+const smtpHost = process.env.SMTP_HOST || "";
 const smtpPort = Number(process.env.SMTP_PORT) || 587;
-const smtpUser = process.env.SMTP_USER || "8b2c1a002@smtp-brevo.com";
-const smtpPass = process.env.SMTP_PASS || "bskQMNuHkbiUAcS";
-const smtpFrom = process.env.SMTP_FROM || "ArionexTech Software <arionextech@gmail.com>";
+const smtpUser = process.env.SMTP_USER || "";
+const smtpPass = process.env.SMTP_PASS || "";
+const smtpFrom = process.env.SMTP_FROM || smtpUser;
 
-const transporter = nodemailer.createTransport({
+const transporter = smtpHost && smtpUser && smtpPass ? nodemailer.createTransport({
   host: smtpHost,
   port: smtpPort,
-  secure: false,
+  secure: smtpPort === 465,
   auth: {
     user: smtpUser,
     pass: smtpPass,
   },
-  tls: {
-    rejectUnauthorized: false,
-  },
-});
+}) : null;
 
 export async function sendEmail(options: {
   to: string;
@@ -25,6 +22,9 @@ export async function sendEmail(options: {
   text?: string;
   html?: string;
 }): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  if (!transporter || !smtpFrom) {
+    return { success: false, error: "SMTP is not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM." };
+  }
   try {
     const info = await transporter.sendMail({
       from: smtpFrom,
@@ -95,7 +95,7 @@ export async function getSmtpStatus(): Promise<{
   from: string;
 }> {
   return {
-    configured: Boolean(smtpHost && smtpUser),
+    configured: Boolean(transporter && smtpFrom),
     host: smtpHost,
     from: smtpFrom,
   };

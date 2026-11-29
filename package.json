@@ -5,7 +5,7 @@
   "repository": {},
   "license": "UNLICENSED",
   "engines": {
-    "node": "^20.19.0 || ^22.13.0 || >=24"
+    "node": "^22.19.0 || >=24.6.0"
   },
   "private": true,
   "dependencies": {
@@ -20,6 +20,7 @@
     "@remotion/shapes": "4.0.543",
     "@remotion/three": "4.0.543",
     "@remotion/transitions": "4.0.543",
+    "@types/multer": "^2.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "cloudinary": "^2.11.0",
     "concurrently": "^10.0.7",
@@ -31,6 +32,7 @@
     "lucide-react": "^1.72.0",
     "mongodb": "^7.9.0",
     "msedge-tts": "^2.1.1",
+    "multer": "^2.5.0",
     "music-metadata": "^12.4.0",
     "nodemailer": "^10.5.0",
     "razorpay": "^2.9.8",
@@ -55,10 +57,10 @@
   },
   "scripts": {
     "dev": "remotion studio",
-    "server": "tsx server/index.ts",
+    "server": "node --use-system-ca --import tsx server/index.ts",
     "dashboard": "vite --config dashboard/vite.config.ts",
     "build:dashboard": "vite build --config dashboard/vite.config.ts",
-    "start:prod": "tsx server/index.ts",
+    "start:prod": "node --use-system-ca --import tsx server/index.ts",
     "studio:all": "concurrently \"npm run server\" \"npm run dashboard\"",
     "generate:assets": "node scripts/generate-assets.mjs",
     "build": "remotion bundle",

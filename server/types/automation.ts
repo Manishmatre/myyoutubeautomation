@@ -154,6 +154,38 @@ export type YoutubeTokenDoc = {
   readonly updatedAt: string;
 };
 
+export type SocialAccountDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly platform: "facebook" | "instagram";
+  readonly accountId: string;
+  readonly accountName: string;
+  readonly username: string | null;
+  readonly parentPageId: string | null;
+  readonly oauthEmail: string | null;
+  readonly encryptedAccessToken: string;
+  readonly tokenExpiresAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
+export type SocialPublishingJobDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly accountId: string;
+  readonly platform: "facebook" | "instagram";
+  readonly videoId: string;
+  readonly title: string;
+  readonly caption: string;
+  readonly publishAt: string;
+  readonly status: "scheduled" | "publishing" | "published" | "failed";
+  readonly remotePostId: string | null;
+  readonly postUrl: string | null;
+  readonly lastError: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
 /** Collection: channel_schedules */
 export type ChannelScheduleDoc = {
   readonly _id: string;
@@ -164,7 +196,34 @@ export type ChannelScheduleDoc = {
   readonly format: VideoFormat;
   readonly compositionId: string;
   readonly category: string;
+  readonly autoGenerateEnabled?: boolean;
+  readonly automationPrompt?: string;
+  readonly leadTimeMinutes?: number;
+  readonly socialAccountIds?: readonly string[];
+  readonly voice?: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
   readonly updatedAt: string;
+};
+
+export type DailyAutomationRunStatus = "queued" | "writing" | "editing" | "rendering" | "scheduling" | "scheduled" | "published" | "failed";
+export type DailyAutomationRunDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly runKey: string;
+  readonly channelKey: string;
+  readonly channelTitle: string;
+  readonly storyTitle: string;
+  readonly targetPublishAt: string;
+  readonly status: DailyAutomationRunStatus;
+  readonly currentStep: string;
+  readonly projectId: string | null;
+  readonly videoId: string | null;
+  readonly youtubeJobId: string | null;
+  readonly socialJobIds: readonly string[];
+  readonly error: string | null;
+  readonly attempt: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly completedAt: string | null;
 };
 
 /** Collection: video_projects */
@@ -175,6 +234,9 @@ export type VideoProjectDoc = {
   readonly topic: string;
   readonly niche: string;
   readonly format: VideoFormat;
+  readonly musicTrack?: "cinematic-tension.wav" | "cyber-pulse.wav" | "atlas-minimal.wav";
+  readonly visualCategory?: string;
+  readonly voice?: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
   readonly compositionId: string;
   readonly channelKey: string;
   readonly hook: string;
@@ -281,6 +343,185 @@ export type AutomationSettingsDoc = {
   readonly updatedAt: string;
 };
 
+/* =========================================================
+   VIRALMOTIONSTUDIO V4 — AI VIDEO TRANSFORMER TYPES
+   ========================================================= */
+
+export type TransformStyle =
+  | "cinematic-documentary"
+  | "financial-motion"
+  | "tech-futuristic"
+  | "editorial-typography"
+  | "maps-geography"
+  | "product-explainer";
+
+export type VideoOutputFormat = "9:16" | "16:9" | "1:1";
+
+export type UploadedVideoMeta = {
+  readonly filename: string;
+  readonly originalName: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly durationSec: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly format: string;
+  readonly localPath: string;
+  readonly url: string;
+  readonly hasAudio: boolean;
+  readonly audioSampleRate?: number;
+  readonly audioChannels?: number;
+};
+
+export type TranscriptionWord = {
+  readonly word: string;
+  readonly startSec: number;
+  readonly endSec: number;
+};
+
+export type TranscriptionSegment = {
+  readonly id: string;
+  readonly text: string;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly words: readonly TranscriptionWord[];
+  readonly speaker?: string;
+  readonly isKeyPhrase?: boolean;
+};
+
+export type DetectedScene = {
+  readonly sceneIndex: number;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly visualSummary: string;
+  readonly subjects: readonly string[];
+  readonly environment: string;
+  readonly cameraMotion: string;
+};
+
+export type VideoIntelligence = {
+  readonly speech: {
+    readonly transcriptText: string;
+    readonly segments: readonly TranscriptionSegment[];
+    readonly keyPhrases: readonly string[];
+    readonly detectedSpeakers: readonly string[];
+    readonly pauses: readonly { startSec: number; endSec: number; durationSec: number }[];
+  };
+  readonly visual: {
+    readonly detectedScenes: readonly DetectedScene[];
+  };
+  readonly narrative: {
+    readonly topic: string;
+    readonly hook: string;
+    readonly mainStory: string;
+    readonly climax: string;
+    readonly conclusion: string;
+    readonly suggestedStyle: TransformStyle;
+    readonly contentGoal: "business" | "education" | "entertainment" | "marketing";
+  };
+  readonly editing: {
+    readonly recommendedCuts: readonly { startSec: number; endSec: number; reason: string }[];
+    readonly zoomMoments: readonly { timestampSec: number; intensity: number; description: string }[];
+    readonly motionOverlayMoments: readonly { timestampSec: number; style: TransformStyle; label: string }[];
+    readonly transitions: readonly string[];
+  };
+};
+
+export type SceneVisualLayer = {
+  readonly type:
+    | "original-reframed"
+    | "parallax-photo"
+    | "financial-chart"
+    | "tech-network"
+    | "map-route"
+    | "kinetic-headline"
+    | "product-flow";
+  readonly assetUrl?: string;
+  readonly heading?: string;
+  readonly subtext?: string;
+  readonly statValue?: string;
+  readonly statLabel?: string;
+  readonly chartData?: readonly { label: string; value: number; color?: string }[];
+  readonly mapFocus?: { region: string; highlightName: string };
+  readonly networkNodes?: readonly { id: string; label: string; active?: boolean }[];
+};
+
+export type SceneTreatment = {
+  readonly id: string;
+  readonly sceneIndex: number;
+  readonly label: string;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly durationSec: number;
+  readonly objective: string;
+  readonly narration: string;
+  readonly visualStyle: TransformStyle;
+  readonly visualLayer: SceneVisualLayer;
+  readonly cameraMovement: "push-in" | "pull-out" | "pan-left" | "pan-right" | "slow-drift" | "static";
+  readonly transition: "cinematic-crossfade" | "depth-morph" | "light-sweep" | "slide-left" | "none";
+  readonly audioCues: {
+    readonly soundEffect?: string;
+    readonly bgmVolume?: number;
+    readonly riser?: boolean;
+    readonly impact?: boolean;
+  };
+  readonly subtitles: {
+    readonly text: string;
+    readonly words?: readonly TranscriptionWord[];
+  };
+};
+
+export type QualityControlCheck = {
+  readonly id: string;
+  readonly label: string;
+  readonly passed: boolean;
+  readonly message: string;
+  readonly severity: "info" | "warning" | "critical";
+};
+
+export type QualityControlReport = {
+  readonly score: number;
+  readonly status: "passed" | "warning" | "failed";
+  readonly checks: readonly QualityControlCheck[];
+};
+
+export type ViralAssistantReport = {
+  readonly hooks: readonly string[];
+  readonly retentionPointers: readonly string[];
+  readonly suggestedTitles: readonly string[];
+  readonly seoDescription: string;
+  readonly tags: readonly string[];
+  readonly thumbnailConcept: string;
+};
+
+export type VideoTransformationDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly title: string;
+  readonly originalVideo: UploadedVideoMeta;
+  readonly intelligence: VideoIntelligence;
+  readonly creativeDirection: {
+    readonly style: TransformStyle;
+    readonly format: VideoOutputFormat;
+    readonly durationMode: "full" | "condensed" | "highlight";
+    readonly captionStyle: "kinetic-highlight" | "minimal-clean" | "editorial-serif" | "neon-pill";
+    readonly musicTrack: string;
+    readonly animationIntensity: "subtle" | "cinematic" | "high-energy";
+    readonly preserveOriginalAudio: boolean;
+    readonly generateVoiceover: boolean;
+  };
+  readonly storyboard: readonly SceneTreatment[];
+  readonly renderStatus: "draft" | "analyzing" | "storyboard-ready" | "rendering" | "completed" | "failed";
+  readonly renderProgress?: number;
+  readonly outputVideoUrl?: string;
+  readonly thumbnailUrl?: string;
+  readonly qcReport?: QualityControlReport;
+  readonly viralRecommendations?: ViralAssistantReport;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
 export type ViralMotionDatabase = {
   users: UserDoc[];
   workspaces: WorkspaceDoc[];
@@ -290,10 +531,14 @@ export type ViralMotionDatabase = {
   webhook_endpoints: WebhookEndpointDoc[];
   youtube_channels: YoutubeChannelDoc[];
   youtube_tokens: YoutubeTokenDoc[];
+  social_accounts?: SocialAccountDoc[];
+  social_publishing_jobs?: SocialPublishingJobDoc[];
+  daily_automation_runs?: DailyAutomationRunDoc[];
   channel_schedules: ChannelScheduleDoc[];
   video_projects: VideoProjectDoc[];
   rendered_videos: RenderedVideoDoc[];
   publishing_jobs: PublishingJobDoc[];
   publishing_history: PublishingHistoryDoc[];
   automation_settings: AutomationSettingsDoc[];
+  video_transformations?: VideoTransformationDoc[];
 };

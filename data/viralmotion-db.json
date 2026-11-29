@@ -10,7 +10,19 @@
       "role": "owner",
       "activeWorkspaceId": "ws_founder",
       "createdAt": "2026-11-12T15:15:50.272Z",
-      "lastLoginAt": "2026-11-12T17:20:27.856Z"
+      "lastLoginAt": "2026-11-23T04:57:36.208Z"
+    },
+    {
+      "_id": "usr_1697451c",
+      "email": "manishmatre58@gmail.com",
+      "name": "Manish Matre",
+      "avatarUrl": null,
+      "googleId": null,
+      "passwordHash": "5566f6afec53cb48600b0572f03f2d77:a40641517ce26704d2d9b234dbace828cf56ab883966488997aa0c90d044a5fc0febdce204f2d19ae0e41d9f323c5148b99f8ebd8fe2c85c4be690578c41337e",
+      "role": "owner",
+      "activeWorkspaceId": "ws_61eb55bf",
+      "createdAt": "2026-11-13T05:16:31.696Z",
+      "lastLoginAt": "2026-11-13T07:14:42.655Z"
     }
   ],
   "workspaces": [
@@ -22,19 +34,173 @@
       "planId": "agency",
       "subscriptionStatus": "active",
       "billingInterval": "monthly",
-      "creditsBalance": 650,
+      "creditsBalance": 2395,
       "creditsMonthlyAllowance": 350,
       "channelsLimit": 15,
       "dailyPublishLimit": 15,
       "billingCustomerId": null,
       "subscriptionId": null,
-      "currentPeriodEnd": "2026-12-13T03:49:11.914Z",
+      "currentPeriodEnd": "2026-12-13T08:03:10.206Z",
       "customDomain": "viralmotionstudio.toolio.tech",
       "createdAt": "2026-11-12T14:30:56.008Z",
-      "updatedAt": "2026-11-13T03:49:11.914Z"
+      "updatedAt": "2026-11-13T09:19:18.922Z"
+    },
+    {
+      "_id": "ws_61eb55bf",
+      "name": "Manish Matre's Studio",
+      "slug": "manish-matre-55bf",
+      "ownerUserId": "usr_1697451c",
+      "planId": "starter",
+      "subscriptionStatus": "trialing",
+      "billingInterval": "monthly",
+      "creditsBalance": 9,
+      "creditsMonthlyAllowance": 10,
+      "channelsLimit": 1,
+      "dailyPublishLimit": 1,
+      "billingCustomerId": null,
+      "subscriptionId": null,
+      "currentPeriodEnd": "2026-12-13T05:16:31.888Z",
+      "customDomain": "viralmotionstudio.toolio.tech",
+      "createdAt": "2026-11-13T05:16:31.888Z",
+      "updatedAt": "2026-11-13T07:16:50.536Z"
     }
   ],
   "credit_transactions": [
+    {
+      "_id": "tx_2f2d64aa",
+      "workspaceId": "ws_founder",
+      "amount": -1,
+      "balanceAfter": 2395,
+      "reason": "Remotion Shorts 9:16 MP4 render",
+      "referenceId": "proj_880776e0",
+      "createdAt": "2026-11-13T09:19:18.922Z"
+    },
+    {
+      "_id": "tx_b793a792",
+      "workspaceId": "ws_founder",
+      "amount": 3,
+      "balanceAfter": 2396,
+      "reason": "Automatic refund after failed render",
+      "referenceId": "proj_1ccd84e9",
+      "createdAt": "2026-11-13T08:35:47.001Z"
+    },
+    {
+      "_id": "tx_ee61357b",
+      "workspaceId": "ws_founder",
+      "amount": -3,
+      "balanceAfter": 2393,
+      "reason": "Remotion Long-form 16:9 MP4 render",
+      "referenceId": "proj_1ccd84e9",
+      "createdAt": "2026-11-13T08:35:41.394Z"
+    },
+    {
+      "_id": "tx_207e9724",
+      "workspaceId": "ws_founder",
+      "amount": 3,
+      "balanceAfter": 2396,
+      "reason": "Automatic refund after failed render",
+      "referenceId": "proj_1ccd84e9",
+      "createdAt": "2026-11-13T08:27:08.339Z"
+    },
+    {
+      "_id": "tx_94028b08",
+      "workspaceId": "ws_founder",
+      "amount": -3,
+      "balanceAfter": 2393,
+      "reason": "Remotion Long-form 16:9 MP4 render",
+      "referenceId": "proj_1ccd84e9",
+      "createdAt": "2026-11-13T08:27:07.073Z"
+    },
+    {
+      "_id": "tx_9be928b6",
+      "workspaceId": "ws_founder",
+      "amount": 600,
+      "balanceAfter": 2396,
+      "reason": "Purchased Network 600 Pack (+600 credits)",
+      "referenceId": "pack_600",
+      "createdAt": "2026-11-13T08:09:54.644Z"
+    },
+    {
+      "_id": "tx_92745734",
+      "workspaceId": "ws_founder",
+      "amount": 600,
+      "balanceAfter": 1796,
+      "reason": "Purchased Network 600 Pack (+600 credits)",
+      "referenceId": "pack_600",
+      "createdAt": "2026-11-13T08:09:53.286Z"
+    },
+    {
+      "_id": "tx_091671cb",
+      "workspaceId": "ws_founder",
+      "amount": -3,
+      "balanceAfter": 1196,
+      "reason": "Remotion Long-form 16:9 MP4 render",
+      "referenceId": "proj_88487a73",
+      "createdAt": "2026-11-13T08:06:36.869Z"
+    },
+    {
+      "_id": "tx_51d8e5ec",
+      "workspaceId": "ws_founder",
+      "amount": -1,
+      "balanceAfter": 1199,
+      "reason": "Remotion Shorts 9:16 MP4 render",
+      "referenceId": "proj_sg_geo_03",
+      "createdAt": "2026-11-13T08:06:21.674Z"
+    },
+    {
+      "_id": "tx_071bb1f2",
+      "workspaceId": "ws_founder",
+      "amount": 350,
+      "balanceAfter": 1200,
+      "reason": "Agency Scale (monthly) plan credits added",
+      "referenceId": "agency",
+      "createdAt": "2026-11-13T08:03:10.206Z"
+    },
+    {
+      "_id": "tx_51b66249",
+      "workspaceId": "ws_founder",
+      "amount": 200,
+      "balanceAfter": 850,
+      "reason": "Studio Growth (monthly) plan credits added",
+      "referenceId": "studio",
+      "createdAt": "2026-11-13T08:03:08.246Z"
+    },
+    {
+      "_id": "tx_9e6e1a92",
+      "workspaceId": "ws_61eb55bf",
+      "amount": -1,
+      "balanceAfter": 9,
+      "reason": "Remotion Shorts 9:16 MP4 render",
+      "referenceId": "proj_b6feec7d",
+      "createdAt": "2026-11-13T07:16:50.536Z"
+    },
+    {
+      "_id": "tx_435245fe",
+      "workspaceId": "ws_61eb55bf",
+      "amount": 1,
+      "balanceAfter": 10,
+      "reason": "Automatic refund after failed render",
+      "referenceId": "proj_8488dff3",
+      "createdAt": "2026-11-13T06:01:25.503Z"
+    },
+    {
+      "_id": "tx_1b59f6f6",
+      "workspaceId": "ws_61eb55bf",
+      "amount": -1,
+      "balanceAfter": 9,
+      "reason": "Remotion Shorts 9:16 MP4 render",
+      "referenceId": "proj_8488dff3",
+      "createdAt": "2026-11-13T06:01:16.154Z"
+    },
+    {
+      "_id": "tx_407b3761",
+      "workspaceId": "ws_61eb55bf",
+      "amount": 10,
+      "balanceAfter": 10,
+      "reason": "Starter Trial welcome credits",
+      "referenceId": "ws_61eb55bf",
+      "createdAt": "2026-11-13T05:16:31.888Z"
+    },
     {
       "_id": "tx_76f81761",
       "workspaceId": "ws_founder",
@@ -155,6 +321,62 @@
   ],
   "billing_invoices": [
     {
+      "_id": "inv_a227fad2",
+      "workspaceId": "ws_founder",
+      "invoiceNumber": "VMS-2026-1006",
+      "amountUsd": 149,
+      "currency": "USD",
+      "status": "paid",
+      "description": "Network 600 Pack (+600 Render Credits)",
+      "planId": null,
+      "periodStart": "2026-11-13T08:09:54.644Z",
+      "periodEnd": "2026-11-13T08:09:54.644Z",
+      "provider": "sandbox",
+      "createdAt": "2026-11-13T08:09:54.644Z"
+    },
+    {
+      "_id": "inv_49d2ac01",
+      "workspaceId": "ws_founder",
+      "invoiceNumber": "VMS-2026-1005",
+      "amountUsd": 149,
+      "currency": "USD",
+      "status": "paid",
+      "description": "Network 600 Pack (+600 Render Credits)",
+      "planId": null,
+      "periodStart": "2026-11-13T08:09:53.286Z",
+      "periodEnd": "2026-11-13T08:09:53.286Z",
+      "provider": "sandbox",
+      "createdAt": "2026-11-13T08:09:53.286Z"
+    },
+    {
+      "_id": "inv_15f6bed1",
+      "workspaceId": "ws_founder",
+      "invoiceNumber": "VMS-2026-1004",
+      "amountUsd": 149,
+      "currency": "USD",
+      "status": "paid",
+      "description": "Agency Scale Subscription (monthly)",
+      "planId": "agency",
+      "periodStart": "2026-11-13T08:03:10.206Z",
+      "periodEnd": "2026-12-13T08:03:10.206Z",
+      "provider": "sandbox",
+      "createdAt": "2026-11-13T08:03:10.206Z"
+    },
+    {
+      "_id": "inv_fc961a02",
+      "workspaceId": "ws_founder",
+      "invoiceNumber": "VMS-2026-1003",
+      "amountUsd": 89,
+      "currency": "USD",
+      "status": "paid",
+      "description": "Studio Growth Subscription (monthly)",
+      "planId": "studio",
+      "periodStart": "2026-11-13T08:03:08.246Z",
+      "periodEnd": "2026-12-13T08:03:08.246Z",
+      "provider": "sandbox",
+      "createdAt": "2026-11-13T08:03:08.246Z"
+    },
+    {
       "_id": "inv_8ae1bddc",
       "workspaceId": "ws_founder",
       "invoiceNumber": "VMS-2026-1002",
@@ -199,51 +421,221 @@
       "oauthEmail": null,
       "brandingColor": "#D4AF37",
       "createdAt": "2026-11-12T14:01:18.321Z",
-      "updatedAt": "2026-11-12T14:17:30.876Z",
+      "updatedAt": "2026-11-23T09:18:14.207Z",
       "workspaceId": "ws_founder"
     },
     {
       "_id": "ch_b",
       "channelKey": "channel_B",
-      "channelId": null,
-      "channelTitle": "Billionaire Ledger (Channel B)",
+      "channelId": "UCBzQmsV4fdcotrYE4RDERLg",
+      "channelTitle": "Adhyatmik GyanMarg",
       "niche": "Billionaires & money",
       "language": "en",
       "defaultFormat": "short",
       "dailyLimit": 1,
-      "connected": false,
+      "connected": true,
       "oauthEmail": null,
       "brandingColor": "#10B981",
       "createdAt": "2026-11-12T14:01:18.321Z",
-      "updatedAt": "2026-11-12T14:01:18.321Z",
+      "updatedAt": "2026-11-23T09:46:54.560Z",
       "workspaceId": "ws_founder"
     },
     {
       "_id": "ch_c",
       "channelKey": "channel_C",
-      "channelId": null,
-      "channelTitle": "Future Compute Lab (Channel C)",
+      "channelId": "UCG0834T7oVtYSfU0YHr2F8w",
+      "channelTitle": "NightHours Vibe",
       "niche": "AI & technology",
       "language": "en",
       "defaultFormat": "long-form",
       "dailyLimit": 1,
-      "connected": false,
+      "connected": true,
       "oauthEmail": null,
       "brandingColor": "#00E5FF",
       "createdAt": "2026-11-12T14:01:18.321Z",
-      "updatedAt": "2026-11-12T14:01:18.321Z",
+      "updatedAt": "2026-11-23T09:47:41.499Z",
       "workspaceId": "ws_founder"
+    },
+    {
+      "_id": "ch_e24ad2",
+      "workspaceId": "ws_61eb55bf",
+      "channelKey": "channel_55bf",
+      "channelId": null,
+      "channelTitle": "Manish Matre Main Channel",
+      "niche": "Business stories",
+      "language": "en",
+      "defaultFormat": "short",
+      "dailyLimit": 1,
+      "connected": false,
+      "oauthEmail": null,
+      "brandingColor": "#8247FF",
+      "createdAt": "2026-11-13T05:16:31.888Z",
+      "updatedAt": "2026-11-13T05:16:31.888Z"
+    },
+    {
+      "_id": "ch_a58f9f",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_3C5A",
+      "channelId": null,
+      "channelTitle": "sd",
+      "niche": "Motivational stories",
+      "language": "en",
+      "defaultFormat": "short",
+      "dailyLimit": 1,
+      "connected": false,
+      "oauthEmail": null,
+      "brandingColor": "#F59E0B",
+      "createdAt": "2026-11-23T06:09:32.987Z",
+      "updatedAt": "2026-11-23T06:09:32.987Z"
+    },
+    {
+      "_id": "ch_815500",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_608D",
+      "channelId": null,
+      "channelTitle": "YouTube channel 5",
+      "niche": "Business stories",
+      "language": "en",
+      "defaultFormat": "short",
+      "dailyLimit": 1,
+      "connected": false,
+      "oauthEmail": null,
+      "brandingColor": "#F59E0B",
+      "createdAt": "2026-11-23T09:33:58.301Z",
+      "updatedAt": "2026-11-23T09:33:58.301Z"
     }
   ],
   "youtube_tokens": [
     {
-      "_id": "tok_channel_A",
+      "_id": "tok_ws_founder_channel_A",
+      "workspaceId": "ws_founder",
       "channelKey": "channel_A",
-      "encryptedRefreshToken": "0b8ac8696fb2b8f779d2948a:260d3818297d47a719c25dbb3cb539bd:caa6fd9b9b27b23ee3fda2090a3993bc4e206e7693e076155c1b0c6d178e8c560771682229bceb163bb264aa740d28ea50a755708dc462a4ec4739abdad829d4a6e96cfec33e9d9314e9d17a40a73dc7399fb7e814117e05e5288b08c0a71c611d2cea2de2a5c4",
-      "scope": "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload",
+      "encryptedRefreshToken": "117ef3c1811c605397be6755:054ee894c3c5d924b83a2be46899ac37:b00f1e077bf7e6ed3c677ea1b29693e4c5ba90bb68c6d9b2f1d34edd99f4ea054df19486b6d970d78e8649bd8ed4c69d0d706d7689bb24581d700e116fa6d2c74daa050f8d3fe9b91424aedf63584a8304efd853a2f76c2b711a635eb8a4ef9b4db7e4bffc7b51d5ded97bdf791de31ca48289884019c57c79c5648c9bd418",
+      "scope": "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly",
       "tokenType": "Bearer",
-      "updatedAt": "2026-11-12T14:17:30.876Z",
-      "workspaceId": "ws_founder"
+      "updatedAt": "2026-11-23T09:18:14.207Z"
+    },
+    {
+      "_id": "tok_ws_founder_channel_B",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_B",
+      "encryptedRefreshToken": "d66e3342774bb463eb559b4f:7a08466a7aec09a5d66d8fdd61046533:a0372ebe366e5a6fe42fdf32fe5ac483bc5c6ee142d0f29c37b9045aef4f5075f7efa3afd33c4d47bbfa328d0a7732a4686eab162af0ec3aae1da43d197a95ca7cd5d806bddbc12d12ffef9f44988ff220a94debfa2c04df27489959eefbd6f672106bc86e7bca07cd86dcec1df14d6306d2009a24cdb938956d85f6a2e03b",
+      "scope": "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly",
+      "tokenType": "Bearer",
+      "updatedAt": "2026-11-23T09:46:54.560Z"
+    },
+    {
+      "_id": "tok_ws_founder_channel_C",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_C",
+      "encryptedRefreshToken": "2347c06d62c27febb1f48ab3:322b61d35cdc2f2e1e90f9c0b8926c6b:038b65ad23b9ed310b66d0119b50e37cd2609ae8169d1a53eddbdfb7afe9ad9813e629628517a830884a0353c4e9c23bac9f0d668dad256196f80e7ceb67a08a906eae053e5c9684777b72ce14ffb85721ee5d143fc9863a7305db242597437d94a57f6a322dedf64101e1b2ffc5e12f4bd6dc3a09bb9e382899b62f5d02ff",
+      "scope": "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly",
+      "tokenType": "Bearer",
+      "updatedAt": "2026-11-23T09:47:41.499Z"
+    }
+  ],
+  "social_accounts": [],
+  "social_publishing_jobs": [],
+  "daily_automation_runs": [
+    {
+      "_id": "autorun_cad55abd-a",
+      "workspaceId": "ws_founder",
+      "runKey": "ws_founder:channel_C:2026-11-25",
+      "channelKey": "channel_C",
+      "channelTitle": "NightHours Vibe",
+      "storyTitle": "",
+      "targetPublishAt": "2026-11-25T14:30:00.000Z",
+      "status": "failed",
+      "currentStep": "Automation stopped",
+      "projectId": null,
+      "videoId": null,
+      "youtubeJobId": null,
+      "socialJobIds": [],
+      "error": "fetch failed",
+      "attempt": 1,
+      "createdAt": "2026-11-24T13:43:48.633Z",
+      "updatedAt": "2026-11-24T13:43:50.921Z",
+      "completedAt": "2026-11-24T13:43:50.874Z"
+    },
+    {
+      "_id": "autorun_cce5c307-f",
+      "workspaceId": "ws_founder",
+      "runKey": "ws_founder:channel_B:2026-11-24",
+      "channelKey": "channel_B",
+      "channelTitle": "Adhyatmik GyanMarg",
+      "storyTitle": "",
+      "targetPublishAt": "2026-11-24T08:30:00.000Z",
+      "status": "failed",
+      "currentStep": "Automation stopped",
+      "projectId": null,
+      "videoId": null,
+      "youtubeJobId": null,
+      "socialJobIds": [],
+      "error": "Daily AI agent request failed (429): {\"error\":{\"message\":\"Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_01m0vnxcfde1c9ddzreemkxtcj` service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Used 603, Requested 795. Please try again in 23.88s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}\n",
+      "attempt": 1,
+      "createdAt": "2026-11-24T03:19:25.616Z",
+      "updatedAt": "2026-11-24T03:19:26.990Z",
+      "completedAt": "2026-11-24T03:19:26.987Z"
+    },
+    {
+      "_id": "autorun_581e0944-5",
+      "workspaceId": "ws_founder",
+      "runKey": "ws_founder:channel_C:manual:0b7738f3-3795-4e09-8025-00e023b2fc09",
+      "channelKey": "channel_C",
+      "channelTitle": "NightHours Vibe",
+      "storyTitle": "",
+      "targetPublishAt": "2026-11-24T14:30:00.000Z",
+      "status": "failed",
+      "currentStep": "Automation stopped",
+      "projectId": null,
+      "videoId": null,
+      "youtubeJobId": null,
+      "socialJobIds": [],
+      "error": "Daily AI agent request failed (429): {\"error\":{\"message\":\"Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_01m0vnxcfde1c9ddzreemkxtcj` service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Used 973, Requested 140. Please try again in 6.78s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}\n",
+      "attempt": 1,
+      "createdAt": "2026-11-24T03:19:03.480Z",
+      "updatedAt": "2026-11-24T03:19:04.757Z",
+      "completedAt": "2026-11-24T03:19:04.753Z"
+    },
+    {
+      "_id": "autorun_dc302628-4",
+      "workspaceId": "ws_founder",
+      "runKey": "ws_founder:channel_B:manual:9836ff81-f599-4ec9-9904-df65c06bb6ce",
+      "channelKey": "channel_B",
+      "channelTitle": "Adhyatmik GyanMarg",
+      "storyTitle": "",
+      "targetPublishAt": "2026-11-24T08:30:00.000Z",
+      "status": "failed",
+      "currentStep": "Automation stopped",
+      "projectId": null,
+      "videoId": null,
+      "youtubeJobId": null,
+      "socialJobIds": [],
+      "error": "Daily AI agent request failed (429): {\"error\":{\"message\":\"Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_01m0vnxcfde1c9ddzreemkxtcj` service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Used 980, Requested 145. Please try again in 7.5s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}\n",
+      "attempt": 1,
+      "createdAt": "2026-11-24T03:19:00.949Z",
+      "updatedAt": "2026-11-24T03:19:04.342Z",
+      "completedAt": "2026-11-24T03:19:04.338Z"
+    },
+    {
+      "_id": "autorun_9b7d230c-8",
+      "workspaceId": "ws_founder",
+      "runKey": "ws_founder:channel_A:manual:e6eadd16-a65a-44c7-8324-14d2345744eb",
+      "channelKey": "channel_A",
+      "channelTitle": "BEYONDCTX",
+      "storyTitle": "",
+      "targetPublishAt": "2026-11-25T03:30:00.000Z",
+      "status": "failed",
+      "currentStep": "Automation stopped",
+      "projectId": null,
+      "videoId": null,
+      "youtubeJobId": null,
+      "socialJobIds": [],
+      "error": "Daily AI agent request failed (429): {\"error\":{\"message\":\"Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_01m0vnxcfde1c9ddzreemkxtcj` service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Used 659, Requested 685. Please try again in 20.639999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}}\n",
+      "attempt": 1,
+      "createdAt": "2026-11-24T03:18:58.732Z",
+      "updatedAt": "2026-11-24T03:19:01.053Z",
+      "completedAt": "2026-11-24T03:19:01.050Z"
     }
   ],
   "channel_schedules": [
@@ -255,8 +647,13 @@
       "format": "short",
       "compositionId": "RichestCompaniesCinematic",
       "category": "business-stories",
-      "updatedAt": "2026-11-12T14:01:18.321Z",
-      "workspaceId": "ws_founder"
+      "updatedAt": "2026-11-24T03:18:58.643Z",
+      "workspaceId": "ws_founder",
+      "autoGenerateEnabled": true,
+      "automationPrompt": "Business stories. Create distinct evergreen stories for this channel and avoid repeated topics.",
+      "leadTimeMinutes": 360,
+      "socialAccountIds": [],
+      "voice": "en-US-AriaNeural"
     },
     {
       "_id": "sched_b",
@@ -266,8 +663,13 @@
       "format": "short",
       "compositionId": "GeographySingaporeAnomaly",
       "category": "geography-explained",
-      "updatedAt": "2026-11-12T14:01:18.321Z",
-      "workspaceId": "ws_founder"
+      "updatedAt": "2026-11-24T03:19:00.833Z",
+      "workspaceId": "ws_founder",
+      "autoGenerateEnabled": true,
+      "automationPrompt": "Billionaires & money. Create distinct evergreen stories for this channel and avoid repeated topics.",
+      "leadTimeMinutes": 360,
+      "socialAccountIds": [],
+      "voice": "en-US-AriaNeural"
     },
     {
       "_id": "sched_c",
@@ -277,11 +679,797 @@
       "format": "long-form",
       "compositionId": "RichestCompaniesLongForm",
       "category": "ai-technology",
-      "updatedAt": "2026-11-12T14:01:18.321Z",
-      "workspaceId": "ws_founder"
+      "updatedAt": "2026-11-24T03:19:03.389Z",
+      "workspaceId": "ws_founder",
+      "autoGenerateEnabled": true,
+      "automationPrompt": "AI & technology. Create distinct evergreen stories for this channel and avoid repeated topics.",
+      "leadTimeMinutes": 360,
+      "socialAccountIds": [],
+      "voice": "en-US-AriaNeural"
+    },
+    {
+      "_id": "sched_4c1045",
+      "workspaceId": "ws_61eb55bf",
+      "channelKey": "channel_55bf",
+      "enabled": false,
+      "timeIst": "09:00",
+      "format": "short",
+      "compositionId": "RichestCompaniesCinematic",
+      "category": "business-stories",
+      "updatedAt": "2026-11-13T05:59:14.033Z"
+    },
+    {
+      "_id": "sched_0f4bd8",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_3C5A",
+      "enabled": true,
+      "timeIst": "18:00",
+      "format": "short",
+      "compositionId": "RichestCompaniesCinematic",
+      "category": "business-stories",
+      "updatedAt": "2026-11-23T06:09:32.987Z"
+    },
+    {
+      "_id": "sched_e6618c",
+      "workspaceId": "ws_founder",
+      "channelKey": "channel_608D",
+      "enabled": true,
+      "timeIst": "18:00",
+      "format": "short",
+      "compositionId": "RichestCompaniesCinematic",
+      "category": "business-stories",
+      "updatedAt": "2026-11-23T09:33:58.301Z"
     }
   ],
   "video_projects": [
+    {
+      "_id": "upl_28d75784-595",
+      "workspaceId": "ws_founder",
+      "title": "A Train Passes Through the Misty Night #Shorts",
+      "topic": "Video Project 10 (1)",
+      "niche": "Cinematic Scenery",
+      "format": "short",
+      "compositionId": "UploadedVideo",
+      "channelKey": "channel_C",
+      "hook": "A Train Passes Through the Misty Night #Shorts",
+      "script": "",
+      "scenes": [],
+      "seo": {
+        "title": "A Train Passes Through the Misty Night #Shorts",
+        "description": "A cinematic short capturing a train moving through a foggy, rural landscape at night. The scene is framed by a white cloth hanging from a wooden structure in the foreground, creating a moody and atmospheric visual.",
+        "tags": [
+          "train",
+          "cinematic",
+          "night",
+          "fog",
+          "atmosphere",
+          "shorts",
+          "rural",
+          "moody",
+          "video",
+          "scenery"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "public",
+        "publishAtIso": "2026-11-23T20:03:03.855Z"
+      },
+      "status": "published",
+      "createdAt": "2026-11-23T20:03:06.338Z"
+    },
+    {
+      "_id": "upl_e17abe86-a9b",
+      "workspaceId": "ws_founder",
+      "title": "The Great Train Heist: Ghost, Bear & Rooster in Action #Shorts",
+      "topic": "Video Project 10",
+      "niche": "3D Animation",
+      "format": "short",
+      "compositionId": "UploadedVideo",
+      "channelKey": "channel_A",
+      "hook": "The Great Train Heist: Ghost, Bear & Rooster in Action #Shorts",
+      "script": "",
+      "scenes": [],
+      "seo": {
+        "title": "The Great Train Heist: Ghost, Bear & Rooster in Action #Shorts",
+        "description": "A chaotic animated scene unfolds at a house next to train tracks. A glowing blue ghost works on a laptop on the roof, while a giant rooster and a bear sit on the balcony. Inside, a person in red raises their arms as a goat stands next to a police car. A police jeep drives past on the tracks as the action escalates.",
+        "tags": [
+          "animated short",
+          "3d animation",
+          "funny cartoon",
+          "ghost",
+          "bear",
+          "rooster",
+          "police car",
+          "train tracks",
+          "comedy",
+          "cgi animation",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "public",
+        "publishAtIso": "2026-11-23T19:59:15.760Z"
+      },
+      "status": "published",
+      "createdAt": "2026-11-23T19:59:21.104Z"
+    },
+    {
+      "_id": "upl_ad1f6d07-d98",
+      "workspaceId": "ws_founder",
+      "title": "Generated Video November 22, 2026 - 11:08AM #Shorts",
+      "topic": "Generated Video November 22, 2026 11 08AM",
+      "niche": "Generated Content",
+      "format": "short",
+      "compositionId": "UploadedVideo",
+      "channelKey": "channel_A",
+      "hook": "Generated Video November 22, 2026 - 11:08AM #Shorts",
+      "script": "",
+      "scenes": [],
+      "seo": {
+        "title": "Generated Video November 22, 2026 - 11:08AM #Shorts",
+        "description": "A short video clip generated on November 22, 2026, at 11:08 AM. The visual content features a dark, atmospheric scene with a train moving through a misty landscape.",
+        "tags": [
+          "Generated Video",
+          "November 22 2026",
+          "AI Video",
+          "Train Scene",
+          "Misty Landscape",
+          "Dark Atmosphere",
+          "Shorts",
+          "Video Upload",
+          "11:08AM",
+          "Cinematic",
+          "Night Scene"
+        ],
+        "categoryId": "22",
+        "privacyStatus": "public",
+        "publishAtIso": "2026-11-23T10:20:00.000Z"
+      },
+      "status": "queued",
+      "createdAt": "2026-11-23T05:12:50.405Z"
+    },
+    {
+      "_id": "proj_880776e0",
+      "workspaceId": "ws_founder",
+      "title": "Seven million years ago, our story didn't begin in cities or laboratories",
+      "topic": "Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of an",
+      "niche": "AI & technology",
+      "format": "short",
+      "musicTrack": "cyber-pulse.wav",
+      "visualCategory": "ai-technology",
+      "voice": "en-US-AriaNeural",
+      "compositionId": "TemplatePlayground",
+      "channelKey": "channel_B",
+      "hook": "Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of ancient Africa. As the climate dried and dense jungles turned ",
+      "script": "Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of ancient Africa. As the climate dried and dense jungles turned into open grasslands, a crucial shift happened. Early hominids like Australopithecus stood upright on two legs. Walking upright freed their hands—and changed everything.\n\nWith free hands came the first stone tools. Homo habilis—the \"handy man\"—learned to shape rocks to cut meat and crack bones. Better nutrition fueled an explosive growth in brain size, setting the stage for Homo erectus.\n\nMastering fire was humanity's first superpower. Cooking unlocked massive energy, warded off predators, and brought early humans together after dark. Armed with fire and endurance, they walked out of Africa across Europe and Asia.\n\nAround three hundred thousand years ago, Homo sapiens emerged. Our secret weapon wasn't stronger muscles—it was language and imagination. Art, storytelling, and complex teamwork allowed tribes to share knowledge across generations.\n\nJust twelve thousand years ago, farming turned nomads into builders. Villages grew into empires, writing preserved history, and science launched us from stone tools to smartphones and artificial intelligence.\n\nFrom surviving the savanna to reaching for the stars—human evolution isn't finished. We're writing the next chapter right now.",
+      "scenes": [
+        {
+          "id": "story-1",
+          "label": "Scene 01",
+          "visualDirection": "Story passage: Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests",
+          "durationSec": 8
+        },
+        {
+          "id": "story-2",
+          "label": "Scene 02",
+          "visualDirection": "Story passage: of ancient Africa.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-3",
+          "label": "Scene 03",
+          "visualDirection": "Story passage: As the climate dried and dense jungles turned into open grasslands, a crucial shift happened.",
+          "durationSec": 6
+        },
+        {
+          "id": "story-4",
+          "label": "Scene 04",
+          "visualDirection": "Story passage: Early hominids like Australopithecus stood upright on two legs.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-5",
+          "label": "Scene 05",
+          "visualDirection": "Story passage: Walking upright freed their hands—and changed everything.",
+          "durationSec": 3
+        },
+        {
+          "id": "story-6",
+          "label": "Scene 06",
+          "visualDirection": "Story passage: With free hands came the first stone tools.",
+          "durationSec": 3
+        },
+        {
+          "id": "story-7",
+          "label": "Scene 07",
+          "visualDirection": "Story passage: Homo habilis—the \"handy man\"—learned to shape rocks to cut meat and crack bones.",
+          "durationSec": 5
+        },
+        {
+          "id": "story-8",
+          "label": "Scene 08",
+          "visualDirection": "Story passage: Better nutrition fueled an explosive growth in brain size, setting the stage for Homo erectus.",
+          "durationSec": 6
+        },
+        {
+          "id": "story-9",
+          "label": "Scene 09",
+          "visualDirection": "Story passage: Mastering fire was humanity's first superpower.",
+          "durationSec": 3
+        },
+        {
+          "id": "story-10",
+          "label": "Scene 10",
+          "visualDirection": "Story passage: Cooking unlocked massive energy, warded off predators, and brought early humans together after dark.",
+          "durationSec": 6
+        },
+        {
+          "id": "story-11",
+          "label": "Scene 11",
+          "visualDirection": "Story passage: Armed with fire and endurance, they walked out of Africa across Europe and Asia.",
+          "durationSec": 6
+        },
+        {
+          "id": "story-12",
+          "label": "Scene 12",
+          "visualDirection": "Story passage: Around three hundred thousand years ago, Homo sapiens emerged.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-13",
+          "label": "Scene 13",
+          "visualDirection": "Story passage: Our secret weapon wasn't stronger muscles—it was language and imagination.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-14",
+          "label": "Scene 14",
+          "visualDirection": "Story passage: Art, storytelling, and complex teamwork allowed tribes to share knowledge across generations.",
+          "durationSec": 5
+        },
+        {
+          "id": "story-15",
+          "label": "Scene 15",
+          "visualDirection": "Story passage: Just twelve thousand years ago, farming turned nomads into builders.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-16",
+          "label": "Scene 16",
+          "visualDirection": "Story passage: Villages grew into empires, writing preserved history, and science launched us from stone tools to smartphones and artificial",
+          "durationSec": 8
+        },
+        {
+          "id": "story-17",
+          "label": "Scene 17",
+          "visualDirection": "Story passage: intelligence.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-18",
+          "label": "Scene 18",
+          "visualDirection": "Story passage: From surviving the savanna to reaching for the stars—human evolution isn't finished.",
+          "durationSec": 5
+        },
+        {
+          "id": "story-19",
+          "label": "Scene 19",
+          "visualDirection": "Story passage: We're writing the next chapter right now.",
+          "durationSec": 3
+        }
+      ],
+      "seo": {
+        "title": "Seven million years ago, our story didn't begin in cities or laboratories #Shorts",
+        "description": "Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of ancient Africa. As the climate dried and dense jungles turned into open grasslands, a crucial shift happened. Early hominids like Australopithecus stood upright on two legs. Walking upright freed their hands—and changed everything.\n\nWith free hands came the first stone tools. Homo habilis—the \"handy man\"—learned to shape rocks to cut meat and crack bones. Better nutrition fueled an explosive growth in brain size, setting the stage for Homo erectus.\n\nMastering fire was humanity's first superpower. Cooking unlocked massive energy, warded off predators, and brought early humans together after dark. Armed with fire and endurance, they walked out of Africa across Europe and Asia.\n\nAround three hundred thousand years ago, Homo sapiens emerged. Our secret weapon wasn't stronger muscles—it was language and imagination. Art, storytelling, and complex teamwork allowed tribes to share knowledge across generations.\n\nJust twelve thousand years ago, farming turned nomads into builders. Villages grew into empires, writing preserved history, and science launched us from stone tools to smartphones and artificial intelligence.\n\nFrom surviving the savanna to reaching for the stars—human evolution isn't finished. We're writing the next chapter right now.\n\n#AItechnology #MotionDesign",
+        "tags": [
+          "years",
+          "homo",
+          "africa",
+          "turned",
+          "early",
+          "upright",
+          "hands",
+          "stone",
+          "shorts"
+        ],
+        "categoryId": "28",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "rendered",
+      "createdAt": "2026-11-13T09:19:18.736Z"
+    },
+    {
+      "_id": "proj_1ccd84e9",
+      "workspaceId": "ws_founder",
+      "title": "The 7-Million-Year Story of Human Evolution",
+      "topic": "Title: The Story of Human Evolution in 3 Minutes",
+      "niche": "AI & technology",
+      "format": "long-form",
+      "musicTrack": "cyber-pulse.wav",
+      "visualCategory": "ai-technology",
+      "voice": "en-US-AriaNeural",
+      "compositionId": "TemplatePlaygroundLong",
+      "channelKey": "channel_A",
+      "hook": "Title: The Story of Human Evolution in 3 Minutes\nVisual Style: 2D flat vector cartoon animation, clean bold outlines, vibrant educational motion graphics (Kurzgesagt-inspired), smo",
+      "script": "Title: The Story of Human Evolution in 3 Minutes\nVisual Style: 2D flat vector cartoon animation, clean bold outlines, vibrant educational motion graphics (Kurzgesagt-inspired), smooth camera zooms, animated maps, and expressive characters.\nScript: Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of ancient Africa. As the climate dried and dense jungles turned into open grasslands, early hominids like Australopithecus stood upright on two legs, freeing their hands. With free hands came the first stone tools. Homo habilis learned to shape rocks, and better nutrition fueled explosive brain growth. Next, Homo erectus tamed fire—unlocking cooked food, warmth, and the ability to migrate out of Africa across Europe and Asia. Around three hundred thousand years ago, Homo sapiens emerged. Our superpower wasn't physical strength, but language, art, and imagination, allowing large tribes to cooperate and pass down knowledge. Twelve thousand years ago, farming turned nomads into builders. Villages grew into empires, and science launched us from stone axes to smartphones and artificial intelligence. From surviving the savanna to reaching for the stars—human evolution isn't finished, and we are writing the next chapter right now. Voiceover: Generate an energetic, clear narrator track using ElevenLabs or CapCut Text-to-Speech (1.05x speed).\n\nVisuals: Generate 7–8 cartoon clips (one per scene above) using Google Labs Flow, CapCut AI, or your video studio, keeping \"2D flat vector cartoon illustration, bold outlines, educational motion graphics\" at the start of every image/video prompt for character consistency.\n\nMotion & Sound: Add subtle zoom-ins (Ken Burns effect), whoosh transitions between eras, a campfire crackle SFX at 1:25, and an uplifting ambient documentary synth track underneath.",
+      "scenes": [
+        {
+          "id": "story-1",
+          "label": "Scene 01",
+          "visualDirection": "Story passage: Title: The Story of Human Evolution in 3 Minutes Visual Style: 2D flat vector cartoon animation, clean bold",
+          "durationSec": 8
+        },
+        {
+          "id": "story-2",
+          "label": "Scene 02",
+          "visualDirection": "Story passage: outlines, vibrant educational motion graphics (Kurzgesagt-inspired), smooth camera zooms, animated maps, and expressive characters.",
+          "durationSec": 6
+        },
+        {
+          "id": "story-3",
+          "label": "Scene 03",
+          "visualDirection": "Story passage: Script: Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking",
+          "durationSec": 8
+        },
+        {
+          "id": "story-4",
+          "label": "Scene 04",
+          "visualDirection": "Story passage: forests of ancient Africa.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-5",
+          "label": "Scene 05",
+          "visualDirection": "Story passage: As the climate dried and dense jungles turned into open grasslands, early hominids like Australopithecus stood upright on",
+          "durationSec": 8
+        },
+        {
+          "id": "story-6",
+          "label": "Scene 06",
+          "visualDirection": "Story passage: two legs, freeing their hands.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-7",
+          "label": "Scene 07",
+          "visualDirection": "Story passage: With free hands came the first stone tools.",
+          "durationSec": 3
+        },
+        {
+          "id": "story-8",
+          "label": "Scene 08",
+          "visualDirection": "Story passage: Homo habilis learned to shape rocks, and better nutrition fueled explosive brain growth.",
+          "durationSec": 5
+        },
+        {
+          "id": "story-9",
+          "label": "Scene 09",
+          "visualDirection": "Story passage: Next, Homo erectus tamed fire—unlocking cooked food, warmth, and the ability to migrate out of Africa across Europe",
+          "durationSec": 8
+        },
+        {
+          "id": "story-10",
+          "label": "Scene 10",
+          "visualDirection": "Story passage: and Asia.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-11",
+          "label": "Scene 11",
+          "visualDirection": "Story passage: Around three hundred thousand years ago, Homo sapiens emerged.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-12",
+          "label": "Scene 12",
+          "visualDirection": "Story passage: Our superpower wasn't physical strength, but language, art, and imagination, allowing large tribes to cooperate and pass down",
+          "durationSec": 8
+        },
+        {
+          "id": "story-13",
+          "label": "Scene 13",
+          "visualDirection": "Story passage: knowledge.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-14",
+          "label": "Scene 14",
+          "visualDirection": "Story passage: Twelve thousand years ago, farming turned nomads into builders.",
+          "durationSec": 4
+        },
+        {
+          "id": "story-15",
+          "label": "Scene 15",
+          "visualDirection": "Story passage: Villages grew into empires, and science launched us from stone axes to smartphones and artificial intelligence.",
+          "durationSec": 7
+        },
+        {
+          "id": "story-16",
+          "label": "Scene 16",
+          "visualDirection": "Story passage: From surviving the savanna to reaching for the stars—human evolution isn't finished, and we are writing the next",
+          "durationSec": 8
+        },
+        {
+          "id": "story-17",
+          "label": "Scene 17",
+          "visualDirection": "Story passage: chapter right now.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-18",
+          "label": "Scene 18",
+          "visualDirection": "Story passage: Voiceover: Generate an energetic, clear narrator track using ElevenLabs or CapCut Text-to-Speech (1.",
+          "durationSec": 5
+        },
+        {
+          "id": "story-19",
+          "label": "Scene 19",
+          "visualDirection": "Story passage: 05x speed).",
+          "durationSec": 2
+        },
+        {
+          "id": "story-20",
+          "label": "Scene 20",
+          "visualDirection": "Story passage: Visuals: Generate 7–8 cartoon clips (one per scene above) using Google Labs Flow, CapCut AI, or your video",
+          "durationSec": 8
+        },
+        {
+          "id": "story-21",
+          "label": "Scene 21",
+          "visualDirection": "Story passage: studio, keeping \"2D flat vector cartoon illustration, bold outlines, educational motion graphics\" at the start of every image/video",
+          "durationSec": 8
+        },
+        {
+          "id": "story-22",
+          "label": "Scene 22",
+          "visualDirection": "Story passage: prompt for character consistency.",
+          "durationSec": 2
+        },
+        {
+          "id": "story-23",
+          "label": "Scene 23",
+          "visualDirection": "Story passage: Motion & Sound: Add subtle zoom-ins (Ken Burns effect), whoosh transitions between eras, a campfire crackle SFX at",
+          "durationSec": 8
+        },
+        {
+          "id": "story-24",
+          "label": "Scene 24",
+          "visualDirection": "Story passage: 1:25, and an uplifting ambient documentary synth track underneath.",
+          "durationSec": 4
+        }
+      ],
+      "seo": {
+        "title": "The 7-Million-Year Story of Human Evolution — Documentary",
+        "description": "Title: The Story of Human Evolution in 3 Minutes\nVisual Style: 2D flat vector cartoon animation, clean bold outlines, vibrant educational motion graphics (Kurzgesagt-inspired), smooth camera zooms, animated maps, and expressive characters.\nScript: Seven million years ago, our story didn't begin in cities or laboratories—it started high in the shrinking forests of ancient Africa. As the climate dried and dense jungles turned into open grasslands, early hominids like Australopithecus stood upright on two legs, freeing their hands. With free hands came the first stone tools. Homo habilis learned to shape rocks, and better nutrition fueled explosive brain growth. Next, Homo erectus tamed fire—unlocking cooked food, warmth, and the ability to migrate out of Africa across Europe and Asia. Around three hundred thousand years ago, Homo sapiens emerged. Our superpower wasn't physical strength, but language, art, and imagination, allowing large tribes to cooperate and pass down knowledge. Twelve thousand years ago, farming turned nomads into builders. Villages grew into empires, and science launched us from stone axes to smartphones and artificial intelligence. From surviving the savanna to reaching for the stars—human evolution isn't finished, and we are writing the next chapter right now. Voiceover: Generate an energetic, clear narrator track using ElevenLabs or CapCut Text-to-Speech (1.05x speed).\n\nVisuals: Generate 7–8 cartoon clips (one per scene above) using Google Labs Flow, CapCut AI, or your video studio, keeping \"2D flat vector cartoon illustration, bold outlines, educational motion graphics\" at the start of every image/video prompt for character consistency.\n\nMotion & Sound: Add subtle zoom-ins (Ken Burns effect), whoosh transitions between eras, a campfire crackle SFX at 1:25, and an uplifting ambient documentary synth track underneath.\n\n#AItechnology #MotionDesign",
+        "tags": [
+          "cartoon",
+          "motion",
+          "years",
+          "homo",
+          "story",
+          "human",
+          "evolution",
+          "flat",
+          "documentary"
+        ],
+        "categoryId": "28",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "draft",
+      "createdAt": "2026-11-13T08:26:49.088Z"
+    },
+    {
+      "_id": "proj_88487a73",
+      "workspaceId": "ws_founder",
+      "title": "k",
+      "topic": "Every major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck ",
+      "niche": "Geography explained",
+      "format": "long-form",
+      "musicTrack": "cinematic-tension.wav",
+      "visualCategory": "business-stories",
+      "voice": "en-IN-NeerjaNeural",
+      "compositionId": "RichestCompaniesLongForm",
+      "channelKey": "channel_A",
+      "hook": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.",
+      "script": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nEvery major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck hidden in plain sight. While tech giants race to build smarter software, the real power lies with the companies controlling the ultra-complex machinery required to etch silicon at the atomic level.\n\nInside cleanrooms cleaner than an operating theater, extreme ultraviolet lithography machines fire high-energy lasers at microscopic droplets of molten tin 50,000 times a second. The resulting light is reflected off mirrors so smooth that if scaled to the size of Germany, the largest bump would be less than a millimeter high. Only one company on Earth manufactures these machines, and only a handful of foundries know how to run them at scale.\n\nThis extreme concentration has turned semiconductor manufacturing into the ultimate geopolitical leverage. Billions of dollars are now pouring into domestic fabrication plants across the globe in a race to secure supply chains before demand outpaces capacity.\n\nIn the age of artificial intelligence, code may get the headlines, but whoever controls the silicon controls the future.",
+      "scenes": [
+        {
+          "id": "intro",
+          "label": "Widescreen 3D Cold Open",
+          "visualDirection": "16:9 3D skyline + documentary thesis",
+          "durationSec": 15
+        },
+        {
+          "id": "context",
+          "label": "Global Map & Ranked Comparison",
+          "visualDirection": "Dual-pane map + market cap bars",
+          "durationSec": 25
+        }
+      ],
+      "seo": {
+        "title": "k — Full Documentary",
+        "description": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nEvery major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck hidden in plain sight. While tech giants race to build smarter software, the real power lies with the companies controlling the ultra-complex machinery required to etch silicon at the atomic level.\n\nInside cleanrooms cleaner than an operating theater, extreme ultraviolet lithography machines fire high-energy lasers at microscopic droplets of molten tin 50,000 times a second. The resulting light is reflected off mirrors so smooth that if scaled to the size of Germany, the largest bump would be less than a millimeter high. Only one company on Earth manufactures these machines, and only a handful of foundries know how to run them at scale.\n\nThis extreme concentration has turned semiconductor manufacturing into the ultimate geopolitical leverage. Billions of dollars are now pouring into domestic fabrication plants across the globe in a race to secure supply chains before demand outpaces capacity.\n\nIn the age of artificial intelligence, code may get the headlines, but whoever controls the silicon controls the future.\n\n#Geographyexplained #MotionDesign",
+        "tags": [
+          "singapore",
+          "geography",
+          "trade routes",
+          "economics",
+          "history",
+          "documentary"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "queued",
+      "createdAt": "2026-11-13T08:06:12.708Z"
+    },
+    {
+      "_id": "proj_fd6cc98a",
+      "workspaceId": "ws_founder",
+      "title": "The Hidden Chip Monopoly Powering the AI Revolution",
+      "topic": "Every major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck ",
+      "niche": "Geography explained",
+      "format": "long-form",
+      "musicTrack": "cinematic-tension.wav",
+      "visualCategory": "business-stories",
+      "voice": "en-IN-NeerjaNeural",
+      "compositionId": "RichestCompaniesLongForm",
+      "channelKey": "channel_A",
+      "hook": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.",
+      "script": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nEvery major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck hidden in plain sight. While tech giants race to build smarter software, the real power lies with the companies controlling the ultra-complex machinery required to etch silicon at the atomic level.\n\nInside cleanrooms cleaner than an operating theater, extreme ultraviolet lithography machines fire high-energy lasers at microscopic droplets of molten tin 50,000 times a second. The resulting light is reflected off mirrors so smooth that if scaled to the size of Germany, the largest bump would be less than a millimeter high. Only one company on Earth manufactures these machines, and only a handful of foundries know how to run them at scale.\n\nThis extreme concentration has turned semiconductor manufacturing into the ultimate geopolitical leverage. Billions of dollars are now pouring into domestic fabrication plants across the globe in a race to secure supply chains before demand outpaces capacity.\n\nIn the age of artificial intelligence, code may get the headlines, but whoever controls the silicon controls the future.",
+      "scenes": [
+        {
+          "id": "intro",
+          "label": "Widescreen 3D Cold Open",
+          "visualDirection": "16:9 3D skyline + documentary thesis",
+          "durationSec": 15
+        },
+        {
+          "id": "context",
+          "label": "Global Map & Ranked Comparison",
+          "visualDirection": "Dual-pane map + market cap bars",
+          "durationSec": 25
+        }
+      ],
+      "seo": {
+        "title": "The Hidden Chip Monopoly Powering the AI Revolution — Full Documentary",
+        "description": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nEvery major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck hidden in plain sight. While tech giants race to build smarter software, the real power lies with the companies controlling the ultra-complex machinery required to etch silicon at the atomic level.\n\nInside cleanrooms cleaner than an operating theater, extreme ultraviolet lithography machines fire high-energy lasers at microscopic droplets of molten tin 50,000 times a second. The resulting light is reflected off mirrors so smooth that if scaled to the size of Germany, the largest bump would be less than a millimeter high. Only one company on Earth manufactures these machines, and only a handful of foundries know how to run them at scale.\n\nThis extreme concentration has turned semiconductor manufacturing into the ultimate geopolitical leverage. Billions of dollars are now pouring into domestic fabrication plants across the globe in a race to secure supply chains before demand outpaces capacity.\n\nIn the age of artificial intelligence, code may get the headlines, but whoever controls the silicon controls the future.\n\n#Geographyexplained #MotionDesign",
+        "tags": [
+          "singapore",
+          "geography",
+          "trade routes",
+          "economics",
+          "history",
+          "documentary"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "draft",
+      "createdAt": "2026-11-13T08:05:02.830Z"
+    },
+    {
+      "_id": "proj_b6feec7d",
+      "workspaceId": "ws_61eb55bf",
+      "title": "Global Capital Documentary",
+      "topic": "5 companies worth more than entire continents ($15.2T combined)",
+      "niche": "Business stories",
+      "format": "short",
+      "musicTrack": "cinematic-tension.wav",
+      "visualCategory": "business-stories",
+      "voice": "en-US-AriaNeural",
+      "compositionId": "TemplatePlayground",
+      "channelKey": "channel_55bf",
+      "hook": "Costco barely profits on what it sells — its real business is hidden in plain sight.",
+      "script": "Costco barely profits on what it sells — its real business is hidden in plain sight.\n\n5 companies worth more than entire continents ($15.2T combined)",
+      "scenes": [
+        {
+          "id": "hook",
+          "label": "Hook",
+          "visualDirection": "Title reveal + category-led visual hook",
+          "durationSec": 5
+        },
+        {
+          "id": "story",
+          "label": "Story",
+          "visualDirection": "Editorial scene + story prompt and key context",
+          "durationSec": 5
+        },
+        {
+          "id": "outro",
+          "label": "Takeaway",
+          "visualDirection": "Closing takeaway + channel call to action",
+          "durationSec": 5
+        }
+      ],
+      "seo": {
+        "title": "Global Capital Documentary #Shorts",
+        "description": "Costco barely profits on what it sells — its real business is hidden in plain sight.\n\n5 companies worth more than entire continents ($15.2T combined)\n\n#Businessstories #MotionDesign",
+        "tags": [
+          "costco",
+          "business model",
+          "retail",
+          "economics",
+          "strategy",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "rendered",
+      "createdAt": "2026-11-13T07:16:37.900Z"
+    },
+    {
+      "_id": "proj_8488dff3",
+      "workspaceId": "ws_61eb55bf",
+      "title": "5 companies worth more than entire continents ($15.2T combined)",
+      "topic": "5 companies worth more than entire continents ($15.2T combined)",
+      "niche": "Business stories",
+      "format": "short",
+      "musicTrack": "cinematic-tension.wav",
+      "compositionId": "RichestCompaniesCinematic",
+      "channelKey": "channel_55bf",
+      "hook": "One decision in 2006 turned a gaming chip maker into the backbone of global AI.",
+      "script": "One decision in 2006 turned a gaming chip maker into the backbone of global AI. In this breakdown, we trace the numbers, global map footprint, and turning points behind 5 companies worth more than entire continents ($15.2T combined).",
+      "scenes": [
+        {
+          "id": "hook",
+          "label": "3D Visual Hook",
+          "visualDirection": "3D hero stage + kinetic headline + stat card",
+          "durationSec": 6
+        },
+        {
+          "id": "data",
+          "label": "Data & Map Proof",
+          "visualDirection": "Animated map flyover + market chart",
+          "durationSec": 12
+        },
+        {
+          "id": "insight",
+          "label": "Turning Point Duel",
+          "visualDirection": "Split comparison cards + sparkline",
+          "durationSec": 10
+        },
+        {
+          "id": "outro",
+          "label": "Cinematic CTA",
+          "visualDirection": "3D camera pullback + comment prompt",
+          "durationSec": 5
+        }
+      ],
+      "seo": {
+        "title": "5 companies worth more than entire continents ($15.2T combined) #Shorts",
+        "description": "One decision in 2006 turned a gaming chip maker into the backbone of global AI.\n\nDeep dive on 5 companies worth more than entire continents ($15.2T combined) — produced automatically with ViralMotionStudio (Remotion + AI Motion Graphics).\n\n#Businessstories #MotionDesign #ViralMotionStudio",
+        "tags": [
+          "nvidia",
+          "business story",
+          "ai chips",
+          "tech monopoly",
+          "finance",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "draft",
+      "createdAt": "2026-11-13T06:01:04.969Z"
+    },
+    {
+      "_id": "proj_1242ce51",
+      "workspaceId": "ws_61eb55bf",
+      "title": "How one tiny island with zero domestic oil out-earned historic empires",
+      "topic": "How one tiny island with zero domestic oil out-earned historic empires",
+      "niche": "Geography explained",
+      "format": "short",
+      "musicTrack": "cinematic-tension.wav",
+      "compositionId": "GeographySingaporeAnomaly",
+      "channelKey": "channel_55bf",
+      "hook": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.",
+      "script": "Zero oil, zero farmland — how Singapore turned geography into an economic moat. In this breakdown, we trace the numbers, global map footprint, and turning points behind How one tiny island with zero domestic oil out-earned historic empires.",
+      "scenes": [
+        {
+          "id": "hook",
+          "label": "3D Visual Hook",
+          "visualDirection": "3D hero stage + kinetic headline + stat card",
+          "durationSec": 6
+        },
+        {
+          "id": "data",
+          "label": "Data & Map Proof",
+          "visualDirection": "Animated map flyover + market chart",
+          "durationSec": 12
+        },
+        {
+          "id": "insight",
+          "label": "Turning Point Duel",
+          "visualDirection": "Split comparison cards + sparkline",
+          "durationSec": 10
+        },
+        {
+          "id": "outro",
+          "label": "Cinematic CTA",
+          "visualDirection": "3D camera pullback + comment prompt",
+          "durationSec": 5
+        }
+      ],
+      "seo": {
+        "title": "How one tiny island with zero domestic oil out-earned historic empires #Shorts",
+        "description": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nDeep dive on How one tiny island with zero domestic oil out-earned historic empires — produced automatically with ViralMotionStudio (Remotion + AI Motion Graphics).\n\n#Geographyexplained #MotionDesign #ViralMotionStudio",
+        "tags": [
+          "singapore",
+          "geography",
+          "trade routes",
+          "economics",
+          "history",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "draft",
+      "createdAt": "2026-11-13T06:01:03.154Z"
+    },
+    {
+      "_id": "proj_9a157eaf",
+      "workspaceId": "ws_61eb55bf",
+      "title": "How one tiny island with zero domestic oil out-earned historic empires",
+      "topic": "How one tiny island with zero domestic oil out-earned historic empires",
+      "niche": "Geography explained",
+      "format": "short",
+      "musicTrack": "cinematic-tension.wav",
+      "compositionId": "GeographySingaporeAnomaly",
+      "channelKey": "channel_55bf",
+      "hook": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.",
+      "script": "Zero oil, zero farmland — how Singapore turned geography into an economic moat. In this breakdown, we trace the numbers, global map footprint, and turning points behind How one tiny island with zero domestic oil out-earned historic empires.",
+      "scenes": [
+        {
+          "id": "hook",
+          "label": "3D Visual Hook",
+          "visualDirection": "3D hero stage + kinetic headline + stat card",
+          "durationSec": 6
+        },
+        {
+          "id": "data",
+          "label": "Data & Map Proof",
+          "visualDirection": "Animated map flyover + market chart",
+          "durationSec": 12
+        },
+        {
+          "id": "insight",
+          "label": "Turning Point Duel",
+          "visualDirection": "Split comparison cards + sparkline",
+          "durationSec": 10
+        },
+        {
+          "id": "outro",
+          "label": "Cinematic CTA",
+          "visualDirection": "3D camera pullback + comment prompt",
+          "durationSec": 5
+        }
+      ],
+      "seo": {
+        "title": "How one tiny island with zero domestic oil out-earned historic empires #Shorts",
+        "description": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nDeep dive on How one tiny island with zero domestic oil out-earned historic empires — produced automatically with ViralMotionStudio (Remotion + AI Motion Graphics).\n\n#Geographyexplained #MotionDesign #ViralMotionStudio",
+        "tags": [
+          "singapore",
+          "geography",
+          "trade routes",
+          "economics",
+          "history",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private",
+        "publishAtIso": null
+      },
+      "status": "draft",
+      "createdAt": "2026-11-13T06:01:01.765Z"
+    },
     {
       "_id": "proj_2e4a2118",
       "workspaceId": "ws_founder",
@@ -551,12 +1739,60 @@
         "privacyStatus": "private",
         "publishAtIso": "2026-11-13T08:30:00.000Z"
       },
-      "status": "draft",
+      "status": "rendered",
       "createdAt": "2026-11-12T14:01:18.321Z",
       "workspaceId": "ws_founder"
     }
   ],
   "rendered_videos": [
+    {
+      "_id": "vid_c4d5fef5",
+      "workspaceId": "ws_founder",
+      "projectId": "upl_28d75784-595",
+      "compositionId": "UploadedVideo",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_28d75784-595.mp4",
+      "mp4Url": "/api/auto-publisher/media/upl_28d75784-595",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_28d75784-595-thumbnail.jpg",
+      "thumbnailUrl": "/api/auto-publisher/thumbnail/upl_28d75784-595",
+      "fileSizeMb": 19.6,
+      "durationSec": 8,
+      "resolution": "1080x1920",
+      "fps": 0,
+      "renderedAt": "2026-11-23T20:03:06.338Z"
+    },
+    {
+      "_id": "vid_10c4a18e",
+      "workspaceId": "ws_founder",
+      "projectId": "upl_e17abe86-a9b",
+      "compositionId": "UploadedVideo",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_e17abe86-a9b.mp4",
+      "mp4Url": "/api/auto-publisher/media/upl_e17abe86-a9b",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_e17abe86-a9b-thumbnail.jpg",
+      "thumbnailUrl": "/api/auto-publisher/thumbnail/upl_e17abe86-a9b",
+      "fileSizeMb": 14.92,
+      "durationSec": 6,
+      "resolution": "1080x1920",
+      "fps": 0,
+      "renderedAt": "2026-11-23T19:59:21.104Z"
+    },
+    {
+      "_id": "vid_2ef4162b",
+      "workspaceId": "ws_founder",
+      "projectId": "upl_ad1f6d07-d98",
+      "compositionId": "UploadedVideo",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_ad1f6d07-d98.mp4",
+      "mp4Url": "/api/auto-publisher/media/upl_ad1f6d07-d98",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\data\\uploads\\ws_founder\\upl_ad1f6d07-d98-thumbnail.jpg",
+      "thumbnailUrl": "/api/auto-publisher/thumbnail/upl_ad1f6d07-d98",
+      "fileSizeMb": 1.7,
+      "durationSec": 10,
+      "resolution": "360x640",
+      "fps": 0,
+      "renderedAt": "2026-11-23T05:12:50.405Z"
+    },
     {
       "_id": "vid_richest_01",
       "projectId": "proj_richest_01",
@@ -572,9 +1808,219 @@
       "fps": 30,
       "renderedAt": "2026-11-12T14:01:18.321Z",
       "workspaceId": "ws_founder"
+    },
+    {
+      "_id": "vid_66f79ee9",
+      "workspaceId": "ws_61eb55bf",
+      "projectId": "proj_b6feec7d",
+      "compositionId": "TemplatePlayground",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\TemplatePlayground-proj_b6feec7d.mp4",
+      "mp4Url": "/media/out/TemplatePlayground-proj_b6feec7d.mp4",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\thumbnails\\proj_b6feec7d-ShortsThumbnail.png",
+      "thumbnailUrl": "/media/out/thumbnails/proj_b6feec7d-ShortsThumbnail.png",
+      "fileSizeMb": 10.17,
+      "durationSec": 13,
+      "resolution": "1080x1920",
+      "fps": 30,
+      "renderedAt": "2026-11-13T07:18:02.484Z"
+    },
+    {
+      "_id": "vid_0457391c",
+      "workspaceId": "ws_founder",
+      "projectId": "proj_sg_geo_03",
+      "compositionId": "GeographySingaporeAnomaly",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\GeographySingaporeAnomaly-proj_sg_geo_03.mp4",
+      "mp4Url": "/media/out/GeographySingaporeAnomaly-proj_sg_geo_03.mp4",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\thumbnails\\proj_sg_geo_03-ShortsThumbnail.png",
+      "thumbnailUrl": "/media/out/thumbnails/proj_sg_geo_03-ShortsThumbnail.png",
+      "fileSizeMb": 17.71,
+      "durationSec": 30,
+      "resolution": "1080x1920",
+      "fps": 30,
+      "renderedAt": "2026-11-13T08:08:48.605Z"
+    },
+    {
+      "_id": "vid_4ec8bbe4",
+      "workspaceId": "ws_founder",
+      "projectId": "proj_88487a73",
+      "compositionId": "RichestCompaniesLongForm",
+      "format": "long-form",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\RichestCompaniesLongForm-proj_88487a73.mp4",
+      "mp4Url": "/media/out/RichestCompaniesLongForm-proj_88487a73.mp4",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\thumbnails\\proj_88487a73-LongFormThumbnail.png",
+      "thumbnailUrl": "/media/out/thumbnails/proj_88487a73-LongFormThumbnail.png",
+      "fileSizeMb": 12.64,
+      "durationSec": 45,
+      "resolution": "1920x1080",
+      "fps": 30,
+      "renderedAt": "2026-11-13T08:08:48.655Z"
+    },
+    {
+      "_id": "vid_7357e81b",
+      "workspaceId": "ws_founder",
+      "projectId": "proj_880776e0",
+      "compositionId": "TemplatePlayground",
+      "format": "short",
+      "mp4Path": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\TemplatePlayground-proj_880776e0.mp4",
+      "mp4Url": "/media/out/TemplatePlayground-proj_880776e0.mp4",
+      "thumbnailPath": "C:\\Users\\Pc\\Desktop\\anitvideos\\ViralMotionStudio\\out\\thumbnails\\proj_880776e0-ShortsThumbnail.png",
+      "thumbnailUrl": "/media/out/thumbnails/proj_880776e0-ShortsThumbnail.png",
+      "fileSizeMb": 70.02,
+      "durationSec": 94,
+      "resolution": "1080x1920",
+      "fps": 30,
+      "renderedAt": "2026-11-13T09:24:14.452Z"
     }
   ],
   "publishing_jobs": [
+    {
+      "_id": "job_8fcb0974",
+      "workspaceId": "ws_founder",
+      "jobKey": "ws_founder:channel_C:vid_c4d5fef5:2026-11-23T20:03",
+      "channelKey": "channel_C",
+      "projectId": "upl_28d75784-595",
+      "videoId": "vid_c4d5fef5",
+      "format": "short",
+      "status": "published",
+      "publishAt": "2026-11-23T20:03:03.855Z",
+      "metadata": {
+        "title": "A Train Passes Through the Misty Night #Shorts",
+        "description": "A cinematic short capturing a train moving through a foggy, rural landscape at night. The scene is framed by a white cloth hanging from a wooden structure in the foreground, creating a moody and atmospheric visual.",
+        "tags": [
+          "train",
+          "cinematic",
+          "night",
+          "fog",
+          "atmosphere",
+          "shorts",
+          "rural",
+          "moody",
+          "video",
+          "scenery"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "public"
+      },
+      "youtubeVideoId": "K6_MdCnXDEg",
+      "youtubeUrl": "https://www.youtube.com/watch?v=K6_MdCnXDEg",
+      "retryCount": 0,
+      "uploadProgressPct": 100,
+      "lastError": null,
+      "simulated": false,
+      "createdAt": "2026-11-23T20:03:06.357Z",
+      "updatedAt": "2026-11-23T20:05:46.001Z"
+    },
+    {
+      "_id": "job_9b8db224",
+      "workspaceId": "ws_founder",
+      "jobKey": "ws_founder:channel_A:vid_10c4a18e:2026-11-23T19:59",
+      "channelKey": "channel_A",
+      "projectId": "upl_e17abe86-a9b",
+      "videoId": "vid_10c4a18e",
+      "format": "short",
+      "status": "published",
+      "publishAt": "2026-11-23T19:59:15.760Z",
+      "metadata": {
+        "title": "The Great Train Heist: Ghost, Bear & Rooster in Action #Shorts",
+        "description": "A chaotic animated scene unfolds at a house next to train tracks. A glowing blue ghost works on a laptop on the roof, while a giant rooster and a bear sit on the balcony. Inside, a person in red raises their arms as a goat stands next to a police car. A police jeep drives past on the tracks as the action escalates.",
+        "tags": [
+          "animated short",
+          "3d animation",
+          "funny cartoon",
+          "ghost",
+          "bear",
+          "rooster",
+          "police car",
+          "train tracks",
+          "comedy",
+          "cgi animation",
+          "shorts"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "public"
+      },
+      "youtubeVideoId": "ggchDKlt4Yc",
+      "youtubeUrl": "https://www.youtube.com/watch?v=ggchDKlt4Yc",
+      "retryCount": 0,
+      "uploadProgressPct": 100,
+      "lastError": "Video uploaded, but YouTube rejected the custom thumbnail. Enable custom thumbnail features for this channel in YouTube Studio, then retry the thumbnail.",
+      "simulated": false,
+      "createdAt": "2026-11-23T19:59:21.128Z",
+      "updatedAt": "2026-11-23T20:02:05.997Z"
+    },
+    {
+      "_id": "job_eecaf80b",
+      "workspaceId": "ws_founder",
+      "jobKey": "ws_founder:channel_A:vid_2ef4162b:2026-11-24T03:30",
+      "channelKey": "channel_A",
+      "projectId": "upl_ad1f6d07-d98",
+      "videoId": "vid_2ef4162b",
+      "format": "short",
+      "status": "failed",
+      "publishAt": "2026-11-23T10:20:00.000Z",
+      "metadata": {
+        "title": "Generated Video November 22, 2026 - 11:08AM #Shorts",
+        "description": "A short video clip generated on November 22, 2026, at 11:08 AM. The visual content features a dark, atmospheric scene with a train moving through a misty landscape.",
+        "tags": [
+          "Generated Video",
+          "November 22 2026",
+          "AI Video",
+          "Train Scene",
+          "Misty Landscape",
+          "Dark Atmosphere",
+          "Shorts",
+          "Video Upload",
+          "11:08AM",
+          "Cinematic",
+          "Night Scene"
+        ],
+        "categoryId": "22",
+        "privacyStatus": "public"
+      },
+      "youtubeVideoId": null,
+      "youtubeUrl": null,
+      "retryCount": 7,
+      "uploadProgressPct": 7,
+      "lastError": "invalid_grant",
+      "simulated": false,
+      "createdAt": "2026-11-23T05:12:50.435Z",
+      "updatedAt": "2026-11-23T09:16:11.280Z"
+    },
+    {
+      "_id": "job_5989847d",
+      "workspaceId": "ws_founder",
+      "jobKey": "ws_founder:channel_A:vid_4ec8bbe4:2026-11-13T08:09",
+      "channelKey": "channel_A",
+      "projectId": "proj_88487a73",
+      "videoId": "vid_4ec8bbe4",
+      "format": "long-form",
+      "status": "failed",
+      "publishAt": "2026-11-13T08:09:15.541Z",
+      "metadata": {
+        "title": "k — Full Documentary",
+        "description": "Zero oil, zero farmland — how Singapore turned geography into an economic moat.\n\nEvery major AI breakthrough—from massive language models to autonomous robotics—depends on a single physical bottleneck hidden in plain sight. While tech giants race to build smarter software, the real power lies with the companies controlling the ultra-complex machinery required to etch silicon at the atomic level.\n\nInside cleanrooms cleaner than an operating theater, extreme ultraviolet lithography machines fire high-energy lasers at microscopic droplets of molten tin 50,000 times a second. The resulting light is reflected off mirrors so smooth that if scaled to the size of Germany, the largest bump would be less than a millimeter high. Only one company on Earth manufactures these machines, and only a handful of foundries know how to run them at scale.\n\nThis extreme concentration has turned semiconductor manufacturing into the ultimate geopolitical leverage. Billions of dollars are now pouring into domestic fabrication plants across the globe in a race to secure supply chains before demand outpaces capacity.\n\nIn the age of artificial intelligence, code may get the headlines, but whoever controls the silicon controls the future.\n\n#Geographyexplained #MotionDesign",
+        "tags": [
+          "singapore",
+          "geography",
+          "trade routes",
+          "economics",
+          "history",
+          "documentary"
+        ],
+        "categoryId": "27",
+        "privacyStatus": "private"
+      },
+      "youtubeVideoId": null,
+      "youtubeUrl": null,
+      "retryCount": 1,
+      "uploadProgressPct": 99,
+      "lastError": "The authenticated user doesn't have permissions to upload and set custom video thumbnails.",
+      "simulated": false,
+      "createdAt": "2026-11-13T08:09:15.573Z",
+      "updatedAt": "2026-11-13T08:09:26.846Z"
+    },
     {
       "_id": "job_cb9f2872",
       "workspaceId": "ws_founder",
@@ -641,7 +2087,50 @@
       "workspaceId": "ws_founder"
     }
   ],
-  "publishing_history": [],
+  "publishing_history": [
+    {
+      "_id": "hist_31f899b3",
+      "workspaceId": "ws_founder",
+      "jobId": "job_8fcb0974",
+      "channelKey": "channel_C",
+      "channelTitle": "NightHours Vibe",
+      "title": "A Train Passes Through the Misty Night #Shorts",
+      "format": "short",
+      "youtubeVideoId": "K6_MdCnXDEg",
+      "youtubeUrl": "https://www.youtube.com/watch?v=K6_MdCnXDEg",
+      "privacyStatus": "public",
+      "publishAt": "2026-11-23T20:03:03.855Z",
+      "publishedAt": "2026-11-23T20:05:46.001Z",
+      "simulated": false,
+      "analytics": {
+        "views": 0,
+        "likes": 0,
+        "comments": 0,
+        "ctrPercent": 0
+      }
+    },
+    {
+      "_id": "hist_8a7d77ff",
+      "workspaceId": "ws_founder",
+      "jobId": "job_9b8db224",
+      "channelKey": "channel_A",
+      "channelTitle": "BEYONDCTX",
+      "title": "The Great Train Heist: Ghost, Bear & Rooster in Action #Shorts",
+      "format": "short",
+      "youtubeVideoId": "ggchDKlt4Yc",
+      "youtubeUrl": "https://www.youtube.com/watch?v=ggchDKlt4Yc",
+      "privacyStatus": "public",
+      "publishAt": "2026-11-23T19:59:15.760Z",
+      "publishedAt": "2026-11-23T20:02:05.997Z",
+      "simulated": false,
+      "analytics": {
+        "views": 0,
+        "likes": 0,
+        "comments": 0,
+        "ctrPercent": 0
+      }
+    }
+  ],
   "automation_settings": [
     {
       "_id": "global_settings",
@@ -653,8 +2142,22 @@
       "defaultPrivacyStatus": "private",
       "enforcePrivateUntilVerified": true,
       "schedulerRunning": true,
-      "updatedAt": "2026-11-13T03:49:11.914Z",
+      "updatedAt": "2026-11-24T03:19:03.389Z",
       "workspaceId": "ws_founder"
+    },
+    {
+      "_id": "set_ws_61eb55bf",
+      "workspaceId": "ws_61eb55bf",
+      "channelMode": "single",
+      "dailyProductionTarget": 1,
+      "monthlyTarget": 30,
+      "publishingMode": "semi-automatic",
+      "formatScope": "shorts",
+      "defaultPrivacyStatus": "private",
+      "enforcePrivateUntilVerified": true,
+      "schedulerRunning": true,
+      "updatedAt": "2026-11-13T06:14:56.999Z"
     }
-  ]
+  ],
+  "video_transformations": []
 }

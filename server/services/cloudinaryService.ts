@@ -1,9 +1,9 @@
 import { v2 as cloudinary, UploadApiResponse } from "cloudinary";
 import fs from "node:fs";
 
-const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "deekt4ncx";
-const apiKey = process.env.CLOUDINARY_API_KEY || "338921665685543";
-const apiSecret = process.env.CLOUDINARY_API_SECRET || "YaC6R_YN8PghLGY2pK4phK3Gj5A";
+const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "";
+const apiKey = process.env.CLOUDINARY_API_KEY || "";
+const apiSecret = process.env.CLOUDINARY_API_SECRET || "";
 
 cloudinary.config({
   cloud_name: cloudName,
@@ -30,6 +30,9 @@ export async function uploadMediaToCloudinary(
 }> {
   if (!fs.existsSync(localFilePath)) {
     return { success: false, error: `File not found: ${localFilePath}` };
+  }
+  if (!cloudName || !apiKey || !apiSecret) {
+    return { success: false, error: "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET on the server." };
   }
 
   try {
@@ -60,6 +63,7 @@ export async function getCloudinaryStatus(): Promise<{
   cloudName: string;
   error: string | null;
 }> {
+  if (!cloudName || !apiKey || !apiSecret) return { connected: false, cloudName, error: "Cloudinary credentials are not configured." };
   try {
     const res = await cloudinary.api.ping();
     return {

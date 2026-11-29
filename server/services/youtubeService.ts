@@ -15,8 +15,13 @@ import type {
 } from "../types/automation";
 
 const YOUTUBE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
 ];
 
 const GOOGLE_LOGIN_SCOPES = ["openid", "email", "profile"];
@@ -24,9 +29,24 @@ const GOOGLE_LOGIN_SCOPES = ["openid", "email", "profile"];
 export function isGoogleOAuthConfigured(): boolean {
   return Boolean(
     process.env.GOOGLE_CLIENT_ID &&
-      process.env.GOOGLE_CLIENT_SECRET &&
-      (process.env.GOOGLE_REDIRECT_URI || process.env.GOOGLE_AUTH_REDIRECT_URI),
+      process.env.GOOGLE_CLIENT_SECRET,
   );
+}
+
+export function describeYouTubeAuthorizationError(error: unknown): string | null {
+  const candidate = error as { message?: string; code?: string | number; response?: { data?: { error?: string | { message?: string; status?: string }; message?: string } } };
+  const googleError = candidate.response?.data?.error;
+  const detail = [typeof googleError === "string" ? googleError : googleError?.message, googleError && typeof googleError === "object" ? googleError.status : "", candidate.response?.data?.message, candidate.message].filter(Boolean).join(" ");
+  if (/youtubeanalytics\.googleapis\.com.*(not been used|disabled)|youtube analytics api.*(not been used|disabled)|service_disabled|accessnotconfigured/i.test(detail)) {
+    return "YouTube Analytics is disabled for this Google Cloud project. Enable the YouTube Analytics API in Google Cloud Console, wait a few minutes, then retry: https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com";
+  }
+  if (/insufficient.*(permission|auth)|forbidden/i.test(detail) && /analytics/i.test(detail)) {
+    return "This Google account has not granted YouTube Analytics access. Reconnect the channel and approve the YouTube Analytics permission.";
+  }
+  if (String(candidate.code ?? "") === "401" || /invalid_grant/i.test(detail)) {
+    return "Google rejected this channel’s saved authorization (invalid_grant). Reconnect the channel in YouTube Channels. If the error returns, verify that the OAuth client ID and secret are the same ones used when this channel was connected.";
+  }
+  return null;
 }
 
 function getYouTubeRedirectUri(): string {
@@ -37,11 +57,17 @@ function getYouTubeRedirectUri(): string {
 }
 
 function getGoogleLoginRedirectUri(): string {
-  return (
-    process.env.GOOGLE_AUTH_REDIRECT_URI ||
-    process.env.GOOGLE_REDIRECT_URI ||
-    "http://localhost:5000/api/youtube/oauth/callback"
-  );
+  if (process.env.GOOGLE_AUTH_REDIRECT_URI) return process.env.GOOGLE_AUTH_REDIRECT_URI;
+  let origin = process.env.PUBLIC_APP_URL?.replace(/\/$/, "");
+  if (!origin && process.env.GOOGLE_REDIRECT_URI) {
+    try {
+      origin = new URL(process.env.GOOGLE_REDIRECT_URI).origin;
+    } catch {
+      origin = undefined;
+    }
+  }
+  origin ??= `http://localhost:${process.env.PORT || "4000"}`;
+  return new URL("/api/auth/google/callback", origin).toString();
 }
 
 function createOAuthClient(redirectUri = getYouTubeRedirectUri()) {
@@ -93,6 +119,10 @@ export async function handleGoogleLoginCallback(
   if (!email) {
     throw new Error("Google account did not return a verified email address.");
   }
+  const allowedOwnerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
+  if (allowedOwnerEmail && email !== allowedOwnerEmail) {
+    throw new Error("This private YouTube workspace is restricted to its owner account.");
+  }
   const displayName = profile.name?.trim() || email.split("@")[0];
   const avatarUrl = profile.picture ?? null;
   const nowIso = new Date().toISOString();
@@ -127,7 +157,7 @@ export async function handleGoogleLoginCallback(
       };
       db.users[existingIdx] = signedInUser;
       activeWorkspace = ws;
-    } else {
+    } else if (db.users.length === 0) {
       const userId = `usr_${crypto.randomUUID().slice(0, 8)}`;
       activeWorkspace = provisionWorkspaceInDb(db, {
         userId,
@@ -147,6 +177,8 @@ export async function handleGoogleLoginCallback(
         lastLoginAt: nowIso,
       };
       db.users.push(signedInUser);
+    } else {
+      throw new Error("This private YouTube workspace only allows existing account sign-ins.");
     }
   });
 
@@ -182,7 +214,7 @@ export function getYouTubeAuthUrl(input: {
   });
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: "offline",
-    prompt: "consent",
+    prompt: "consent select_account",
     scope: YOUTUBE_SCOPES,
     state,
   });
@@ -196,8 +228,8 @@ export async function handleYouTubeOAuthCallback(
 ): Promise<{
   readonly workspaceId: string;
   readonly channelKey: string;
-  readonly channelId: string;
-  readonly channelTitle: string;
+  readonly channels: Array<{ channelKey: string; channelId: string; channelTitle: string }>;
+  readonly oauthEmail: string | null;
 }> {
   const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
   const { tokens } = await oauth2Client.getToken(code);
@@ -209,51 +241,260 @@ export async function handleYouTubeOAuthCallback(
   oauth2Client.setCredentials(tokens);
 
   const youtube = google.youtube({ version: "v3", auth: oauth2Client });
-  const me = await youtube.channels.list({
-    part: ["snippet"],
-    mine: true,
-  });
-  const ch = me.data.items?.[0];
-  const channelId = ch?.id ?? `yt_${channelKey}`;
-  const channelTitle = ch?.snippet?.title ?? channelKey;
+  const discoveredChannels: Array<{ id?: string | null; snippet?: { title?: string | null } | null }> = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const response = await youtube.channels.list({
+      part: ["snippet", "id"],
+      mine: true,
+      maxResults: 50,
+      ...(pageToken ? { pageToken } : {}),
+    });
+    discoveredChannels.push(...(response.data.items ?? []));
+    pageToken = response.data.nextPageToken ?? undefined;
+    pages += 1;
+  } while (pageToken && pages < 20);
+  if (!discoveredChannels.length) throw new Error("Google authorized successfully, but YouTube returned no channels for this account. Confirm this Google account owns or manages a YouTube channel.");
+  let oauthEmail: string | null = null;
+  try {
+    const profile = await google.oauth2({ version: "v2", auth: oauth2Client }).userinfo.get();
+    oauthEmail = profile.data.email ?? null;
+  } catch (error) {
+    console.warn("Unable to read the connected Google account email:", error instanceof Error ? error.message : "Unknown error");
+  }
   const nowIso = new Date().toISOString();
 
   const encryptedRefreshToken = encryptSecret(tokens.refresh_token);
+  const linkedChannels: Array<{ channelKey: string; channelId: string; channelTitle: string }> = [];
+  const palette = ["#8247FF", "#13B981", "#13C5D7", "#F59E0B", "#F472B6", "#60A5FA"];
 
   updateDb((db) => {
-    const existingTokIdx = db.youtube_tokens.findIndex(
-      (t) => t.workspaceId === workspaceId && t.channelKey === channelKey,
-    );
-    const tokenDoc = {
-      _id: `tok_${workspaceId}_${channelKey}`,
-      workspaceId,
-      channelKey,
-      encryptedRefreshToken,
-      scope: tokens.scope ?? YOUTUBE_SCOPES.join(" "),
-      tokenType: tokens.token_type ?? "Bearer",
-      updatedAt: nowIso,
-    };
-    if (existingTokIdx >= 0) {
-      db.youtube_tokens[existingTokIdx] = tokenDoc;
-    } else {
-      db.youtube_tokens.push(tokenDoc);
-    }
+    const pendingSlot = db.youtube_channels.find((channel) => channel.workspaceId === workspaceId && channel.channelKey === channelKey);
+    if (!pendingSlot) throw new Error("The channel connection expired. Return to the app and connect the account again.");
+    let canUsePendingSlot = !pendingSlot.connected && !pendingSlot.channelId;
+    for (const discovered of discoveredChannels) {
+      const id = discovered.id;
+      if (!id) continue;
+      let channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelId === id);
+      let shouldUpdateAuthorization = false;
+      if (!channel && canUsePendingSlot) {
+        channel = { ...pendingSlot, channelId: id, channelTitle: discovered.snippet?.title ?? "YouTube channel", connected: true, oauthEmail, updatedAt: nowIso };
+        const slotIndex = db.youtube_channels.findIndex((item) => item._id === pendingSlot._id);
+        db.youtube_channels[slotIndex] = channel;
+        canUsePendingSlot = false;
+        shouldUpdateAuthorization = true;
+        const scheduleIndex = db.channel_schedules.findIndex((item) => item.workspaceId === workspaceId && item.channelKey === pendingSlot.channelKey);
+        if (scheduleIndex >= 0) db.channel_schedules[scheduleIndex] = { ...db.channel_schedules[scheduleIndex], updatedAt: nowIso };
+      } else if (!channel) {
+        const newChannelKey = `channel_${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+        channel = {
+          _id: `ch_${crypto.randomUUID().slice(0, 8)}`,
+          workspaceId,
+          channelKey: newChannelKey,
+          channelId: id,
+          channelTitle: discovered.snippet?.title ?? "YouTube channel",
+          niche: pendingSlot.niche || "YouTube channel",
+          language: "en",
+          defaultFormat: pendingSlot.defaultFormat,
+          dailyLimit: pendingSlot.dailyLimit || 1,
+          connected: true,
+          oauthEmail,
+          brandingColor: palette[db.youtube_channels.length % palette.length],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.youtube_channels.push(channel);
+        shouldUpdateAuthorization = true;
+        const scheduleTemplate = db.channel_schedules.find((item) => item.workspaceId === workspaceId && item.channelKey === pendingSlot.channelKey);
+        db.channel_schedules.push({
+          _id: `sched_${crypto.randomUUID().slice(0, 8)}`,
+          workspaceId,
+          channelKey: newChannelKey,
+          enabled: scheduleTemplate?.enabled ?? true,
+          timeIst: scheduleTemplate?.timeIst ?? "18:00",
+          format: pendingSlot.defaultFormat,
+          compositionId: scheduleTemplate?.compositionId ?? (pendingSlot.defaultFormat === "short" ? "RichestCompaniesCinematic" : "RichestCompaniesLongForm"),
+          category: scheduleTemplate?.category ?? "business-stories",
+          updatedAt: nowIso,
+        });
+      } else {
+        shouldUpdateAuthorization = (channel.channelKey === pendingSlot.channelKey && pendingSlot.channelId === id) || Boolean(oauthEmail && channel.oauthEmail?.toLowerCase() === oauthEmail.toLowerCase());
+        if (shouldUpdateAuthorization) {
+          const channelIndex = db.youtube_channels.findIndex((item) => item._id === channel!._id);
+          channel = { ...channel, channelTitle: discovered.snippet?.title ?? channel.channelTitle, connected: true, oauthEmail, updatedAt: nowIso };
+          db.youtube_channels[channelIndex] = channel;
+        }
+      }
 
-    const chIdx = db.youtube_channels.findIndex(
-      (c) => c.workspaceId === workspaceId && c.channelKey === channelKey,
-    );
-    if (chIdx >= 0) {
-      db.youtube_channels[chIdx] = {
-        ...db.youtube_channels[chIdx],
-        channelId,
-        channelTitle,
-        connected: true,
-        updatedAt: nowIso,
-      };
+      if (shouldUpdateAuthorization) {
+        const existingTokenIndex = db.youtube_tokens.findIndex((token) => token.workspaceId === workspaceId && token.channelKey === channel!.channelKey);
+        const tokenDoc = {
+          _id: `tok_${workspaceId}_${channel.channelKey}`,
+          workspaceId,
+          channelKey: channel.channelKey,
+          encryptedRefreshToken,
+          scope: tokens.scope ?? YOUTUBE_SCOPES.join(" "),
+          tokenType: tokens.token_type ?? "Bearer",
+          updatedAt: nowIso,
+        };
+        if (existingTokenIndex >= 0) db.youtube_tokens[existingTokenIndex] = tokenDoc;
+        else db.youtube_tokens.push(tokenDoc);
+      }
+      linkedChannels.push({ channelKey: channel.channelKey, channelId: id, channelTitle: channel.channelTitle });
+    }
+    if (canUsePendingSlot) {
+      db.youtube_channels = db.youtube_channels.filter((channel) => channel._id !== pendingSlot._id);
+      db.channel_schedules = db.channel_schedules.filter((schedule) => !(schedule.workspaceId === workspaceId && schedule.channelKey === pendingSlot.channelKey));
     }
   });
 
-  return { workspaceId, channelKey, channelId, channelTitle };
+  return { workspaceId, channelKey, channels: linkedChannels, oauthEmail };
+}
+
+function getAuthorizedChannelClient(workspaceId: string, channelKey: string) {
+  const db = readDb();
+  const channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelKey === channelKey && item.connected);
+  if (!channel?.channelId) throw new Error("Connect this YouTube channel before requesting its data.");
+  const token = db.youtube_tokens.find((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
+  if (!token) throw new Error("Reconnect this channel to grant analytics and settings access.");
+  const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(token.encryptedRefreshToken) });
+  return { channel, token, youtube: google.youtube({ version: "v3", auth: oauth2Client }), analytics: google.youtubeAnalytics({ version: "v2", auth: oauth2Client }) };
+}
+
+async function getFullChannelResource(workspaceId: string, channelKey: string) {
+  const client = getAuthorizedChannelClient(workspaceId, channelKey);
+  const response = await client.youtube.channels.list({
+    part: ["snippet", "brandingSettings", "statistics"],
+    id: [client.channel.channelId!],
+  });
+  const resource = response.data.items?.[0];
+  if (!resource) throw new Error("YouTube did not return this channel. Reconnect the correct Google account.");
+  return { ...client, resource };
+}
+
+export async function getYouTubeChannelSettings(workspaceId: string, channelKey: string) {
+  const { channel, resource } = await getFullChannelResource(workspaceId, channelKey);
+  const branding = resource.brandingSettings?.channel;
+  const statistics = resource.statistics;
+  return {
+    channelId: channel.channelId,
+    title: resource.snippet?.title ?? channel.channelTitle,
+    description: resource.snippet?.description ?? "",
+    customUrl: resource.snippet?.customUrl ?? null,
+    thumbnailUrl: resource.snippet?.thumbnails?.medium?.url ?? resource.snippet?.thumbnails?.default?.url ?? null,
+    country: branding?.country ?? "",
+    defaultLanguage: branding?.defaultLanguage ?? resource.snippet?.defaultLanguage ?? "",
+    keywords: branding?.keywords ?? "",
+    subscriberCount: statistics?.hiddenSubscriberCount ? null : Number(statistics?.subscriberCount ?? 0),
+    viewCount: Number(statistics?.viewCount ?? 0),
+    videoCount: Number(statistics?.videoCount ?? 0),
+  };
+}
+
+export async function updateYouTubeChannelSettings(input: {
+  workspaceId: string;
+  channelKey: string;
+  description: string;
+  country: string;
+  defaultLanguage: string;
+  keywords: string;
+}) {
+  if (input.description.length > 1000) throw new Error("Channel description must be 1,000 characters or fewer.");
+  if (input.country && !/^[A-Z]{2}$/.test(input.country)) throw new Error("Choose a valid two-letter country code.");
+  if (input.defaultLanguage && !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(input.defaultLanguage)) throw new Error("Enter a valid language code, such as en or en-US.");
+  if (input.keywords.length > 500) throw new Error("Channel keywords must be 500 characters or fewer.");
+  const { channel, resource, youtube } = await getFullChannelResource(input.workspaceId, input.channelKey);
+  const current = resource.brandingSettings?.channel ?? {};
+  await youtube.channels.update({
+    part: ["brandingSettings"],
+    requestBody: {
+      id: channel.channelId!,
+      brandingSettings: {
+        channel: {
+          ...current,
+          title: resource.snippet?.title ?? channel.channelTitle,
+          description: input.description,
+          country: input.country,
+          defaultLanguage: input.defaultLanguage,
+          keywords: input.keywords,
+        },
+      },
+    },
+  });
+  return getYouTubeChannelSettings(input.workspaceId, input.channelKey);
+}
+
+export async function getYouTubeChannelAnalytics(input: {
+  workspaceId: string;
+  channelKey: string;
+  days: number;
+}) {
+  const { channel, youtube, analytics, token } = await getFullChannelResource(input.workspaceId, input.channelKey);
+  if (!(token.scope ?? "").includes("https://www.googleapis.com/auth/yt-analytics.readonly")) {
+    throw new Error("Reconnect this channel and approve YouTube Analytics access to view performance data.");
+  }
+  const end = new Date();
+  end.setUTCDate(end.getUTCDate() - 1);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - Math.max(1, Math.min(365, input.days)) + 1);
+  const dateKey = (date: Date) => date.toISOString().slice(0, 10);
+  const [channelReport, videoReport] = await Promise.all([
+    analytics.reports.query({
+      ids: `channel==${channel.channelId}`,
+      startDate: dateKey(start),
+      endDate: dateKey(end),
+      metrics: "views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes",
+      dimensions: "day",
+      sort: "day",
+    }),
+    analytics.reports.query({
+      ids: `channel==${channel.channelId}`,
+      startDate: dateKey(start),
+      endDate: dateKey(end),
+      metrics: "views,likes,comments,averageViewDuration,estimatedMinutesWatched",
+      dimensions: "video",
+      sort: "-views",
+      maxResults: 10,
+    }),
+  ]);
+  const daily = (channelReport.data.rows ?? []).map((row) => ({
+    date: String(row[0]),
+    views: Number(row[1] ?? 0),
+    watchMinutes: Number(row[2] ?? 0),
+    subscribersGained: Number(row[3] ?? 0),
+    subscribersLost: Number(row[4] ?? 0),
+    likes: Number(row[5] ?? 0),
+  }));
+  const videoRows = (videoReport.data.rows ?? []).map((row) => ({
+    videoId: String(row[0]),
+    views: Number(row[1] ?? 0),
+    likes: Number(row[2] ?? 0),
+    comments: Number(row[3] ?? 0),
+    averageViewDurationSec: Number(row[4] ?? 0),
+    watchMinutes: Number(row[5] ?? 0),
+  }));
+  const videoDetails = videoRows.length ? await youtube.videos.list({ part: ["snippet", "statistics"], id: videoRows.map((row) => row.videoId) }) : null;
+  const detailsById = new Map((videoDetails?.data.items ?? []).map((item) => [item.id, item]));
+  const totals = daily.reduce((sum, item) => ({
+    views: sum.views + item.views,
+    watchMinutes: sum.watchMinutes + item.watchMinutes,
+    subscribersGained: sum.subscribersGained + item.subscribersGained,
+    subscribersLost: sum.subscribersLost + item.subscribersLost,
+    likes: sum.likes + item.likes,
+  }), { views: 0, watchMinutes: 0, subscribersGained: 0, subscribersLost: 0, likes: 0 });
+  const profile = await getYouTubeChannelSettings(input.workspaceId, input.channelKey);
+  return {
+    channel: profile,
+    range: { startDate: dateKey(start), endDate: dateKey(end), days: input.days },
+    totals: { ...totals, netSubscribers: totals.subscribersGained - totals.subscribersLost },
+    daily,
+    topVideos: videoRows.map((row) => {
+      const detail = detailsById.get(row.videoId);
+      return { ...row, title: detail?.snippet?.title ?? "Video", thumbnailUrl: detail?.snippet?.thumbnails?.medium?.url ?? detail?.snippet?.thumbnails?.default?.url ?? null, url: `https://www.youtube.com/watch?v=${row.videoId}` };
+    }),
+  };
 }
 
 export async function uploadVideoToYouTube(
@@ -265,36 +506,24 @@ export async function uploadVideoToYouTube(
   readonly youtubeVideoId: string;
   readonly youtubeUrl: string;
   readonly simulated: boolean;
+  readonly thumbnailWarning: string | null;
+  readonly privacyStatus: "private" | "unlisted" | "public";
 }> {
   const db = readDb();
   const tokenDoc = db.youtube_tokens.find(
     (t) =>
       t.workspaceId === job.workspaceId && t.channelKey === job.channelKey,
   );
-  const settings = db.automation_settings.find(
-    (s) => s.workspaceId === job.workspaceId,
-  );
-
-  // Safety enforcement: unverified Google projects require private visibility when scheduling publishAt
-  const privacyStatus =
-    settings?.enforcePrivateUntilVerified || job.publishAt
-      ? "private"
-      : job.metadata.privacyStatus;
+  // Scheduled YouTube videos must remain private until their scheduled release time.
+  const hasFutureSchedule = Boolean(job.publishAt && new Date(job.publishAt).getTime() > Date.now() + 60_000);
+  const privacyStatus = hasFutureSchedule ? "private" : job.metadata.privacyStatus;
 
   if (!isGoogleOAuthConfigured() || !tokenDoc) {
-    if (onProgress) {
-      onProgress(35);
-      await new Promise((r) => setTimeout(r, 250));
-      onProgress(75);
-      await new Promise((r) => setTimeout(r, 250));
-      onProgress(100);
-    }
-    const simulatedId = `SIM_${job.channelKey}_${Date.now().toString(36).toUpperCase()}`;
-    return {
-      youtubeVideoId: simulatedId,
-      youtubeUrl: `https://studio.youtube.com/video/${simulatedId}/edit`,
-      simulated: true,
-    };
+    throw new Error(
+      !isGoogleOAuthConfigured()
+        ? "YouTube publishing is unavailable until Google OAuth is configured."
+        : "Connect this YouTube channel before publishing.",
+    );
   }
 
   if (!fs.existsSync(mp4Path)) {
@@ -347,14 +576,41 @@ export async function uploadVideoToYouTube(
     throw new Error("YouTube videos.insert succeeded without returning a video ID");
   }
 
+  let thumbnailWarning: string | null = null;
+  let actualPrivacyStatus: "private" | "unlisted" | "public" = res.data.status?.privacyStatus === "public" || res.data.status?.privacyStatus === "unlisted" ? res.data.status.privacyStatus : "private";
+  try {
+    const currentStatus = await youtube.videos.list({ part: ["status"], id: [youtubeVideoId] });
+    const currentPrivacy = currentStatus.data.items?.[0]?.status?.privacyStatus;
+    if (currentPrivacy === "public" || currentPrivacy === "unlisted" || currentPrivacy === "private") actualPrivacyStatus = currentPrivacy;
+  } catch (error) {
+    console.warn(`[YouTube] Could not confirm ${youtubeVideoId} visibility after upload:`, error instanceof Error ? error.message : "Unknown error");
+  }
+  if (privacyStatus === "public" && actualPrivacyStatus !== "public") {
+    try {
+      await youtube.videos.update({ part: ["status"], requestBody: { id: youtubeVideoId, status: { privacyStatus: "public", selfDeclaredMadeForKids: false } } });
+      const currentStatus = await youtube.videos.list({ part: ["status"], id: [youtubeVideoId] });
+      const currentPrivacy = currentStatus.data.items?.[0]?.status?.privacyStatus;
+      if (currentPrivacy === "public") actualPrivacyStatus = "public";
+    } catch (error) {
+      thumbnailWarning = `Video uploaded, but YouTube kept it private: ${error instanceof Error ? error.message : "YouTube did not allow public visibility."}`;
+    }
+    if (actualPrivacyStatus !== "public" && !thumbnailWarning) thumbnailWarning = "Video uploaded, but YouTube kept it private. Use Publish now to retry or check the channel’s publishing permissions.";
+  }
   if (thumbnailPath && fs.existsSync(thumbnailPath)) {
-    await youtube.thumbnails.set({
-      videoId: youtubeVideoId,
-      media: {
-        mimeType: "image/png",
-        body: fs.createReadStream(thumbnailPath),
-      },
-    });
+    try {
+      if (job.format === "short") await waitForShortsProcessing(youtube, youtubeVideoId);
+      await youtube.thumbnails.set({
+        videoId: youtubeVideoId,
+        media: { mimeType: thumbnailPath.toLowerCase().endsWith(".jpg") || thumbnailPath.toLowerCase().endsWith(".jpeg") ? "image/jpeg" : "image/png", body: fs.createReadStream(thumbnailPath) },
+      });
+    } catch (error) {
+      const details = error as { code?: number; message?: string };
+      const thumbnailMessage = details.code === 403
+        ? "Video uploaded, but YouTube rejected the custom thumbnail. Enable custom thumbnail features for this channel in YouTube Studio, then retry the thumbnail."
+        : `Video uploaded, but the custom thumbnail could not be set: ${details.message ?? "unknown YouTube API error"}`;
+      thumbnailWarning = [thumbnailWarning, thumbnailMessage].filter(Boolean).join(" ");
+      console.warn(`[YouTube] ${thumbnailMessage}`);
+    }
   }
 
   if (onProgress) {
@@ -365,5 +621,115 @@ export async function uploadVideoToYouTube(
     youtubeVideoId,
     youtubeUrl: `https://www.youtube.com/watch?v=${youtubeVideoId}`,
     simulated: false,
+    thumbnailWarning,
+    privacyStatus: actualPrivacyStatus,
   };
+}
+
+async function waitForShortsProcessing(youtube: ReturnType<typeof google.youtube>, videoId: string): Promise<void> {
+  const deadline = Date.now() + 8 * 60_000;
+  while (Date.now() < deadline) {
+    const response = await youtube.videos.list({ part: ["processingDetails"], id: [videoId] });
+    const status = response.data.items?.[0]?.processingDetails?.processingStatus;
+    if (status === "succeeded") return;
+    if (status === "failed" || status === "terminated") throw new Error(`YouTube video processing ${status}; the custom thumbnail was not set.`);
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
+  }
+  throw new Error("YouTube is still processing the Short. Its video is uploaded; retry setting the thumbnail after processing completes.");
+}
+
+export async function isYouTubeVideoPublic(job: PublishingJobDoc): Promise<boolean> {
+  if (!job.youtubeVideoId) return false;
+  const tokenDoc = readDb().youtube_tokens.find((token) => token.workspaceId === job.workspaceId && token.channelKey === job.channelKey);
+  if (!tokenDoc) return false;
+  const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(tokenDoc.encryptedRefreshToken) });
+  const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+  const response = await youtube.videos.list({ part: ["status"], id: [job.youtubeVideoId] });
+  return response.data.items?.[0]?.status?.privacyStatus === "public";
+}
+
+export async function updateScheduledYouTubeVideo(job: PublishingJobDoc): Promise<string | null> {
+  if (!job.youtubeVideoId) return null;
+  const publishAt = new Date(job.publishAt);
+  if (Number.isNaN(publishAt.getTime()) || publishAt.getTime() < Date.now() + 30 * 60_000) {
+    throw new Error("Choose a YouTube publish time at least 30 minutes in the future.");
+  }
+  const tokenDoc = readDb().youtube_tokens.find(
+    (token) => token.workspaceId === job.workspaceId && token.channelKey === job.channelKey,
+  );
+  if (!tokenDoc) throw new Error("Reconnect the YouTube channel to update its scheduled video.");
+  const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(tokenDoc.encryptedRefreshToken) });
+  const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+  await youtube.videos.update({
+    part: ["snippet", "status"],
+    requestBody: {
+      id: job.youtubeVideoId,
+      snippet: {
+        title: job.metadata.title,
+        description: job.metadata.description,
+        tags: [...job.metadata.tags],
+        categoryId: job.metadata.categoryId || "27",
+      },
+      status: {
+        privacyStatus: "private",
+        publishAt: publishAt.toISOString(),
+        selfDeclaredMadeForKids: false,
+      },
+    },
+  });
+  const video = readDb().rendered_videos.find((item) => item.projectId === job.projectId && item.workspaceId === job.workspaceId);
+  if (video?.thumbnailPath && fs.existsSync(video.thumbnailPath)) {
+    try {
+      await youtube.thumbnails.set({
+        videoId: job.youtubeVideoId,
+        media: { mimeType: video.thumbnailPath.toLowerCase().endsWith(".jpg") || video.thumbnailPath.toLowerCase().endsWith(".jpeg") ? "image/jpeg" : "image/png", body: fs.createReadStream(video.thumbnailPath) },
+      });
+    } catch (error) {
+      const details = error as { code?: number; message?: string };
+      const warning = details.code === 403
+        ? "Thumbnail saved in your workspace, but YouTube cannot set custom thumbnails for this channel yet. Enable thumbnail features in YouTube Studio."
+        : `Thumbnail saved in your workspace, but YouTube did not accept it: ${details.message ?? "unknown API error"}`;
+      console.warn(`[YouTube] ${warning}`);
+      return warning;
+    }
+  }
+  return null;
+}
+
+export async function makeScheduledYouTubeVideoPublicNow(job: PublishingJobDoc): Promise<void> {
+  if (!job.youtubeVideoId) throw new Error("This video has not uploaded to YouTube yet.");
+  const tokenDoc = readDb().youtube_tokens.find((token) => token.workspaceId === job.workspaceId && token.channelKey === job.channelKey);
+  if (!tokenDoc) throw new Error("Reconnect the YouTube channel before publishing this scheduled video.");
+  const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(tokenDoc.encryptedRefreshToken) });
+  const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+  const updated = await youtube.videos.update({
+    part: ["snippet", "status"],
+    requestBody: {
+      id: job.youtubeVideoId,
+      snippet: { title: job.metadata.title, description: job.metadata.description, tags: [...job.metadata.tags], categoryId: job.metadata.categoryId || "27" },
+      status: { privacyStatus: "public", selfDeclaredMadeForKids: false },
+    },
+  });
+  let visibility = updated.data.status?.privacyStatus;
+  if (visibility !== "public") {
+    const confirmed = await youtube.videos.list({ part: ["status"], id: [job.youtubeVideoId] });
+    visibility = confirmed.data.items?.[0]?.status?.privacyStatus;
+  }
+  if (visibility !== "public") throw new Error("YouTube accepted the update but the video is still not public. Check the channel’s publishing permissions and retry.");
+}
+
+export async function cancelScheduledYouTubeVideo(job: PublishingJobDoc): Promise<void> {
+  if (!job.youtubeVideoId) return;
+  const tokenDoc = readDb().youtube_tokens.find((token) => token.workspaceId === job.workspaceId && token.channelKey === job.channelKey);
+  if (!tokenDoc) throw new Error("Reconnect the YouTube channel before removing its scheduled video.");
+  const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+  oauth2Client.setCredentials({ refresh_token: decryptSecret(tokenDoc.encryptedRefreshToken) });
+  const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+  await youtube.videos.update({
+    part: ["status"],
+    requestBody: { id: job.youtubeVideoId, status: { privacyStatus: "private", selfDeclaredMadeForKids: false } },
+  });
 }

@@ -1,23 +1,18 @@
 import React, { useState } from "react";
-import { ArrowLeft, Lock, Mail, User } from "lucide-react";
+import { Lock, Mail } from "lucide-react";
 import { BrandLogo } from "../BrandLogo";
 
 type AuthPageProps = {
-  mode: "login" | "signup";
   oauthConfigured: boolean;
-  appDomain: string;
   onNavigate: (path: string) => void;
   onAuthSuccess: () => Promise<void>;
 };
 
 export const AuthPage: React.FC<AuthPageProps> = ({
-  mode,
   oauthConfigured,
-  appDomain,
   onNavigate,
   onAuthSuccess,
 }) => {
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -33,15 +28,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const endpoint =
-        mode === "signup" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint, {
+      const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(
-          mode === "signup" ? { name, email, password } : { email, password },
-        ),
+        body: JSON.stringify({ email, password }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -63,29 +54,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       <div className="vms-auth-glow vms-auth-glow-b" aria-hidden="true" />
 
       <div className="vms-auth-topbar">
-        <button
-          type="button"
-          className="vms-btn vms-btn-ghost"
-          onClick={() => onNavigate("/")}
-        >
-          <ArrowLeft size={16} />
-          <span>Back to {appDomain}</span>
-        </button>
+        <span className="personal-auth-label">PERSONAL YOUTUBE STUDIO</span>
       </div>
 
       <main className="vms-auth-card" aria-labelledby="auth-heading">
-        <BrandLogo size={38} animate showWordmark subtitle="AI Creative & Motion Studio" />
+        <BrandLogo size={38} animate showWordmark subtitle="Private publishing workspace" />
 
-        <h1 id="auth-heading" className="vms-auth-title">
-          {mode === "signup"
-            ? "Launch your Creative Studio"
-            : "Welcome back to ViralMotionStudio"}
-        </h1>
-        <p className="vms-auth-sub">
-          {mode === "signup"
-            ? "Create dynamic 3D motion videos, neural voiceovers, and multi-channel YouTube automation."
-            : "Sign in to direct renders, YouTube channels, and automated schedules."}
-        </p>
+        <h1 id="auth-heading" className="vms-auth-title">Sign in to your YouTube Studio</h1>
+        <p className="vms-auth-sub">Manage your connected channels, video uploads, and publishing calendar.</p>
 
         <button
           type="button"
@@ -107,29 +83,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </div>
 
         <form className="vms-auth-form" onSubmit={(e) => void handleSubmit(e)}>
-          {mode === "signup" ? (
-            <label className="vms-field">
-              <span>Studio or Full Name</span>
-              <div className="vms-input-wrap">
-                <User size={15} className="vms-input-icon" />
-                <input
-                  type="text"
-                  placeholder="Alex Mercer / Future Labs"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-            </label>
-          ) : null}
-
           <label className="vms-field">
-            <span>Work Email</span>
+            <span>Email</span>
             <div className="vms-input-wrap">
               <Mail size={15} className="vms-input-icon" />
               <input
                 type="email"
-                placeholder="you@studio.com"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -166,29 +126,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           >
             {submitting
               ? "Authenticating..."
-              : mode === "signup"
-                ? "Launch Creative Workspace"
-                : "Sign In to Studio"}
+              : "Sign In to Studio"}
           </button>
         </form>
 
-        <div className="vms-auth-switch">
-          {mode === "signup" ? (
-            <>
-              <span>Already have an account?</span>
-              <button type="button" onClick={() => onNavigate("/login")}>
-                Sign In
-              </button>
-            </>
-          ) : (
-            <>
-              <span>New to ViralMotionStudio?</span>
-              <button type="button" onClick={() => onNavigate("/signup")}>
-                Start Creating for Free
-              </button>
-            </>
-          )}
-        </div>
+        <div className="vms-auth-switch"><span>Private access · video scheduling stays under your control</span></div>
       </main>
     </div>
   );

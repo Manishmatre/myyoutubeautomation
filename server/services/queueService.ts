@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { readDb, updateDb } from "../db/store";
 import type { PublishingJobDoc } from "../types/automation";
 import { dispatchWorkspaceWebhook } from "./webhookService";
-import { uploadVideoToYouTube } from "./youtubeService";
+import { isYouTubeVideoPublic, makeScheduledYouTubeVideoPublicNow, uploadVideoToYouTube } from "./youtubeService";
+import { runMetaPublishingJob } from "./metaService";
 
 const activeChannelWorkers = new Set<string>();
+const activeMetaJobs = new Set<string>();
 
 function workerLockKey(workspaceId: string, channelKey: string): string {
   return `${workspaceId}:${channelKey}`;
@@ -16,6 +18,7 @@ export function enqueuePublishingJob(input: {
   readonly projectId: string;
   readonly videoId: string;
   readonly publishAt: string;
+  readonly metadata?: Partial<PublishingJobDoc["metadata"]>;
 }): PublishingJobDoc {
   const db = readDb();
   const project = db.video_projects.find(
@@ -47,11 +50,11 @@ export function enqueuePublishingJob(input: {
     status: "scheduled",
     publishAt: input.publishAt,
     metadata: {
-      title: project.seo.title,
-      description: project.seo.description,
-      tags: project.seo.tags,
+      title: input.metadata?.title ?? project.seo.title,
+      description: input.metadata?.description ?? project.seo.description,
+      tags: input.metadata?.tags ?? project.seo.tags,
       categoryId: project.seo.categoryId,
-      privacyStatus: project.seo.privacyStatus,
+      privacyStatus: input.metadata?.privacyStatus ?? project.seo.privacyStatus,
     },
     youtubeVideoId: null,
     youtubeUrl: null,
@@ -72,6 +75,10 @@ export function enqueuePublishingJob(input: {
       draft.video_projects[pIdx] = {
         ...draft.video_projects[pIdx],
         status: "queued",
+        seo: {
+          ...draft.video_projects[pIdx].seo,
+          publishAtIso: input.publishAt,
+        },
       };
     }
   });
@@ -138,6 +145,9 @@ export async function processPublishingJob(
     );
 
     const nowIso = new Date().toISOString();
+    const isScheduledForFuture = new Date(job.publishAt).getTime() > Date.now() + 60_000;
+    const isPublishedNow = !isScheduledForFuture && result.privacyStatus === job.metadata.privacyStatus;
+    const needsVisibilityAction = !isScheduledForFuture && !isPublishedNow;
     const channel = readDb().youtube_channels.find(
       (c) =>
         c.workspaceId === job.workspaceId && c.channelKey === job.channelKey,
@@ -148,12 +158,12 @@ export async function processPublishingJob(
       if (idx >= 0) {
         draft.publishing_jobs[idx] = {
           ...draft.publishing_jobs[idx],
-          status: "published",
+          status: isScheduledForFuture ? "scheduled" : isPublishedNow ? "published" : "ready",
           youtubeVideoId: result.youtubeVideoId,
           youtubeUrl: result.youtubeUrl,
           simulated: result.simulated,
           uploadProgressPct: 100,
-          lastError: null,
+          lastError: result.thumbnailWarning,
           updatedAt: nowIso,
         };
       }
@@ -162,40 +172,35 @@ export async function processPublishingJob(
       if (pIdx >= 0) {
         draft.video_projects[pIdx] = {
           ...draft.video_projects[pIdx],
-          status: "published",
+          status: isScheduledForFuture || needsVisibilityAction ? "queued" : "published",
         };
       }
 
-      draft.publishing_history.unshift({
-        _id: `hist_${crypto.randomUUID().slice(0, 8)}`,
-        workspaceId: job.workspaceId,
-        jobId: job._id,
-        channelKey: job.channelKey,
-        channelTitle: channel?.channelTitle ?? job.channelKey,
-        title: job.metadata.title,
-        format: job.format,
-        youtubeVideoId: result.youtubeVideoId,
-        youtubeUrl: result.youtubeUrl,
-        privacyStatus: job.metadata.privacyStatus,
-        publishAt: job.publishAt,
-        publishedAt: nowIso,
-        simulated: result.simulated,
-        analytics: {
-          views: 0,
-          likes: 0,
-          comments: 0,
-          ctrPercent: 0,
-        },
-      });
+      if (!needsVisibilityAction) draft.publishing_history.unshift({
+          _id: `hist_${crypto.randomUUID().slice(0, 8)}`,
+          workspaceId: job.workspaceId,
+          jobId: job._id,
+          channelKey: job.channelKey,
+          channelTitle: channel?.channelTitle ?? job.channelKey,
+          title: job.metadata.title,
+          format: job.format,
+          youtubeVideoId: result.youtubeVideoId,
+          youtubeUrl: result.youtubeUrl,
+          privacyStatus: isScheduledForFuture ? job.metadata.privacyStatus : result.privacyStatus,
+          publishAt: job.publishAt,
+          publishedAt: isScheduledForFuture ? job.publishAt : nowIso,
+          simulated: result.simulated,
+          analytics: { views: 0, likes: 0, comments: 0, ctrPercent: 0 },
+        });
     });
 
-    void dispatchWorkspaceWebhook(job.workspaceId, "video.published", {
-      jobId: job._id,
-      channelKey: job.channelKey,
-      youtubeVideoId: result.youtubeVideoId,
-      youtubeUrl: result.youtubeUrl,
-      simulated: result.simulated,
-    });
+    if (!needsVisibilityAction) void dispatchWorkspaceWebhook(job.workspaceId, isScheduledForFuture ? "video.scheduled" : "video.published", {
+        jobId: job._id,
+        channelKey: job.channelKey,
+        youtubeVideoId: result.youtubeVideoId,
+        youtubeUrl: result.youtubeUrl,
+        simulated: result.simulated,
+      });
 
     return readDb().publishing_jobs.find((j) => j._id === jobId)!;
   } catch (err) {
@@ -218,10 +223,76 @@ export async function processPublishingJob(
   }
 }
 
+export async function publishJobNow(jobId: string, workspaceId: string): Promise<PublishingJobDoc> {
+  const job = readDb().publishing_jobs.find((item) => item._id === jobId && item.workspaceId === workspaceId);
+  if (!job) throw new Error("Publishing job not found in this workspace.");
+  if (job.status === "published") return job;
+  if (job.status === "uploading") throw new Error("This video is already uploading. Wait for that upload to finish.");
+  const nowIso = new Date().toISOString();
+  const immediateJob: PublishingJobDoc = { ...job, publishAt: nowIso, metadata: { ...job.metadata, privacyStatus: "public" }, status: "ready", lastError: null, updatedAt: nowIso };
+  if (!job.youtubeVideoId) {
+    updateDb((draft) => {
+      const index = draft.publishing_jobs.findIndex((item) => item._id === jobId && item.workspaceId === workspaceId);
+      if (index >= 0) draft.publishing_jobs[index] = immediateJob;
+    });
+    return processPublishingJob(jobId, workspaceId);
+  }
+
+  const lockKey = workerLockKey(workspaceId, job.channelKey);
+  if (activeChannelWorkers.has(lockKey)) throw new Error("This channel is processing another upload. Try again in a moment.");
+  activeChannelWorkers.add(lockKey);
+  updateDb((draft) => {
+    const index = draft.publishing_jobs.findIndex((item) => item._id === jobId && item.workspaceId === workspaceId);
+    if (index >= 0) draft.publishing_jobs[index] = immediateJob;
+  });
+  try {
+    await makeScheduledYouTubeVideoPublicNow(immediateJob);
+    const channel = readDb().youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelKey === job.channelKey);
+    updateDb((draft) => {
+      const index = draft.publishing_jobs.findIndex((item) => item._id === jobId && item.workspaceId === workspaceId);
+      if (index >= 0) draft.publishing_jobs[index] = { ...immediateJob, status: "published", uploadProgressPct: 100, updatedAt: new Date().toISOString() };
+      const projectIndex = draft.video_projects.findIndex((item) => item._id === job.projectId && item.workspaceId === workspaceId);
+      if (projectIndex >= 0) draft.video_projects[projectIndex] = { ...draft.video_projects[projectIndex], status: "published", seo: { ...draft.video_projects[projectIndex].seo, privacyStatus: "public", publishAtIso: null } };
+      const historyIndex = draft.publishing_history.findIndex((item) => item.jobId === jobId && item.workspaceId === workspaceId);
+      if (historyIndex >= 0) draft.publishing_history[historyIndex] = { ...draft.publishing_history[historyIndex], privacyStatus: "public", publishAt: nowIso, publishedAt: nowIso };
+      else draft.publishing_history.unshift({
+        _id: `hist_${crypto.randomUUID().slice(0, 8)}`,
+        workspaceId,
+        jobId,
+        channelKey: job.channelKey,
+        channelTitle: channel?.channelTitle ?? job.channelKey,
+        title: immediateJob.metadata.title,
+        format: job.format,
+        youtubeVideoId: job.youtubeVideoId!,
+        youtubeUrl: job.youtubeUrl ?? `https://www.youtube.com/watch?v=${job.youtubeVideoId}`,
+        privacyStatus: "public",
+        publishAt: nowIso,
+        publishedAt: nowIso,
+        simulated: job.simulated,
+        analytics: { views: 0, likes: 0, comments: 0, ctrPercent: 0 },
+      });
+    });
+    void dispatchWorkspaceWebhook(workspaceId, "video.published", { jobId, channelKey: job.channelKey, youtubeVideoId: job.youtubeVideoId, youtubeUrl: job.youtubeUrl, simulated: job.simulated });
+    return readDb().publishing_jobs.find((item) => item._id === jobId && item.workspaceId === workspaceId)!;
+  } catch (error) {
+    updateDb((draft) => {
+      const index = draft.publishing_jobs.findIndex((item) => item._id === jobId && item.workspaceId === workspaceId);
+      if (index >= 0) draft.publishing_jobs[index] = { ...draft.publishing_jobs[index], status: "failed", retryCount: draft.publishing_jobs[index].retryCount + 1, lastError: error instanceof Error ? error.message : String(error), updatedAt: new Date().toISOString() };
+    });
+    throw error;
+  } finally {
+    activeChannelWorkers.delete(lockKey);
+  }
+}
+
 export function startAutomationScheduler(): void {
   setInterval(() => {
     const db = readDb();
     const now = Date.now();
+    for (const job of (db.social_publishing_jobs || []).filter((item) => item.status === "scheduled" && Date.parse(item.publishAt) <= now && !activeMetaJobs.has(item._id))) {
+      activeMetaJobs.add(job._id);
+      runMetaPublishingJob(job._id, job.workspaceId).catch((error) => console.error(`[Scheduler] Meta job ${job._id} failed:`, error)).finally(() => activeMetaJobs.delete(job._id));
+    }
     const enabledWorkspaces = new Set(
       db.automation_settings
         .filter((s) => s.schedulerRunning && s.publishingMode === "fully-automatic")
@@ -239,10 +310,40 @@ export function startAutomationScheduler(): void {
         activeSubscriptions.has(j.workspaceId) &&
         (j.status === "scheduled" || j.status === "ready") &&
         !j.youtubeVideoId &&
-        new Date(j.publishAt).getTime() <= now &&
+        // Upload future jobs early so YouTube receives a private video with its
+        // publishAt timestamp and performs the actual release at the scheduled time.
+        Number.isFinite(Date.parse(j.publishAt)) && Date.parse(j.publishAt) <= now + 365 * 24 * 60 * 60 * 1000 &&
         !activeChannelWorkers.has(workerLockKey(j.workspaceId, j.channelKey)),
     );
+    const dueScheduledUploads = db.publishing_jobs.filter((job) =>
+      job.status === "scheduled" &&
+      Boolean(job.youtubeVideoId) &&
+      Date.parse(job.publishAt) <= now &&
+      !activeChannelWorkers.has(workerLockKey(job.workspaceId, job.channelKey)),
+    );
+    for (const job of dueScheduledUploads) {
+      activeChannelWorkers.add(workerLockKey(job.workspaceId, job.channelKey));
+      isYouTubeVideoPublic(job).then((published) => {
+        if (!published) return;
+        const publishedAt = new Date().toISOString();
+        updateDb((draft) => {
+          const jobIndex = draft.publishing_jobs.findIndex((item) => item._id === job._id && item.workspaceId === job.workspaceId);
+          if (jobIndex >= 0) draft.publishing_jobs[jobIndex] = { ...draft.publishing_jobs[jobIndex], status: "published", updatedAt: publishedAt };
+          const projectIndex = draft.video_projects.findIndex((item) => item._id === job.projectId && item.workspaceId === job.workspaceId);
+          if (projectIndex >= 0) draft.video_projects[projectIndex] = { ...draft.video_projects[projectIndex], status: "published" };
+          const historyIndex = draft.publishing_history.findIndex((item) => item.jobId === job._id && item.workspaceId === job.workspaceId);
+          if (historyIndex >= 0) draft.publishing_history[historyIndex] = { ...draft.publishing_history[historyIndex], publishedAt };
+        });
+        void dispatchWorkspaceWebhook(job.workspaceId, "video.published", { jobId: job._id, channelKey: job.channelKey, youtubeVideoId: job.youtubeVideoId, youtubeUrl: job.youtubeUrl, simulated: job.simulated });
+      }).catch((error) => console.error(`[Scheduler] Could not reconcile YouTube schedule ${job._id}:`, error))
+        .finally(() => activeChannelWorkers.delete(workerLockKey(job.workspaceId, job.channelKey)));
+    }
+    const nextByChannel = new Map<string, (typeof dueJobs)[number]>();
     for (const job of dueJobs) {
+      const key = workerLockKey(job.workspaceId, job.channelKey);
+      if (!nextByChannel.has(key)) nextByChannel.set(key, job);
+    }
+    for (const job of nextByChannel.values()) {
       processPublishingJob(job._id).catch((err) => {
         console.error(`[Scheduler] Job ${job._id} failed:`, err);
       });

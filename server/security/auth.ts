@@ -7,6 +7,11 @@ import { hashApiKey, signPayload, verifySignedPayload } from "./crypto";
 export const SESSION_COOKIE_NAME = "vms_session";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
+function isAllowedPrivateOwner(user: UserDoc): boolean {
+  const allowedEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
+  return !allowedEmail || user.email.toLowerCase() === allowedEmail;
+}
+
 export type SessionClaims = {
   readonly userId: string;
   readonly workspaceId: string;
@@ -14,7 +19,7 @@ export type SessionClaims = {
 };
 
 export type OAuthStateClaims = {
-  readonly purpose: "login" | "youtube";
+  readonly purpose: "login" | "youtube" | "meta";
   readonly channelKey?: string;
   readonly workspaceId?: string;
   readonly userId?: string;
@@ -136,7 +141,7 @@ function resolveAuthContext(req: Request): {
       const owner = ws
         ? db.users.find((u) => u._id === ws.ownerUserId)
         : undefined;
-      if (ws && owner) {
+      if (ws && owner && isAllowedPrivateOwner(owner)) {
         updateDb((draft) => {
           const idx = draft.api_keys.findIndex((k) => k._id === keyDoc._id);
           if (idx >= 0) {
@@ -162,7 +167,7 @@ function resolveAuthContext(req: Request): {
   if (!claims) return {};
 
   const user = db.users.find((u) => u._id === claims.userId);
-  if (!user) return {};
+  if (!user || !isAllowedPrivateOwner(user)) return {};
 
   const workspace =
     db.workspaces.find((w) => w._id === claims.workspaceId && w.ownerUserId === user._id) ??
