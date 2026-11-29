@@ -72,7 +72,7 @@ const APP_DOMAIN = process.env.APP_DOMAIN || "myyoutube.arionextech.in";
 const INCOMING_DIR = path.resolve(process.cwd(), "out", "incoming");
 const incomingVideoUpload = multer({
   dest: INCOMING_DIR,
-  limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 36 },
+  limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 200 },
   fileFilter: (_req, file, callback) => {
     if (file.fieldname === "thumbnails" || file.fieldname === "thumbnail" || file.fieldname === "analysisFrames") {
       callback(null, file.mimetype === "image/jpeg");
@@ -1519,7 +1519,7 @@ app.get("/api/auto-publisher/thumbnail/:projectId", requireAuth, (req: Authentic
 });
 
 app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  incomingVideoUpload.fields([{ name: "videos", maxCount: 12 }, { name: "thumbnails", maxCount: 12 }, { name: "analysisFrames", maxCount: 60 }])(req, res, (uploadError) => {
+  incomingVideoUpload.fields([{ name: "videos", maxCount: 50 }, { name: "thumbnails", maxCount: 50 }, { name: "analysisFrames", maxCount: 250 }])(req, res, (uploadError) => {
     if (uploadError) {
       discardIncomingVideos(Object.values((req.files ?? {}) as Record<string, Express.Multer.File[]>).flat());
       res.status(400).json({ error: uploadError instanceof Error ? uploadError.message : "Upload failed." });
@@ -1534,22 +1534,36 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
       const channelKey = String(req.body.channelKey ?? "");
       const fallbackFormat = req.body.format === "long-form" ? "long-form" : "short";
       const publishNow = req.body.publishMode === "now";
+      const startMode = String(req.body.startMode ?? "custom");
       const startDate = String(req.body.startDate ?? "");
       const timeIst = String(req.body.timeIst ?? "18:00");
-      const cadenceDays = Math.max(1, Math.min(30, Number(req.body.cadenceDays) || 1));
+      const intervalMinutes = Math.max(
+        5,
+        Number(req.body.intervalMinutes) ||
+        (Number(req.body.intervalHours) ? Math.round(Number(req.body.intervalHours) * 60) :
+        (Number(req.body.cadenceDays) ? Math.round(Number(req.body.cadenceDays) * 1440) : 180))
+      );
+      let customPublishTimes: string[] = [];
+      try {
+        if (req.body.customPublishTimes) {
+          const parsed = JSON.parse(String(req.body.customPublishTimes));
+          if (Array.isArray(parsed)) customPublishTimes = parsed.map(String);
+        }
+      } catch {
+        customPublishTimes = [];
+      }
       const db = readDb();
       const channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
       const tokenExists = db.youtube_tokens.some((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
-      const workspace = db.workspaces.find((item) => item._id === workspaceId);
       if (!files.length) {
         discardIncomingVideos([...thumbnails, ...analysisFrames]);
         res.status(400).json({ error: "Choose at least one video file." });
         return;
       }
       const totalBytes = [...files, ...thumbnails].reduce((sum, file) => sum + file.size, 0);
-      if (totalBytes > 8 * 1024 * 1024 * 1024) {
+      if (totalBytes > 16 * 1024 * 1024 * 1024) {
         discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
-        res.status(413).json({ error: "A batch can contain up to 8 GB total. Split this upload into smaller batches." });
+        res.status(413).json({ error: "A batch can contain up to 16 GB total. Split this upload into smaller batches." });
         return;
       }
       if (!channel?.connected || !tokenExists) {
@@ -1557,34 +1571,41 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
         res.status(400).json({ error: "Connect the selected YouTube channel before scheduling uploads." });
         return;
       }
-      if (!publishNow && (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst))) {
-        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
-        res.status(400).json({ error: "Choose a valid first publish date and IST time." });
+      let firstPublishAt: Date;
+      if (publishNow) {
+        firstPublishAt = new Date();
+      } else if (startMode === "now" || !startDate) {
+        firstPublishAt = new Date(Date.now() + 15 * 60_000);
+      } else {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst)) {
+          discardIncomingVideos([...thumbnails, ...analysisFrames]);
+          res.status(400).json({ error: "Choose a valid first publish date and IST time." });
+          return;
+        }
+        const [year, month, day] = startDate.split("-").map(Number);
+        const [hour, minute] = timeIst.split(":").map(Number);
+        firstPublishAt = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+      }
+
+      if (!publishNow && (Number.isNaN(firstPublishAt.getTime()) || firstPublishAt.getTime() < Date.now() + 2 * 60_000)) {
+        discardIncomingVideos([...thumbnails, ...analysisFrames]);
+        res.status(400).json({ error: "Choose a first publish time at least a few minutes ahead of current time." });
         return;
       }
-      const [year, month, day] = startDate.split("-").map(Number);
-      const [hour, minute] = timeIst.split(":").map(Number);
-      const firstPublishAt = publishNow ? new Date() : new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
-      if (!publishNow && (Number.isNaN(firstPublishAt.getTime()) || firstPublishAt.getTime() < Date.now() + 30 * 60_000 || firstPublishAt.getTime() + (files.length - 1) * cadenceDays * 24 * 60 * 60 * 1000 > Date.now() + 365 * 24 * 60 * 60 * 1000)) {
-        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
-        res.status(400).json({ error: "Choose a first publish time at least 30 minutes ahead. All batch videos must fit within the next 12 months." });
-        return;
-      }
-      const perDayLimit = Math.max(1, Math.min(workspace?.dailyPublishLimit ?? 1, channel.dailyLimit || 1));
-      const plannedDays = files.map((_file, index) => istDayKey(new Date(firstPublishAt.getTime() + index * cadenceDays * 24 * 60 * 60 * 1000)));
-      const overbookedDay = publishNow ? undefined : plannedDays.find((day, index) => {
-        const existingCount = db.publishing_jobs.filter((job) =>
-          job.workspaceId === workspaceId && job.channelKey === channelKey &&
-          ["scheduled", "ready", "uploading"].includes(job.status) && istDayKey(new Date(job.publishAt)) === day,
-        ).length;
-        const addedCount = plannedDays.slice(0, index + 1).filter((plannedDay) => plannedDay === day).length;
-        return existingCount + addedCount > perDayLimit;
-      });
-      if (overbookedDay) {
-        discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
-        res.status(400).json({ error: `The ${overbookedDay} IST slot already reaches this channel's ${perDayLimit} video/day limit. Choose a later start date or space videos further apart.` });
-        return;
-      }
+
+      const getPublishAtForIndex = (index: number): Date => {
+        if (publishNow) {
+          return new Date(firstPublishAt.getTime() + index * 1000);
+        }
+        const customCandidate = customPublishTimes[index];
+        if (customCandidate) {
+          const parsed = new Date(customCandidate);
+          if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
+            return parsed;
+          }
+        }
+        return new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000);
+      };
 
       const uploadRoot = path.resolve(process.cwd(), "data", "uploads", workspaceId);
       fs.mkdirSync(uploadRoot, { recursive: true });
@@ -1705,13 +1726,16 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
         }
 
         const createdJobs = createdVideos.map((video, index) => {
-          const publishAt = new Date(firstPublishAt.getTime() + (publishNow ? index * 1000 : index * cadenceDays * 24 * 60 * 60 * 1000)).toISOString();
+          const publishAt = getPublishAtForIndex(index).toISOString();
           return enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
         });
-        if (publishNow) void (async () => {
+        void (async () => {
           for (const job of createdJobs) {
-            try { await processPublishingJob(job._id, workspaceId); }
-            catch (error) { console.error(`[AutoPublisher] Immediate YouTube publish failed for ${job._id}:`, error); }
+            try {
+              await processPublishingJob(job._id, workspaceId);
+            } catch (error) {
+              console.warn(`[AutoPublisher] YouTube upload/schedule error for ${job._id}:`, error instanceof Error ? error.message : error);
+            }
           }
         })();
 
@@ -1786,10 +1810,6 @@ function discardIncomingVideos(files: readonly Express.Multer.File[]): void {
 
 function titleCaseUpload(value: string): string {
   return value.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-}
-
-function istDayKey(date: Date): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
 function extractUploadTags(value: string): string[] {

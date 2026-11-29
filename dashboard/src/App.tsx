@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   CalendarClock,
   Bot,
   ChevronDown,
   CheckCircle2,
+  Clock,
   Download,
   Film,
   History,
@@ -15,6 +18,7 @@ import {
   Plus,
   Share2,
   Search,
+  Sparkles,
   Tv,
   Trash2,
   Upload,
@@ -174,7 +178,7 @@ function getNavGroups(role?: string, platformOwner = false): { label: string; it
   void platformOwner;
   return [{ label: "Publishing workspace", items: [
     { key: "overview", label: "Dashboard", icon: <LayoutDashboard size={16} /> },
-    { key: "auto-publisher", label: "Upload videos", icon: <Upload size={16} /> },
+    { key: "auto-publisher", label: "Multi-Video Auto-Scheduler", icon: <Upload size={16} /> },
     { key: "scheduler", label: "Publishing calendar", icon: <CalendarClock size={16} /> },
     { key: "library", label: "Video library", icon: <Film size={16} /> },
     { key: "channels", label: "YouTube channels", icon: <Tv size={16} /> },
@@ -257,7 +261,28 @@ export const App: React.FC = () => {
     return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
   });
   const [autoUploadTime, setAutoUploadTime] = useState("18:00");
-  const [autoUploadCadence, setAutoUploadCadence] = useState(1);
+  const [autoUploadStartMode, setAutoUploadStartMode] = useState<"now" | "custom">("now");
+  const [autoUploadGapHours, setAutoUploadGapHours] = useState<number>(3); // 3-hour gap default
+  const [autoUploadGapUnit, setAutoUploadGapUnit] = useState<"hours" | "minutes">("hours");
+  const [customVideoTimes, setCustomVideoTimes] = useState<Record<number, string>>({});
+
+  const getComputedPublishTime = useCallback((index: number): Date => {
+    const custom = customVideoTimes[index];
+    if (custom) {
+      const d = new Date(custom);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    let baseTime: Date;
+    if (autoUploadStartMode === "now") {
+      baseTime = new Date(Date.now() + 15 * 60_000);
+    } else {
+      const [year, month, day] = autoUploadStartDate.split("-").map(Number);
+      const [hour, minute] = autoUploadTime.split(":").map(Number);
+      baseTime = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+    }
+    const gapMs = (autoUploadGapUnit === "minutes" ? autoUploadGapHours : autoUploadGapHours * 60) * 60_000;
+    return new Date(baseTime.getTime() + index * gapMs);
+  }, [customVideoTimes, autoUploadStartMode, autoUploadStartDate, autoUploadTime, autoUploadGapHours, autoUploadGapUnit]);
   const [uploadedBatchIds, setUploadedBatchIds] = useState<string[]>([]);
   const [libraryLayout, setLibraryLayout] = useState<"grid" | "list">("grid");
   const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
@@ -622,10 +647,14 @@ export const App: React.FC = () => {
       formData.set("format", "short");
       formData.set("publishMode", autoUploadMode);
       if (autoUploadMode === "schedule") {
+        formData.set("startMode", autoUploadStartMode);
         formData.set("startDate", autoUploadStartDate);
         formData.set("timeIst", autoUploadTime);
+        const gapMins = autoUploadGapUnit === "minutes" ? autoUploadGapHours : Math.round(autoUploadGapHours * 60);
+        formData.set("intervalMinutes", String(gapMins));
+        const customTimesList = batchFiles.map((_, i) => getComputedPublishTime(i).toISOString());
+        formData.set("customPublishTimes", JSON.stringify(customTimesList));
       }
-      formData.set("cadenceDays", String(autoUploadCadence));
       setBusyMsg(`Uploading ${batchFiles.length} video${batchFiles.length === 1 ? "" : "s"} and reserving calendar slots...`);
       const response = await fetch("/api/auto-publisher/upload", { method: "POST", credentials: "include", body: formData });
       const result = await response.json() as { projects?: VideoProjectDoc[]; error?: string };
@@ -635,6 +664,7 @@ export const App: React.FC = () => {
       }
       setUploadedBatchIds(result.projects.map((project) => project._id));
       setAutoUploadFiles([]);
+      setCustomVideoTimes({});
       const fileInput = document.getElementById("auto-video-files") as HTMLInputElement | null;
       if (fileInput) fileInput.value = "";
       await refresh();
@@ -1721,43 +1751,290 @@ export const App: React.FC = () => {
         {tab === "auto-publisher" ? (
           <>
             <div>
-              <h2 style={{ margin: 0 }}>Upload and schedule videos</h2>
-              <span className="muted">Drop in finished videos. AI reviews representative frames, drafts accurate upload details, then publishes now or schedules them on your selected channel.</span>
+              <div className="row" style={{ alignItems: "center", gap: 10 }}>
+                <h2 style={{ margin: 0 }}>Multi-Video Auto-Scheduler</h2>
+                <span className="pill purple">3h Gap Engine</span>
+              </div>
+              <span className="muted">Upload multiple videos at once for any connected YouTube channel. Videos are automatically staggered and scheduled to go live one-by-one with your chosen gap (default 3 hours).</span>
             </div>
             <form className="card auto-publisher-form" onSubmit={(event) => void handleUploadAndSchedule(event)}>
-              <label className="video-dropzone" htmlFor="auto-video-files" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); setAutoUploadFiles((current) => [...current, ...Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(file.name))].slice(0, 12)); }}><span className="video-dropzone-icon"><Upload size={24} /></span><strong>Drop your videos here</strong><span className="muted">or browse files · MP4, MOV, M4V, WebM · up to 12 videos</span><input id="auto-video-files" className="video-file-input" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" multiple onChange={(event) => setAutoUploadFiles((current) => [...current, ...Array.from(event.target.files ?? [])].slice(0, 12))} /></label>
-              {autoUploadFiles.length ? <div className="auto-file-list upload-file-cards">{autoUploadFiles.map((file, index) => <div key={`${file.name}-${file.size}-${index}`}><span className="upload-file-type"><Film size={16} /></span><span className="upload-file-copy"><strong>{file.name}</strong><span className="muted">{(file.size / (1024 * 1024)).toFixed(1)} MB · Ready for video review</span></span><button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => setAutoUploadFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))}><X size={16} /></button></div>)}</div> : null}
-              <div className="grid auto-schedule-options"><div>
-                <label className="muted" htmlFor="auto-upload-channel">YouTube channel</label>
-                <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
-                  {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} · {channel.oauthEmail ?? "Google account"}</option>)}
-                </select>
-                {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="muted">Connect a YouTube channel before publishing.</span> : null}
-              </div></div>
-              <div className="publish-mode-toggle" role="group" aria-label="When to publish"><button type="button" className={autoUploadMode === "now" ? "active" : ""} onClick={() => setAutoUploadMode("now")}>Publish now</button><button type="button" className={autoUploadMode === "schedule" ? "active" : ""} onClick={() => setAutoUploadMode("schedule")}>Schedule videos</button></div>
-              {autoUploadMode === "schedule" ? <div className="grid auto-schedule-options">
-                {autoUploadMode === "schedule" ? <>
+              <label className="video-dropzone" htmlFor="auto-video-files" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); setAutoUploadFiles((current) => [...current, ...Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(file.name))].slice(0, 50)); }}>
+                <span className="video-dropzone-icon"><Upload size={24} /></span>
+                <strong>Drop your videos here for bulk upload &amp; auto-schedule</strong>
+                <span className="muted">or browse files · MP4, MOV, M4V, WebM · Up to 50 videos per batch</span>
+                <input id="auto-video-files" className="video-file-input" type="file" accept="video/mp4,video/quicktime,video/webm,.m4v" multiple onChange={(event) => setAutoUploadFiles((current) => [...current, ...Array.from(event.target.files ?? [])].slice(0, 50))} />
+              </label>
+
+              <div className="grid auto-schedule-options">
                 <div>
-                  <label className="muted" htmlFor="auto-upload-date">First publish date</label>
-                  <input id="auto-upload-date" type="date" min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())} value={autoUploadStartDate} onChange={(event) => setAutoUploadStartDate(event.target.value)} required />
-                </div>
-                <div>
-                  <label className="muted" htmlFor="auto-upload-time">Channel posting time · IST</label>
-                  <input id="auto-upload-time" type="time" value={autoUploadTime} onChange={(event) => setAutoUploadTime(event.target.value)} required />
-                  <span className="muted">Pre-filled from this channel’s saved schedule slot when available. Adjust any time.</span>
-                </div>
-                <div>
-                  <label className="muted" htmlFor="auto-upload-cadence">Space videos</label>
-                  <select id="auto-upload-cadence" value={autoUploadCadence} onChange={(event) => setAutoUploadCadence(Number(event.target.value))}>
-                    <option value={1}>Every day</option><option value={2}>Every 2 days</option><option value={3}>Every 3 days</option><option value={7}>Every week</option>
+                  <label className="muted" htmlFor="auto-upload-channel">Select YouTube Channel</label>
+                  <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
+                    {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} · {channel.oauthEmail ?? "Google account"}</option>)}
                   </select>
+                  {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="channel-scope-notice" style={{ marginTop: 4 }}>⚠️ Connect a YouTube channel before publishing.</span> : null}
                 </div>
-                </> : null}
-              </div> : <div className="card publish-now-note"><strong>Videos will upload to the selected channel and be public as soon as YouTube finishes processing them.</strong><span className="muted">Each video is analyzed and published one at a time. You can still edit its details from the library.</span></div>}
+              </div>
+
+              <div className="publish-mode-toggle" role="group" aria-label="When to publish">
+                <button type="button" className={autoUploadMode === "schedule" ? "active" : ""} onClick={() => setAutoUploadMode("schedule")}>
+                  <Clock size={14} style={{ marginRight: 6 }} /> Staggered Schedule (3h Gap)
+                </button>
+                <button type="button" className={autoUploadMode === "now" ? "active" : ""} onClick={() => setAutoUploadMode("now")}>
+                  Publish All Now
+                </button>
+              </div>
+
+              {autoUploadMode === "schedule" ? (
+                <div className="auto-stagger-controls">
+                  <div className="gap-config-card">
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                      <label className="muted" style={{ fontWeight: 600 }}>Time Gap Between Videos</label>
+                      <span className="pill cyan">Every {autoUploadGapHours} {autoUploadGapUnit}</span>
+                    </div>
+                    <div className="gap-presets">
+                      {[
+                        { label: "1 Hour", hours: 1, unit: "hours" },
+                        { label: "2 Hours", hours: 2, unit: "hours" },
+                        { label: "3 Hours (Default)", hours: 3, unit: "hours" },
+                        { label: "4 Hours", hours: 4, unit: "hours" },
+                        { label: "6 Hours", hours: 6, unit: "hours" },
+                        { label: "8 Hours", hours: 8, unit: "hours" },
+                        { label: "12 Hours", hours: 12, unit: "hours" },
+                        { label: "24 Hours (Daily)", hours: 24, unit: "hours" },
+                      ].map((preset) => {
+                        const isSelected = autoUploadGapHours === preset.hours && autoUploadGapUnit === preset.unit;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className={`gap-preset-btn ${isSelected ? "active" : ""}`}
+                            onClick={() => { setAutoUploadGapHours(preset.hours); setAutoUploadGapUnit(preset.unit as "hours" | "minutes"); }}
+                          >
+                            {isSelected ? <CheckCircle2 size={13} style={{ marginRight: 4 }} /> : null}
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="row" style={{ alignItems: "center", gap: 10, marginTop: 8 }}>
+                      <span className="muted" style={{ fontSize: 13 }}>Or custom interval:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={168}
+                        value={autoUploadGapHours}
+                        onChange={(e) => setAutoUploadGapHours(Math.max(1, Number(e.target.value) || 1))}
+                        style={{ width: 80, padding: "5px 8px" }}
+                      />
+                      <select
+                        value={autoUploadGapUnit}
+                        onChange={(e) => setAutoUploadGapUnit(e.target.value as "hours" | "minutes")}
+                        style={{ width: 110, padding: "5px 8px" }}
+                      >
+                        <option value="hours">Hours</option>
+                        <option value="minutes">Minutes</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid auto-schedule-options" style={{ marginTop: 14 }}>
+                    <div>
+                      <label className="muted">First Video Start Time</label>
+                      <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className={`gap-preset-btn ${autoUploadStartMode === "now" ? "active" : ""}`}
+                          onClick={() => setAutoUploadStartMode("now")}
+                        >
+                          ⚡ Start Soonest (~15 min buffer)
+                        </button>
+                        <button
+                          type="button"
+                          className={`gap-preset-btn ${autoUploadStartMode === "custom" ? "active" : ""}`}
+                          onClick={() => setAutoUploadStartMode("custom")}
+                        >
+                          📅 Specific Date &amp; Time
+                        </button>
+                      </div>
+                    </div>
+                    {autoUploadStartMode === "custom" ? (
+                      <>
+                        <div>
+                          <label className="muted" htmlFor="auto-upload-date">Starting publish date</label>
+                          <input
+                            id="auto-upload-date"
+                            type="date"
+                            min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}
+                            value={autoUploadStartDate}
+                            onChange={(event) => setAutoUploadStartDate(event.target.value)}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="muted" htmlFor="auto-upload-time">Starting time · IST</label>
+                          <input
+                            id="auto-upload-time"
+                            type="time"
+                            value={autoUploadTime}
+                            onChange={(event) => setAutoUploadTime(event.target.value)}
+                            required
+                          />
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="card publish-now-note">
+                  <strong>Videos will upload to the selected channel and be published as public immediately.</strong>
+                  <span className="muted">Each video is analyzed, metadata generated, and published sequentially to YouTube.</span>
+                </div>
+              )}
+
+              {/* Uploaded Video Queue Preview with Individual Scheduled Times */}
+              {autoUploadFiles.length ? (
+                <div className="stagger-preview-container">
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <h4 style={{ margin: 0 }}>Video Queue &amp; Auto-Schedule Timeline ({autoUploadFiles.length} videos)</h4>
+                      <span className="muted">Review or customize individual release slots. Use arrows to reorder which video publishes first.</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn secondary sm"
+                      onClick={() => { setAutoUploadFiles([]); setCustomVideoTimes({}); }}
+                    >
+                      Clear All
+                    </button>
+                  </div>
+
+                  <div className="auto-file-list upload-file-cards">
+                    {autoUploadFiles.map((file, index) => {
+                      const computedTime = getComputedPublishTime(index);
+                      const formattedTime = computedTime.toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      });
+                      const customVal = customVideoTimes[index] ?? toLocalDateTimeValue(computedTime);
+
+                      return (
+                        <div key={`${file.name}-${file.size}-${index}`} className="stagger-file-item">
+                          <div className="stagger-file-left">
+                            <span className="stagger-order-badge">#{index + 1}</span>
+                            <div className="stagger-reorder-btns">
+                              <button
+                                type="button"
+                                className="icon-btn xs"
+                                disabled={index === 0}
+                                aria-label="Move up"
+                                onClick={() => {
+                                  setAutoUploadFiles((current) => {
+                                    const copy = [...current];
+                                    const [moved] = copy.splice(index, 1);
+                                    copy.splice(index - 1, 0, moved);
+                                    return copy;
+                                  });
+                                }}
+                              >
+                                <ArrowUp size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn xs"
+                                disabled={index === autoUploadFiles.length - 1}
+                                aria-label="Move down"
+                                onClick={() => {
+                                  setAutoUploadFiles((current) => {
+                                    const copy = [...current];
+                                    const [moved] = copy.splice(index, 1);
+                                    copy.splice(index + 1, 0, moved);
+                                    return copy;
+                                  });
+                                }}
+                              >
+                                <ArrowDown size={12} />
+                              </button>
+                            </div>
+                            <span className="upload-file-type"><Film size={16} /></span>
+                            <div className="upload-file-copy">
+                              <strong>{file.name}</strong>
+                              <span className="muted">{(file.size / (1024 * 1024)).toFixed(1)} MB</span>
+                            </div>
+                          </div>
+
+                          <div className="stagger-file-right">
+                            {autoUploadMode === "schedule" ? (
+                              <div className="stagger-time-box">
+                                <span className="pill purple">
+                                  <Clock size={11} style={{ marginRight: 4 }} />
+                                  {formattedTime} IST
+                                </span>
+                                <input
+                                  type="datetime-local"
+                                  className="stagger-time-input"
+                                  value={customVal}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setCustomVideoTimes((prev) => ({ ...prev, [index]: val }));
+                                  }}
+                                  title="Change publish time for this video"
+                                />
+                              </div>
+                            ) : (
+                              <span className="pill cyan">Immediate</span>
+                            )}
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Remove ${file.name}`}
+                              onClick={() => {
+                                setAutoUploadFiles((current) => current.filter((_, i) => i !== index));
+                                setCustomVideoTimes((prev) => {
+                                  const updated = { ...prev };
+                                  delete updated[index];
+                                  return updated;
+                                });
+                              }}
+                            >
+                              <X size={16} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {autoUploadMode === "schedule" && autoUploadFiles.length > 0 ? (
+                    <div className="stagger-summary-banner">
+                      <Sparkles size={16} style={{ color: "#a78bfa", flexShrink: 0 }} />
+                      <div>
+                        <strong>
+                          Ready to auto-schedule {autoUploadFiles.length} video{autoUploadFiles.length === 1 ? "" : "s"} with {autoUploadGapHours} {autoUploadGapUnit} gap
+                        </strong>
+                        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+                          First release: {getComputedPublishTime(0).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST
+                          {autoUploadFiles.length > 1 ? ` · Final release: ${getComputedPublishTime(autoUploadFiles.length - 1).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               <button className="btn" type="submit" disabled={!autoUploadFiles.length || !autoUploadChannel || busyMsg !== null}>
-                <Upload size={15} /><span>{autoUploadMode === "now" ? `Publish ${autoUploadFiles.length || "videos"} now` : `Upload & schedule ${autoUploadFiles.length || "videos"}`}</span>
+                <Upload size={15} />
+                <span>
+                  {autoUploadMode === "now"
+                    ? `Publish ${autoUploadFiles.length || "videos"} now`
+                    : `Upload & Auto-Schedule ${autoUploadFiles.length || "videos"} (${autoUploadGapHours} ${autoUploadGapUnit} gap)`}
+                </span>
               </button>
-              <span className="muted">{autoUploadMode === "now" ? "Videos are uploaded as public. Confirm your selected channel and metadata before publishing." : "Videos are queued as private on YouTube first. Your selected date/time controls when each scheduled video goes public; generated title, description, tags, and thumbnail can be reviewed in the queue below."}</span>
+              <span className="muted">
+                {autoUploadMode === "now"
+                  ? "Videos are uploaded and published to your YouTube channel as public."
+                  : "Videos are uploaded to YouTube with private visibility and scheduled publishAt timestamps. YouTube automatically makes each video public at its scheduled time."}
+              </span>
             </form>
 
             <div className="card auto-calendar">
