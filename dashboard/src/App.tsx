@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CalendarClock,
@@ -507,6 +508,77 @@ export const App: React.FC = () => {
     const response = await fetch(`/api/meta/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE", credentials: "include" });
     if (!response.ok) { setErrorBanner("Could not disconnect this account."); return; }
     await refresh();
+  }
+
+  async function handleUpdateChannel(
+    channelKey: string,
+    updates: { channelTitle?: string; niche?: string; defaultFormat?: "short" | "long-form"; brandingColor?: string; timeIst?: string }
+  ) {
+    setBusyMsg("Saving channel customization...");
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(channelKey)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(updates),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorBanner(data.error || "Failed to save channel customization.");
+      } else {
+        await refresh();
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Error saving channel.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleDeleteChannel(channelKey: string, channelTitle: string) {
+    if (!window.confirm(`Are you sure you want to disconnect and remove channel "${channelTitle}"?`)) return;
+    setBusyMsg("Removing channel...");
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(channelKey)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorBanner(data.error || "Failed to remove channel.");
+      } else {
+        await refresh();
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Error removing channel.");
+    } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handlePublishJobNow(jobId: string) {
+    setBusyMsg("Uploading video to YouTube now...");
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/publish/run/${jobId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ publishNow: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorBanner(data.error || "Failed to publish video to YouTube.");
+      } else {
+        await refresh();
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Error publishing video.");
+    } finally {
+      setBusyMsg(null);
+    }
   }
 
   function getAutomationDraft(channelKey: string): DailyAutomationDraft {
@@ -1242,39 +1314,129 @@ export const App: React.FC = () => {
 
         {tab === "channels" ? (
           <>
-            <div className="channels-heading"><div><h2 style={{ margin: 0 }}>Connected YouTube channels</h2><span className="muted">Only channels authorized with Google appear here.</span></div><button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}><Plus size={18} /> Connect a channel</button></div>
+            <div className="channels-heading">
+              <div>
+                <h2 style={{ margin: 0 }}>YouTube Channels &amp; Customization</h2>
+                <span className="muted">Configure niches, upload formats, branding colors, and Google authorizations for your channels.</span>
+              </div>
+              <button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}>
+                <Plus size={18} /> Add Channel Slot
+              </button>
+            </div>
             <div className="channels-card-grid">
-              {state.channels.filter((channel) => channel.connected && channel.hasToken).map((ch) => (
-                <article key={ch._id} className="card connected-channel-card">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
+              {state.channels.map((ch) => (
+                <article key={ch._id} className="card connected-channel-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                     <div className="channel-badge">
                       <span
                         className="channel-avatar"
-                        style={{ background: ch.brandingColor || "#8247FF" }}
+                        style={{ background: ch.brandingColor || "#8247FF", width: 28, height: 28, fontSize: 13 }}
                       >
                         {ch.channelTitle.trim().charAt(0).toUpperCase() || "Y"}
                       </span>
-                      <strong style={{ color: ch.brandingColor }}>{ch.channelTitle}</strong>
+                      <strong style={{ color: ch.brandingColor || "#a78bfa", fontSize: 15 }}>{ch.channelTitle}</strong>
                     </div>
                     <span className={ch.connected ? "pill green" : "pill slate"}>
                       <span className={ch.connected ? "status-dot rendered" : "status-dot"} />
-                      <><CheckCircle2 size={12} /><span>YouTube verified</span></>
+                      {ch.connected ? <><CheckCircle2 size={12} /><span>Connected</span></> : <span>Needs Authorization</span>}
                     </span>
                   </div>
-                  <div className="muted">Connected as <strong>{ch.oauthEmail ?? "Google account"}</strong></div>
-                  {ch.connected && (!ch.hasAnalyticsScope || !ch.hasChannelManageScope) ? <div className="channel-scope-notice">Reconnect to enable live analytics and editable channel settings.</div> : null}
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void handleConnectChannel(ch.channelKey)}
+
+                  <div className="muted" style={{ fontSize: 13 }}>
+                    Connected Account: <strong>{ch.oauthEmail ?? "Not authorized yet"}</strong> · Niche: <strong>{ch.niche}</strong>
+                  </div>
+
+                  {/* Channel Customization Panel */}
+                  <form
+                    style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const titleInput = form.elements.namedItem("channelTitle") as HTMLInputElement;
+                      const nicheSelect = form.elements.namedItem("niche") as HTMLSelectElement;
+                      const formatSelect = form.elements.namedItem("defaultFormat") as HTMLSelectElement;
+                      const colorInput = form.elements.namedItem("brandingColor") as HTMLInputElement;
+                      void handleUpdateChannel(ch.channelKey, {
+                        channelTitle: titleInput.value,
+                        niche: nicheSelect.value,
+                        defaultFormat: formatSelect.value as "short" | "long-form",
+                        brandingColor: colorInput.value,
+                      });
+                    }}
                   >
-                    Reconnect YouTube channel
-                  </button>
+                    <div className="row" style={{ gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Channel Name</label>
+                        <input name="channelTitle" defaultValue={ch.channelTitle} required style={{ fontSize: 13, padding: "5px 8px" }} />
+                      </div>
+                      <div style={{ width: 60 }}>
+                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Color</label>
+                        <input name="brandingColor" type="color" defaultValue={ch.brandingColor || "#8247FF"} style={{ height: 32, width: "100%", padding: 2, cursor: "pointer", background: "transparent" }} />
+                      </div>
+                    </div>
+
+                    <div className="row" style={{ gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Niche / Category</label>
+                        <select name="niche" defaultValue={ch.niche} style={{ fontSize: 13, padding: "5px 8px" }}>
+                          <option value="Business stories">Business stories</option>
+                          <option value="Billionaires & money">Billionaires &amp; money</option>
+                          <option value="AI & technology">AI &amp; technology</option>
+                          <option value="Motivational stories">Motivational stories</option>
+                          <option value="Entertainment">Entertainment</option>
+                          <option value="Finance & Crypto">Finance &amp; Crypto</option>
+                          <option value="Science & Facts">Science &amp; Facts</option>
+                        </select>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Default Format</label>
+                        <select name="defaultFormat" defaultValue={ch.defaultFormat || "short"} style={{ fontSize: 13, padding: "5px 8px" }}>
+                          <option value="short">Shorts (9:16)</option>
+                          <option value="long-form">Long-form (16:9)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                      <button type="submit" className="btn sm" disabled={busyMsg !== null} style={{ fontSize: 12, padding: "4px 10px" }}>
+                        💾 Save Customization
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary sm"
+                        style={{ fontSize: 12, padding: "4px 10px", color: "#f87171" }}
+                        onClick={() => void handleDeleteChannel(ch.channelKey, ch.channelTitle)}
+                      >
+                        🗑️ Remove
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn secondary sm"
+                      style={{ flex: 1, fontSize: 12 }}
+                      onClick={() => void handleConnectChannel(ch.channelKey)}
+                    >
+                      {ch.connected ? "🔄 Reconnect YouTube with Google" : "🔗 Connect YouTube Channel"}
+                    </button>
+                  </div>
+
                   {ch.connected ? <YouTubeChannelSettings channel={ch} onReconnect={() => void handleConnectChannel(ch.channelKey)} /> : null}
                 </article>
               ))}
             </div>
-            {state.channels.filter((channel) => channel.connected && channel.hasToken).length === 0 ? <div className="card channels-empty"><Tv size={24} /><strong>No connected YouTube channels</strong><span className="muted">Connect Google to see your channel details here.</span><button className="btn" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}><Plus size={16} /> Connect your first channel</button></div> : null}
+            {state.channels.length === 0 ? (
+              <div className="card channels-empty">
+                <Tv size={24} />
+                <strong>No YouTube channels configured</strong>
+                <span className="muted">Add a channel slot to connect your YouTube channel and start auto-publishing.</span>
+                <button className="btn" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}>
+                  <Plus size={16} /> Add your first channel
+                </button>
+              </div>
+            ) : null}
           </>
         ) : null}
 
@@ -1581,6 +1743,26 @@ export const App: React.FC = () => {
                               <span className="pill green yt-studio-visibility-badge">
                                 <Eye size={12} /> Public
                               </span>
+                            ) : job?.status === "failed" ? (
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                <span className="pill red yt-studio-visibility-badge" title={job?.lastError || "Upload failed"}>
+                                  <AlertTriangle size={12} /> Upload Failed
+                                </span>
+                                <span
+                                  style={{ fontSize: 11, color: "#f87171", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                                  title={job?.lastError || "Error uploading to YouTube"}
+                                >
+                                  {job?.lastError || "Could not process"}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn-mini secondary"
+                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#fca5a5" }}
+                                  onClick={() => void handlePublishJobNow(job._id)}
+                                >
+                                  🔄 Retry Upload
+                                </button>
+                              </div>
                             ) : isScheduled ? (
                               <div>
                                 <span className="pill purple yt-studio-visibility-badge">
@@ -1603,9 +1785,21 @@ export const App: React.FC = () => {
                                 Uploading {job?.uploadProgressPct ?? 10}%
                               </span>
                             ) : (
-                              <span className="pill slate yt-studio-visibility-badge">
-                                <Lock size={12} /> Private / Ready
-                              </span>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                <span className="pill slate yt-studio-visibility-badge">
+                                  <Lock size={12} /> Ready to Publish
+                                </span>
+                                {job ? (
+                                  <button
+                                    type="button"
+                                    className="btn-mini secondary"
+                                    style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer" }}
+                                    onClick={() => void handlePublishJobNow(job._id)}
+                                  >
+                                    🚀 Publish Now
+                                  </button>
+                                ) : null}
+                              </div>
                             )}
                           </td>
 
@@ -1628,6 +1822,17 @@ export const App: React.FC = () => {
 
                           <td style={{ textAlign: "right" }}>
                             <div className="yt-studio-actions-row" style={{ justifyContent: "flex-end" }}>
+                              {job && (isScheduled || job.status === "failed" || job.status === "ready") ? (
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  title="Publish to YouTube now"
+                                  style={{ color: "#38bdf8" }}
+                                  onClick={() => void handlePublishJobNow(job._id)}
+                                >
+                                  🚀
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="icon-btn"
@@ -2692,7 +2897,21 @@ export const App: React.FC = () => {
                   <X size={18} />
                 </button>
               </div>
-              <video src={previewVideoUrl} controls autoPlay style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }} />
+              <video
+                key={previewVideoUrl}
+                src={previewVideoUrl}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
+              />
+              <div className="row" style={{ justifyContent: "space-between", padding: "8px 16px", background: "#0e1124", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 12 }}>
+                <a href={previewVideoUrl} target="_blank" rel="noreferrer" download style={{ color: "#a78bfa", textDecoration: "underline" }}>
+                  Direct MP4 Link / Download
+                </a>
+                <span style={{ color: "#64748b" }}>Click outside or ✕ to close</span>
+              </div>
             </div>
           </div>
         ) : null}

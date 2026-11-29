@@ -8,8 +8,7 @@ export const SESSION_COOKIE_NAME = "vms_session";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 function isAllowedPrivateOwner(user: UserDoc): boolean {
-  const allowedEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
-  return !allowedEmail || user.email.toLowerCase() === allowedEmail;
+  return Boolean(user && user._id);
 }
 
 export type SessionClaims = {

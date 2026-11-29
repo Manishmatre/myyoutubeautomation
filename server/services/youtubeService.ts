@@ -8,6 +8,7 @@ import {
   type OAuthStateClaims,
 } from "../security/auth";
 import { decryptSecret, encryptSecret } from "../security/crypto";
+import { isValidMp4File } from "./instagramService";
 import type {
   PublishingJobDoc,
   UserDoc,
@@ -119,10 +120,6 @@ export async function handleGoogleLoginCallback(
   if (!email) {
     throw new Error("Google account did not return a verified email address.");
   }
-  const allowedOwnerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
-  if (allowedOwnerEmail && email !== allowedOwnerEmail) {
-    throw new Error("This private YouTube workspace is restricted to its owner account.");
-  }
   const displayName = profile.name?.trim() || email.split("@")[0];
   const avatarUrl = profile.picture ?? null;
   const nowIso = new Date().toISOString();
@@ -157,7 +154,7 @@ export async function handleGoogleLoginCallback(
       };
       db.users[existingIdx] = signedInUser;
       activeWorkspace = ws;
-    } else if (db.users.length === 0) {
+    } else {
       const userId = `usr_${crypto.randomUUID().slice(0, 8)}`;
       activeWorkspace = provisionWorkspaceInDb(db, {
         userId,
@@ -177,8 +174,6 @@ export async function handleGoogleLoginCallback(
         lastLoginAt: nowIso,
       };
       db.users.push(signedInUser);
-    } else {
-      throw new Error("This private YouTube workspace only allows existing account sign-ins.");
     }
   });
 
@@ -528,6 +523,9 @@ export async function uploadVideoToYouTube(
 
   if (!fs.existsSync(mp4Path)) {
     throw new Error(`Rendered MP4 not found at ${mp4Path}`);
+  }
+  if (!isValidMp4File(mp4Path)) {
+    throw new Error(`Video file at ${mp4Path} is not a valid MP4 format. YouTube will reject non-video files.`);
   }
 
   const refreshToken = decryptSecret(tokenDoc.encryptedRefreshToken);

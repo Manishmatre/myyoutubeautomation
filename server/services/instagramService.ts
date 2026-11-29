@@ -51,6 +51,33 @@ export function extractShortcode(url: string): string | null {
   return match ? match[1] : null;
 }
 
+export function isValidMp4File(filePath: string): boolean {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const stat = fs.statSync(filePath);
+    if (stat.size < 1024) return false;
+    const fd = fs.openSync(filePath, "r");
+    const buffer = Buffer.alloc(64);
+    fs.readSync(fd, buffer, 0, 64, 0);
+    fs.closeSync(fd);
+    const str = buffer.toString("utf8").toLowerCase();
+    if (
+      str.includes("<!doctype") ||
+      str.includes("<html") ||
+      str.includes("<head") ||
+      str.includes("<body") ||
+      str.includes("<?xml") ||
+      str.includes("{\n") ||
+      str.includes('{"')
+    ) {
+      return false;
+    }
+    return buffer.includes("ftyp") || buffer.includes("moov") || buffer.includes("mdat");
+  } catch {
+    return false;
+  }
+}
+
 function downloadFileToDisk(url: string, destination: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const parsedUrl = new URL(url);
@@ -477,7 +504,32 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
     try {
       const bytes = await downloadFileToDisk(downloadUrl, storedPath);
+      if (!isValidMp4File(storedPath)) {
+        try {
+          fs.unlinkSync(storedPath);
+        } catch {
+          // Ignore unlink error
+        }
+        console.warn(`[Instagram] Skipping item ${index + 1}: downloaded stream is not a valid MP4.`);
+        continue;
+      }
       const fileSizeMb = Number((bytes / (1024 * 1024)).toFixed(2));
+
+      // Download thumbnail locally for offline preservation
+      let storedThumbnailPath: string | null = null;
+      let thumbnailUrl: string | null = item.thumbnail || null;
+      if (item.thumbnail && item.thumbnail.startsWith("http")) {
+        const thumbDest = path.join(uploadRoot, `${projectId}.jpg`);
+        try {
+          await downloadFileToDisk(item.thumbnail, thumbDest);
+          if (fs.existsSync(thumbDest) && fs.statSync(thumbDest).size > 500) {
+            storedThumbnailPath = thumbDest;
+            thumbnailUrl = `/api/auto-publisher/thumbnail/${projectId}`;
+          }
+        } catch {
+          // Keep remote thumbnail URL fallback
+        }
+      }
 
       // --- HIGH-CTR TITLE & DESCRIPTION GENERATION ---
       const rawCaption = (item.caption || "").trim();
@@ -553,8 +605,8 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
         format: "short",
         mp4Path: storedPath,
         mp4Url: `/api/auto-publisher/media/${projectId}`,
-        thumbnailPath: null,
-        thumbnailUrl: item.thumbnail || null,
+        thumbnailPath: storedThumbnailPath,
+        thumbnailUrl: thumbnailUrl || `/api/auto-publisher/thumbnail/${projectId}`,
         fileSizeMb,
         durationSec: 45,
         resolution: "1080x1920",

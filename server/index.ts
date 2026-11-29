@@ -484,10 +484,6 @@ app.get("/api/auth/google/callback", handleUnifiedGoogleOAuthCallback);
 app.get("/api/youtube/oauth/callback", handleUnifiedGoogleOAuthCallback);
 
 app.post("/api/auth/register", rateLimitAuth, (req, res) => {
-  if (readDb().users.length > 0) {
-    res.status(403).json({ error: "This is a private YouTube workspace. New account registration is disabled." });
-    return;
-  }
   const { email, password, name } = req.body as {
     email?: string;
     password?: string;
@@ -553,11 +549,6 @@ app.post("/api/auth/login", rateLimitAuth, (req, res) => {
     password?: string;
   };
   const cleanEmail = email?.trim().toLowerCase() ?? "";
-  const allowedOwnerEmail = process.env.OWNER_EMAIL?.trim().toLowerCase();
-  if (allowedOwnerEmail && cleanEmail !== allowedOwnerEmail) {
-    res.status(401).json({ error: "This private YouTube workspace is restricted to its owner account." });
-    return;
-  }
   const db = readDb();
   const user = db.users.find((u) => u.email === cleanEmail);
   if (!user || !user.passwordHash || !verifyPassword(password ?? "", user.passwordHash)) {
@@ -1114,6 +1105,69 @@ app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(201).json({ channelKey });
 });
 
+app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const channelKey = String(req.params.channelKey);
+  const { channelTitle, niche, defaultFormat, timeIst, brandingColor } = req.body as {
+    channelTitle?: string;
+    niche?: string;
+    defaultFormat?: "short" | "long-form";
+    timeIst?: string;
+    brandingColor?: string;
+  };
+
+  const db = readDb();
+  const chIdx = db.youtube_channels.findIndex(
+    (c) => c.workspaceId === req.workspaceId && c.channelKey === channelKey,
+  );
+  if (chIdx < 0) {
+    res.status(404).json({ error: "Channel not found in your workspace." });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  updateDb((draft) => {
+    const ch = draft.youtube_channels[chIdx];
+    draft.youtube_channels[chIdx] = {
+      ...ch,
+      channelTitle: channelTitle?.trim() || ch.channelTitle,
+      niche: niche || ch.niche,
+      defaultFormat: defaultFormat || ch.defaultFormat,
+      brandingColor: brandingColor || ch.brandingColor,
+      updatedAt: nowIso,
+    };
+
+    const schedIdx = draft.channel_schedules.findIndex(
+      (s) => s.workspaceId === req.workspaceId && s.channelKey === channelKey,
+    );
+    if (schedIdx >= 0) {
+      draft.channel_schedules[schedIdx] = {
+        ...draft.channel_schedules[schedIdx],
+        timeIst: timeIst || draft.channel_schedules[schedIdx].timeIst,
+        format: defaultFormat || draft.channel_schedules[schedIdx].format,
+        updatedAt: nowIso,
+      };
+    }
+  });
+
+  res.json({ success: true, message: "Channel customization saved." });
+});
+
+app.delete("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const channelKey = String(req.params.channelKey);
+  updateDb((draft) => {
+    draft.youtube_channels = draft.youtube_channels.filter(
+      (c) => !(c.workspaceId === req.workspaceId && c.channelKey === channelKey),
+    );
+    draft.youtube_tokens = draft.youtube_tokens.filter(
+      (t) => !(t.workspaceId === req.workspaceId && t.channelKey === channelKey),
+    );
+    draft.channel_schedules = draft.channel_schedules.filter(
+      (s) => !(s.workspaceId === req.workspaceId && s.channelKey === channelKey),
+    );
+  });
+  res.json({ success: true, message: "Channel removed successfully." });
+});
+
 app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res) => {
   const channelKey = String(req.query.channelKey ?? "channel_A");
   const ownsChannel = readDb().youtube_channels.some(
@@ -1542,25 +1596,72 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
   }
 });
 
-app.get("/api/auto-publisher/media/:projectId", requireAuth, (req: AuthenticatedRequest, res) => {
+app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
-  const video = db.rendered_videos.find((item) => item.projectId === req.params.projectId && item.workspaceId === req.workspaceId);
-  const project = db.video_projects.find((item) => item._id === req.params.projectId && item.workspaceId === req.workspaceId);
-  if (!video || project?.compositionId !== "UploadedVideo" || !fs.existsSync(video.mp4Path)) {
-    res.status(404).json({ error: "Uploaded video not found." });
+  const projectId = req.params.projectId;
+  const wsId = req.workspaceId;
+
+  const video =
+    db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
+    db.rendered_videos.find((item) => item.projectId === projectId);
+
+  if (!video || !video.mp4Path || !fs.existsSync(video.mp4Path)) {
+    res.status(404).json({ error: "Video file not found on disk." });
     return;
   }
-  res.sendFile(video.mp4Path);
+
+  const filePath = video.mp4Path;
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+
+  // HTTP 206 Partial Content Range streaming for smooth video playback & seeking
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    const chunksize = end - start + 1;
+    const file = fs.createReadStream(filePath, { start, end });
+    const head = {
+      "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": chunksize,
+      "Content-Type": "video/mp4",
+      "Cache-Control": "public, max-age=3600",
+    };
+    res.writeHead(206, head);
+    file.pipe(res);
+  } else {
+    const head = {
+      "Content-Length": fileSize,
+      "Content-Type": "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "public, max-age=3600",
+    };
+    res.writeHead(200, head);
+    fs.createReadStream(filePath).pipe(res);
+  }
 });
 
-app.get("/api/auto-publisher/thumbnail/:projectId", requireAuth, (req: AuthenticatedRequest, res) => {
+app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
-  const video = db.rendered_videos.find((item) => item.projectId === req.params.projectId && item.workspaceId === req.workspaceId);
-  const project = db.video_projects.find((item) => item._id === req.params.projectId && item.workspaceId === req.workspaceId);
-  if (!video?.thumbnailPath || project?.compositionId !== "UploadedVideo" || !fs.existsSync(video.thumbnailPath)) {
+  const projectId = req.params.projectId;
+  const wsId = req.workspaceId;
+
+  const video =
+    db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
+    db.rendered_videos.find((item) => item.projectId === projectId);
+
+  if (!video?.thumbnailPath || !fs.existsSync(video.thumbnailPath)) {
+    if (video?.thumbnailUrl && video.thumbnailUrl.startsWith("http")) {
+      res.redirect(video.thumbnailUrl);
+      return;
+    }
     res.status(404).json({ error: "Video thumbnail is not available." });
     return;
   }
+
+  res.setHeader("Cache-Control", "public, max-age=86400");
   res.sendFile(video.thumbnailPath);
 });
 
