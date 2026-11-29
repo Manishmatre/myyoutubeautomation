@@ -8,13 +8,17 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
+  Eye,
   Film,
   History,
   Image,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   MoreHorizontal,
+  Play,
   Plus,
   Share2,
   Search,
@@ -284,8 +288,18 @@ export const App: React.FC = () => {
     return new Date(baseTime.getTime() + index * gapMs);
   }, [customVideoTimes, autoUploadStartMode, autoUploadStartDate, autoUploadTime, autoUploadGapHours, autoUploadGapUnit]);
   const [uploadedBatchIds, setUploadedBatchIds] = useState<string[]>([]);
-  const [libraryLayout, setLibraryLayout] = useState<"grid" | "list">("grid");
+  const [libraryLayout, setLibraryLayout] = useState<"grid" | "list">("list");
+  const [libraryFilter, setLibraryFilter] = useState<"all" | "scheduled" | "published" | "draft">("all");
+  const [librarySearch, setLibrarySearch] = useState<string>("");
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
+
+  // Instagram Auto-Import state
+  const [uploadSourceTab, setUploadSourceTab] = useState<"upload" | "instagram">("upload");
+  const [instaHandleOrUrl, setInstaHandleOrUrl] = useState<string>("");
+  const [instaImportCount, setInstaImportCount] = useState<number>(6);
+  const [instaImportBusy, setInstaImportBusy] = useState<boolean>(false);
+  const [instaImportStatus, setInstaImportStatus] = useState<string | null>(null);
   const [socialAccountIds, setSocialAccountIds] = useState<string[]>([]);
   const [socialVideoId, setSocialVideoId] = useState("");
   const [socialTitle, setSocialTitle] = useState("");
@@ -675,6 +689,53 @@ export const App: React.FC = () => {
     }
   }
 
+  async function handleInstagramImport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!instaHandleOrUrl.trim()) {
+      setErrorBanner("Enter an Instagram username (e.g. @username) or paste Instagram Reel URLs.");
+      return;
+    }
+    if (!autoUploadChannel) {
+      setErrorBanner("Select a connected YouTube channel.");
+      return;
+    }
+    setInstaImportBusy(true);
+    setInstaImportStatus("Connecting to Instagram and downloading videos server-to-server...");
+    setErrorBanner(null);
+    try {
+      const isUrlList = instaHandleOrUrl.includes("http");
+      const gapMins = autoUploadGapUnit === "minutes" ? autoUploadGapHours : Math.round(autoUploadGapHours * 60);
+      const res = await fetch("/api/instagram/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          channelKey: autoUploadChannel,
+          handle: isUrlList ? undefined : instaHandleOrUrl,
+          urls: isUrlList ? instaHandleOrUrl.split("\n").map((u) => u.trim()).filter(Boolean) : undefined,
+          intervalMinutes: gapMins,
+          startMode: autoUploadStartMode,
+          startDate: autoUploadStartDate,
+          timeIst: autoUploadTime,
+          maxVideos: instaImportCount,
+        }),
+      });
+
+      const body = await res.json() as { success?: boolean; importedCount?: number; error?: string };
+      if (!res.ok || !body.success) {
+        setErrorBanner(body.error || "Failed to import Instagram reels.");
+        return;
+      }
+      setInstaImportStatus(`Success! Imported and scheduled ${body.importedCount} videos with a ${autoUploadGapHours}h gap!`);
+      setInstaHandleOrUrl("");
+      await refresh();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Instagram import failed.");
+    } finally {
+      setInstaImportBusy(false);
+    }
+  }
+
   async function handleRenderVideo(projectId: string) {
     setErrorBanner(null);
     setRetryRenderProjectId(projectId);
@@ -980,6 +1041,27 @@ export const App: React.FC = () => {
   const userInitial = (state.user.name || state.user.email || "C").charAt(0).toUpperCase();
   const connectedChannelCount = state.channels.filter((channel) => channel.connected && channel.hasToken).length;
   const libraryProjects = state.projects.filter((project) => project.compositionId === "UploadedVideo");
+  const filteredLibraryProjects = libraryProjects.filter((project) => {
+    if (librarySearch.trim()) {
+      const q = librarySearch.toLowerCase().trim();
+      const titleMatch = project.title.toLowerCase().includes(q) || project.seo.title.toLowerCase().includes(q);
+      const tagsMatch = project.seo.tags.some((t) => t.toLowerCase().includes(q));
+      if (!titleMatch && !tagsMatch) return false;
+    }
+    if (libraryFilter === "scheduled") {
+      const job = state.jobs.find((j) => j.projectId === project._id);
+      return job?.status === "scheduled" || Boolean(project.seo.publishAtIso && new Date(project.seo.publishAtIso).getTime() > Date.now());
+    }
+    if (libraryFilter === "published") {
+      const job = state.jobs.find((j) => j.projectId === project._id);
+      return project.status === "published" || job?.status === "published";
+    }
+    if (libraryFilter === "draft") {
+      const job = state.jobs.find((j) => j.projectId === project._id);
+      return !job || (job.status !== "published" && job.status !== "scheduled" && project.status !== "published");
+    }
+    return true;
+  });
   const activeWorkflowProject = activeWorkflowProjectId
     ? state.projects.find((project) => project._id === activeWorkflowProjectId) ?? null
     : null;
@@ -1355,7 +1437,46 @@ export const App: React.FC = () => {
                 <Upload size={14} />
                 <span>Upload videos</span>
               </button>
-              <div className="library-view-toggle" role="group" aria-label="Library layout"><button type="button" className={libraryLayout === "grid" ? "active" : ""} onClick={() => setLibraryLayout("grid")}>Cards</button><button type="button" className={libraryLayout === "list" ? "active" : ""} onClick={() => setLibraryLayout("list")}>List</button></div>
+              <div className="library-view-toggle" role="group" aria-label="Library layout"><button type="button" className={libraryLayout === "grid" ? "active" : ""} onClick={() => setLibraryLayout("grid")}>Cards</button><button type="button" className={libraryLayout === "list" ? "active" : ""} onClick={() => setLibraryLayout("list")}>YouTube Studio List</button></div>
+            </div>
+
+            {/* YouTube Studio Filter Toolbar */}
+            <div className="yt-studio-toolbar">
+              <div className="yt-studio-filters">
+                <button
+                  type="button"
+                  className={`yt-studio-filter-btn ${libraryFilter === "all" ? "active" : ""}`}
+                  onClick={() => setLibraryFilter("all")}
+                >
+                  All ({libraryProjects.length})
+                </button>
+                <button
+                  type="button"
+                  className={`yt-studio-filter-btn ${libraryFilter === "scheduled" ? "active" : ""}`}
+                  onClick={() => setLibraryFilter("scheduled")}
+                >
+                  <Lock size={12} style={{ marginRight: 4 }} />
+                  Scheduled ({libraryProjects.filter((p) => state.jobs.some((j) => j.projectId === p._id && j.status === "scheduled")).length})
+                </button>
+                <button
+                  type="button"
+                  className={`yt-studio-filter-btn ${libraryFilter === "published" ? "active" : ""}`}
+                  onClick={() => setLibraryFilter("published")}
+                >
+                  <Eye size={12} style={{ marginRight: 4 }} />
+                  Published ({libraryProjects.filter((p) => p.status === "published" || state.jobs.some((j) => j.projectId === p._id && j.status === "published")).length})
+                </button>
+              </div>
+
+              <div className="yt-studio-search-wrap">
+                <Search size={14} style={{ color: "#94a3b8" }} />
+                <input
+                  type="text"
+                  placeholder="Filter by title or tag..."
+                  value={librarySearch}
+                  onChange={(e) => setLibrarySearch(e.target.value)}
+                />
+              </div>
             </div>
 
             {libraryProjects.length === 0 ? (
@@ -1369,6 +1490,181 @@ export const App: React.FC = () => {
               </div>
             ) : null}
 
+            {/* YouTube Studio List View Table */}
+            {libraryLayout === "list" && filteredLibraryProjects.length > 0 ? (
+              <div className="yt-studio-table-wrap">
+                <table className="yt-studio-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: "42%" }}>Video</th>
+                      <th style={{ width: "20%" }}>Visibility</th>
+                      <th style={{ width: "15%" }}>Channel</th>
+                      <th style={{ width: "11%" }}>Date</th>
+                      <th style={{ width: "12%", textAlign: "right" }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLibraryProjects.map((p) => {
+                      const video = state.renderedVideos.find((v) => v.projectId === p._id);
+                      const chInfo = getChannelDisplay(state.channels, p.channelKey);
+                      const job = state.jobs.find((j) => j.projectId === p._id);
+                      const isPublished = p.status === "published" || job?.status === "published";
+                      const isScheduled = job?.status === "scheduled" || Boolean(p.seo.publishAtIso && new Date(p.seo.publishAtIso).getTime() > Date.now());
+                      const isUploading = job?.status === "uploading";
+                      const draft = projectSeoDrafts[p._id] ?? {
+                        title: p.seo.title,
+                        description: p.seo.description,
+                        tags: p.seo.tags.join(", "),
+                        privacyStatus: p.seo.privacyStatus,
+                        publishAt: p.seo.publishAtIso ? toLocalDateTimeValue(new Date(p.seo.publishAtIso)) : "",
+                      };
+
+                      return (
+                        <tr key={p._id} className="yt-studio-row">
+                          <td>
+                            <div className="yt-studio-cell-video">
+                              <div
+                                className="yt-studio-thumb-box"
+                                onClick={() => video?.mp4Url && setPreviewVideoUrl(video.mp4Url)}
+                                title="Click to play video preview"
+                              >
+                                {video?.thumbnailUrl ? (
+                                  <img className="yt-studio-thumb-img" src={video.thumbnailUrl} alt={draft.title} />
+                                ) : (
+                                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#0e1226", color: "#64748b" }}>
+                                    <Film size={18} />
+                                  </div>
+                                )}
+                                <div className="yt-studio-thumb-overlay">
+                                  <Play size={18} fill="white" />
+                                </div>
+                                {video?.durationSec ? (
+                                  <span className="yt-studio-duration">
+                                    {Math.floor(video.durationSec / 60)}:{String(video.durationSec % 60).padStart(2, "0")}
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="yt-studio-video-info">
+                                <span
+                                  className="yt-studio-video-title"
+                                  onClick={() => setEditingLibraryProjectId(p._id)}
+                                  title="Edit details"
+                                >
+                                  {draft.title}
+                                </span>
+                                <div className="row" style={{ gap: 6, margin: "2px 0" }}>
+                                  <span className="pill cyan" style={{ padding: "1px 6px", fontSize: 10 }}>
+                                    {p.format === "short" ? "Shorts" : "Long-form"}
+                                  </span>
+                                  {job?.youtubeVideoId ? (
+                                    <a
+                                      href={`https://www.youtube.com/watch?v=${job.youtubeVideoId}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="pill purple"
+                                      style={{ padding: "1px 6px", fontSize: 10, display: "inline-flex", alignItems: "center", gap: 3 }}
+                                    >
+                                      Live on YouTube <ExternalLink size={9} />
+                                    </a>
+                                  ) : null}
+                                </div>
+                                <span className="yt-studio-video-desc">
+                                  {draft.description || "No description provided."}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="yt-studio-visibility-cell">
+                            {isPublished ? (
+                              <span className="pill green yt-studio-visibility-badge">
+                                <Eye size={12} /> Public
+                              </span>
+                            ) : isScheduled ? (
+                              <div>
+                                <span className="pill purple yt-studio-visibility-badge">
+                                  <Lock size={12} /> Scheduled
+                                </span>
+                                <div className="yt-studio-schedule-time">
+                                  <Clock size={11} />
+                                  {new Date(job?.publishAt || p.seo.publishAtIso!).toLocaleString("en-IN", {
+                                    timeZone: "Asia/Kolkata",
+                                    month: "short",
+                                    day: "numeric",
+                                    hour: "numeric",
+                                    minute: "2-digit",
+                                    hour12: true,
+                                  })} IST
+                                </div>
+                              </div>
+                            ) : isUploading ? (
+                              <span className="pill cyan yt-studio-visibility-badge">
+                                Uploading {job?.uploadProgressPct ?? 10}%
+                              </span>
+                            ) : (
+                              <span className="pill slate yt-studio-visibility-badge">
+                                <Lock size={12} /> Private / Ready
+                              </span>
+                            )}
+                          </td>
+
+                          <td>
+                            <div className="channel-badge">
+                              <span className="channel-avatar" style={{ background: chInfo.color, width: 22, height: 22, fontSize: 11 }}>
+                                {chInfo.initial}
+                              </span>
+                              <strong style={{ fontSize: 12.5 }}>{chInfo.title}</strong>
+                            </div>
+                          </td>
+
+                          <td style={{ color: "#94a3b8", fontSize: 12.5 }}>
+                            {new Date(p.createdAt).toLocaleDateString("en-IN", {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </td>
+
+                          <td style={{ textAlign: "right" }}>
+                            <div className="yt-studio-actions-row" style={{ justifyContent: "flex-end" }}>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Edit details & thumbnail"
+                                onClick={() => setEditingLibraryProjectId(p._id)}
+                              >
+                                ✏️
+                              </button>
+                              {video ? (
+                                <a
+                                  href={video.mp4Url}
+                                  download
+                                  className="icon-btn"
+                                  title="Download original MP4"
+                                >
+                                  <Download size={14} />
+                                </a>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Delete video"
+                                onClick={() => void handleDeleteUploadedVideo(p)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+
+            {libraryLayout === "grid" ? (
             <div className={`video-library-grid ${libraryLayout}`}>
               {libraryProjects.map((p) => {
                 const video = state.renderedVideos.find((v) => v.projectId === p._id);
@@ -1619,6 +1915,7 @@ export const App: React.FC = () => {
                 );
               })}
             </div>
+            ) : null}
           </>
         ) : null}
 
@@ -1755,8 +2052,145 @@ export const App: React.FC = () => {
                 <h2 style={{ margin: 0 }}>Multi-Video Auto-Scheduler</h2>
                 <span className="pill purple">3h Gap Engine</span>
               </div>
-              <span className="muted">Upload multiple videos at once for any connected YouTube channel. Videos are automatically staggered and scheduled to go live one-by-one with your chosen gap (default 3 hours).</span>
+              <span className="muted">Upload multiple videos at once or import directly from Instagram for any connected YouTube channel. Videos are automatically staggered and scheduled to go live one-by-one with your chosen gap (default 3 hours).</span>
             </div>
+
+            <div className="source-mode-toggle" role="group" aria-label="Upload Source Mode" style={{ margin: "16px 0 6px" }}>
+              <button
+                type="button"
+                className={`source-mode-btn ${uploadSourceTab === "upload" ? "active" : ""}`}
+                onClick={() => setUploadSourceTab("upload")}
+              >
+                <Upload size={15} />
+                <span>Upload Local Videos (MP4/MOV)</span>
+              </button>
+              <button
+                type="button"
+                className={`source-mode-btn ${uploadSourceTab === "instagram" ? "active" : ""}`}
+                onClick={() => setUploadSourceTab("instagram")}
+              >
+                <Share2 size={15} />
+                <span>Auto-Import from Instagram (@handle / Reels)</span>
+              </button>
+            </div>
+
+            {uploadSourceTab === "instagram" ? (
+              <form className="card insta-import-card" onSubmit={(e) => void handleInstagramImport(e)}>
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <span className="insta-badge">📸 Instagram Importer</span>
+                    <strong style={{ fontSize: 15 }}>Direct Server-to-Server Sync</strong>
+                  </div>
+                  <span className="pill cyan">Zero local download required</span>
+                </div>
+                <span className="muted" style={{ fontSize: 13 }}>
+                  Enter your Instagram username or paste Reel links. Our server will fetch the MP4 videos directly, extract titles &amp; hashtags, and automatically schedule them to your YouTube channel with your chosen gap (e.g. 3 hours).
+                </span>
+
+                <div className="grid auto-schedule-options" style={{ marginTop: 8 }}>
+                  <div>
+                    <label className="muted" htmlFor="insta-channel">Target YouTube Channel</label>
+                    <select
+                      id="insta-channel"
+                      value={autoUploadChannel}
+                      onChange={(event) => setAutoUploadChannel(event.target.value)}
+                    >
+                      {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => (
+                        <option key={channel._id} value={channel.channelKey}>
+                          {channel.channelTitle} · {channel.oauthEmail ?? "Google account"}
+                        </option>
+                      ))}
+                    </select>
+                    {!state.channels.some((channel) => channel.connected && channel.hasToken) ? (
+                      <span className="channel-scope-notice" style={{ marginTop: 4 }}>⚠️ Connect a YouTube channel before importing.</span>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label className="muted" htmlFor="insta-count">Max Videos to Import</label>
+                    <select
+                      id="insta-count"
+                      value={instaImportCount}
+                      onChange={(e) => setInstaImportCount(Number(e.target.value))}
+                    >
+                      <option value={3}>3 latest videos</option>
+                      <option value={6}>6 latest videos (recommended)</option>
+                      <option value={10}>10 latest videos</option>
+                      <option value={15}>15 latest videos</option>
+                      <option value={20}>20 latest videos</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="muted" htmlFor="insta-handle">
+                    Instagram Handle or Video URLs (one URL per line)
+                  </label>
+                  <textarea
+                    id="insta-handle"
+                    rows={3}
+                    placeholder="e.g. @your_insta_name or https://www.instagram.com/reel/C8xxx/"
+                    value={instaHandleOrUrl}
+                    onChange={(e) => setInstaHandleOrUrl(e.target.value)}
+                    required
+                  />
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Tip: You can also use our Chrome Extension on any Instagram page or video downloader website to trigger 1-click import!
+                  </span>
+                </div>
+
+                <div className="auto-stagger-controls">
+                  <div className="gap-config-card">
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                      <label className="muted" style={{ fontWeight: 600 }}>Staggered Release Gap</label>
+                      <span className="pill cyan">Every {autoUploadGapHours} {autoUploadGapUnit}</span>
+                    </div>
+                    <div className="gap-presets">
+                      {[
+                        { label: "1 Hour", hours: 1, unit: "hours" },
+                        { label: "2 Hours", hours: 2, unit: "hours" },
+                        { label: "3 Hours (Default)", hours: 3, unit: "hours" },
+                        { label: "4 Hours", hours: 4, unit: "hours" },
+                        { label: "6 Hours", hours: 6, unit: "hours" },
+                        { label: "12 Hours", hours: 12, unit: "hours" },
+                        { label: "24 Hours (Daily)", hours: 24, unit: "hours" },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`gap-preset-btn ${autoUploadGapHours === preset.hours && autoUploadGapUnit === preset.unit ? "active" : ""}`}
+                          onClick={() => {
+                            setAutoUploadGapHours(preset.hours);
+                            setAutoUploadGapUnit(preset.unit as "hours" | "minutes");
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {instaImportStatus ? (
+                  <div className="card" style={{ background: "rgba(167, 139, 250, 0.12)", border: "1px solid rgba(167, 139, 250, 0.3)" }}>
+                    <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                      <Sparkles size={16} style={{ color: "#a78bfa" }} />
+                      <strong style={{ fontSize: 13.5 }}>{instaImportStatus}</strong>
+                    </div>
+                  </div>
+                ) : null}
+
+                <button
+                  className="btn"
+                  type="submit"
+                  disabled={instaImportBusy || !autoUploadChannel || !instaHandleOrUrl.trim()}
+                  style={{ alignSelf: "flex-start" }}
+                >
+                  <Sparkles size={15} />
+                  <span>{instaImportBusy ? "Downloading & Scheduling..." : `Auto-Download & Schedule ${instaImportCount} Videos (${autoUploadGapHours}h gap)`}</span>
+                </button>
+              </form>
+            ) : (
             <form className="card auto-publisher-form" onSubmit={(event) => void handleUploadAndSchedule(event)}>
               <label className="video-dropzone" htmlFor="auto-video-files" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); setAutoUploadFiles((current) => [...current, ...Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(file.name))].slice(0, 50)); }}>
                 <span className="video-dropzone-icon"><Upload size={24} /></span>
@@ -2036,6 +2470,7 @@ export const App: React.FC = () => {
                   : "Videos are uploaded to YouTube with private visibility and scheduled publishAt timestamps. YouTube automatically makes each video public at its scheduled time."}
               </span>
             </form>
+            )}
 
             <div className="card auto-calendar">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -2133,6 +2568,20 @@ export const App: React.FC = () => {
           </div>
         ) : null}
 
+
+        {previewVideoUrl ? (
+          <div className="video-modal-backdrop" onClick={() => setPreviewVideoUrl(null)}>
+            <div className="video-modal-content" onClick={(e) => e.stopPropagation()}>
+              <div className="row" style={{ justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid rgba(167, 139, 250, 0.2)" }}>
+                <strong style={{ fontSize: 14 }}>Video Preview Player</strong>
+                <button className="icon-btn" type="button" onClick={() => setPreviewVideoUrl(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+              <video src={previewVideoUrl} controls autoPlay style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }} />
+            </div>
+          </div>
+        ) : null}
 
       </main>
     </div>

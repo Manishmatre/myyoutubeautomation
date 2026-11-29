@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "ViralMotion — Video Auto-Scheduler & Instagram Importer",
+  "version": "1.0.0",
+  "description": "Auto-download & schedule Instagram reels and web videos directly to your connected YouTube channels with 3-hour staggered releases.",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://myyoutube.arionextech.in/*",
+    "http://127.0.0.1:5100/*",
+    "https://*.instagram.com/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ViralMotion Studio",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.instagram.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ]
+}

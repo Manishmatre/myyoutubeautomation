@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViralMotion Studio</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="header">
+    <div class="logo-group">
+      <div class="logo-mark">⚡</div>
+      <div>
+        <div class="logo-title">ViralMotion Studio</div>
+        <div class="logo-sub">Instagram &rarr; YouTube Auto-Scheduler</div>
+      </div>
+    </div>
+    <span class="status-badge" id="statusBadge">Checking...</span>
+  </div>
+
+  <div class="body">
+    <!-- Server URL Config (collapsible) -->
+    <details class="server-details">
+      <summary>Studio Server Settings</summary>
+      <div class="form-group" style="margin-top: 8px;">
+        <label for="serverUrl">Studio API URL</label>
+        <input type="text" id="serverUrl" value="https://myyoutube.arionextech.in" />
+      </div>
+    </details>
+
+    <form id="scheduleForm">
+      <!-- YouTube Channel -->
+      <div class="form-group">
+        <label for="channelSelect">Target YouTube Channel</label>
+        <select id="channelSelect" required>
+          <option value="" disabled selected>Loading connected channels...</option>
+        </select>
+        <div class="field-hint" id="channelHint">Channels loaded from your ViralMotion account.</div>
+      </div>
+
+      <!-- Instagram Handle / Reel URL -->
+      <div class="form-group">
+        <label for="instaInput">Instagram Handle or Reel URL</label>
+        <input
+          type="text"
+          id="instaInput"
+          placeholder="@username or https://instagram.com/reel/..."
+          required
+        />
+        <div class="field-hint">Auto-detected from your active browser tab if open.</div>
+      </div>
+
+      <!-- Number of Videos & Interval -->
+      <div class="form-row">
+        <div class="form-group flex-1">
+          <label for="videoCount">Videos to Import</label>
+          <select id="videoCount">
+            <option value="3">3 videos</option>
+            <option value="6" selected>6 videos</option>
+            <option value="10">10 videos</option>
+            <option value="15">15 videos</option>
+          </select>
+        </div>
+
+        <div class="form-group flex-1">
+          <label for="gapHours">Schedule Gap</label>
+          <select id="gapHours">
+            <option value="1">Every 1 hour</option>
+            <option value="2">Every 2 hours</option>
+            <option value="3" selected>Every 3 hours</option>
+            <option value="4">Every 4 hours</option>
+            <option value="6">Every 6 hours</option>
+            <option value="12">Every 12 hours</option>
+            <option value="24">Every 24 hours</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Submit Button -->
+      <button type="submit" id="submitBtn" class="btn primary">
+        <span class="btn-icon">⚡</span>
+        <span id="submitBtnText">Download &amp; Auto-Schedule (3h Gap)</span>
+      </button>
+    </form>
+
+    <!-- Feedback Message Box -->
+    <div id="resultBox" class="result-box hidden"></div>
+  </div>
+
+  <div class="footer">
+    <a href="https://myyoutube.arionextech.in" target="_blank" class="footer-link">
+      Open YouTube Studio Dashboard &rarr;
+    </a>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1657,3 +1657,314 @@ textarea:focus {
   background: linear-gradient(135deg, rgba(130, 71, 255, 0.14) 0%, rgba(34, 211, 238, 0.08) 100%);
   border: 1px solid rgba(167, 139, 250, 0.25);
 }
+
+/* ========================================================
+   YouTube Studio Style Content Table & Instagram Importer
+   ======================================================== */
+.yt-studio-container {
+  display: grid;
+  gap: 16px;
+}
+
+.yt-studio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: rgba(14, 18, 38, 0.7);
+  border: 1px solid rgba(167, 139, 250, 0.14);
+  border-radius: 12px;
+}
+
+.yt-studio-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.yt-studio-filter-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  border: 1px solid rgba(167, 139, 250, 0.16);
+  background: rgba(20, 25, 52, 0.5);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.yt-studio-filter-btn:hover {
+  color: #f8fafc;
+  background: rgba(130, 71, 255, 0.15);
+}
+
+.yt-studio-filter-btn.active {
+  color: #ffffff;
+  background: rgba(130, 71, 255, 0.35);
+  border-color: #8247ff;
+  font-weight: 600;
+}
+
+.yt-studio-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(8, 11, 24, 0.8);
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  border-radius: 8px;
+  padding: 5px 12px;
+  min-width: 240px;
+}
+
+.yt-studio-search-wrap input {
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+}
+
+.yt-studio-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(167, 139, 250, 0.15);
+  background: rgba(10, 13, 28, 0.75);
+}
+
+.yt-studio-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13.5px;
+}
+
+.yt-studio-table th {
+  padding: 12px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  background: rgba(18, 22, 45, 0.95);
+  border-bottom: 1px solid rgba(167, 139, 250, 0.14);
+  white-space: nowrap;
+}
+
+.yt-studio-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: middle;
+}
+
+.yt-studio-row {
+  transition: background 0.15s ease;
+}
+
+.yt-studio-row:hover {
+  background: rgba(130, 71, 255, 0.06);
+}
+
+.yt-studio-cell-video {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 320px;
+  max-width: 480px;
+}
+
+.yt-studio-thumb-box {
+  position: relative;
+  width: 104px;
+  height: 58px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #000;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.yt-studio-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.yt-studio-thumb-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  color: #fff;
+}
+
+.yt-studio-thumb-box:hover .yt-studio-thumb-overlay {
+  opacity: 1;
+}
+
+.yt-studio-duration {
+  position: absolute;
+  bottom: 3px;
+  right: 4px;
+  padding: 1px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.85);
+  color: #f8fafc;
+  border-radius: 3px;
+  letter-spacing: 0.02em;
+}
+
+.yt-studio-video-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.yt-studio-video-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.yt-studio-video-title:hover {
+  color: #c4b5fd;
+}
+
+.yt-studio-video-desc {
+  font-size: 12px;
+  color: #707991;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-studio-visibility-cell {
+  min-width: 170px;
+}
+
+.yt-studio-visibility-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.yt-studio-schedule-time {
+  font-size: 11.5px;
+  color: #a78bfa;
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.yt-studio-actions-cell {
+  white-space: nowrap;
+}
+
+.yt-studio-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Instagram Import Tab Styles */
+.source-mode-toggle {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.source-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 10px;
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  background: rgba(14, 18, 38, 0.7);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.source-mode-btn:hover {
+  background: rgba(130, 71, 255, 0.15);
+  color: #fff;
+}
+
+.source-mode-btn.active {
+  background: linear-gradient(135deg, rgba(130, 71, 255, 0.3) 0%, rgba(34, 211, 238, 0.15) 100%);
+  border-color: #8247ff;
+  color: #fff;
+  box-shadow: 0 0 15px rgba(130, 71, 255, 0.3);
+}
+
+.insta-import-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  background: rgba(14, 18, 40, 0.85);
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  border-radius: 14px;
+}
+
+.insta-import-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.insta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%);
+  color: #fff;
+}
+
+.video-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.video-modal-content {
+  width: 100%;
+  max-width: 800px;
+  background: #090b18;
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+}

@@ -63,6 +63,7 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
+import { importInstagramVideos } from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1828,6 +1829,34 @@ app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authenti
       res.status(500).json({ error: error instanceof Error ? error.message : "Unable to save thumbnail." });
     }
   });
+});
+
+app.post("/api/instagram/import", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const workspaceId = req.workspaceId!;
+    const { handle, urls, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos } = req.body ?? {};
+
+    if (!channelKey) {
+      res.status(400).json({ error: "Select a target YouTube channel for scheduling." });
+      return;
+    }
+
+    const result = await importInstagramVideos({
+      workspaceId,
+      channelKey: String(channelKey),
+      handle: typeof handle === "string" ? handle : undefined,
+      urls: Array.isArray(urls) ? urls.map(String) : typeof urls === "string" ? urls.split("\n").map((u) => u.trim()).filter(Boolean) : undefined,
+      intervalMinutes: Number(intervalMinutes) || 180,
+      startMode: startMode === "custom" ? "custom" : "now",
+      startDate: typeof startDate === "string" ? startDate : undefined,
+      timeIst: typeof timeIst === "string" ? timeIst : undefined,
+      maxVideos: Math.min(24, Math.max(1, Number(maxVideos) || 8)),
+    });
+
+    res.status(201).json(result);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Failed to import Instagram videos." });
+  }
 });
 
 function discardIncomingVideos(files: readonly Express.Multer.File[]): void {
