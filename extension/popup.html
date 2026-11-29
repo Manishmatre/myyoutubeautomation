@@ -12,78 +12,138 @@
       <div class="logo-mark">⚡</div>
       <div>
         <div class="logo-title">ViralMotion Studio</div>
-        <div class="logo-sub">Instagram &rarr; YouTube Auto-Scheduler</div>
+        <div class="logo-sub">Auto-Scheduler &amp; Video Grabber</div>
       </div>
     </div>
-    <span class="status-badge" id="statusBadge">Checking...</span>
+    <div class="header-right">
+      <span class="status-badge" id="statusBadge">Checking...</span>
+      <button type="button" id="refreshConnBtn" class="icon-btn-mini" title="Refresh Studio Connection">🔄</button>
+    </div>
+  </div>
+
+  <!-- Navigation Tabs -->
+  <div class="nav-tabs" role="tablist">
+    <button type="button" class="nav-tab active" id="tabSchedulerBtn" data-tab="scheduler">
+      ⚡ Auto-Scheduler
+    </button>
+    <button type="button" class="nav-tab" id="tabGrabberBtn" data-tab="grabber">
+      📥 Web Video Grabber <span class="tab-badge" id="grabberCountBadge">0</span>
+    </button>
   </div>
 
   <div class="body">
     <!-- Server URL Config (collapsible) -->
-    <details class="server-details">
-      <summary>Studio Server Settings</summary>
+    <details class="server-details" id="serverSettingsDetails">
+      <summary>⚙️ Studio Connection Settings</summary>
       <div class="form-group" style="margin-top: 8px;">
         <label for="serverUrl">Studio API URL</label>
         <input type="text" id="serverUrl" value="https://myyoutube.arionextech.in" />
+        <div class="field-hint">Points to your live VPS deployment.</div>
       </div>
     </details>
 
-    <form id="scheduleForm">
-      <!-- YouTube Channel -->
-      <div class="form-group">
-        <label for="channelSelect">Target YouTube Channel</label>
-        <select id="channelSelect" required>
-          <option value="" disabled selected>Loading connected channels...</option>
-        </select>
-        <div class="field-hint" id="channelHint">Channels loaded from your ViralMotion account.</div>
-      </div>
-
-      <!-- Instagram Handle / Reel URL -->
-      <div class="form-group">
-        <label for="instaInput">Instagram Handle or Reel URL</label>
-        <input
-          type="text"
-          id="instaInput"
-          placeholder="@username or https://instagram.com/reel/..."
-          required
-        />
-        <div class="field-hint">Auto-detected from your active browser tab if open.</div>
-      </div>
-
-      <!-- Number of Videos & Interval -->
-      <div class="form-row">
-        <div class="form-group flex-1">
-          <label for="videoCount">Videos to Import</label>
-          <select id="videoCount">
-            <option value="3">3 videos</option>
-            <option value="6" selected>6 videos</option>
-            <option value="10">10 videos</option>
-            <option value="15">15 videos</option>
+    <!-- TAB 1: Auto-Scheduler -->
+    <div id="tabScheduler" class="tab-content active">
+      <form id="scheduleForm">
+        <!-- Target YouTube Channel -->
+        <div class="form-group">
+          <div class="row-between">
+            <label for="channelSelect">Target YouTube Channel</label>
+            <span class="pill-mini" id="channelCountPill">--</span>
+          </div>
+          <select id="channelSelect" required>
+            <option value="" disabled selected>Loading connected channels...</option>
           </select>
+          <div class="field-hint" id="channelHint">Fetching channels from your Studio...</div>
         </div>
 
-        <div class="form-group flex-1">
-          <label for="gapHours">Schedule Gap</label>
-          <select id="gapHours">
-            <option value="1">Every 1 hour</option>
-            <option value="2">Every 2 hours</option>
-            <option value="3" selected>Every 3 hours</option>
-            <option value="4">Every 4 hours</option>
-            <option value="6">Every 6 hours</option>
-            <option value="12">Every 12 hours</option>
-            <option value="24">Every 24 hours</option>
-          </select>
+        <!-- Instagram Handle or URL -->
+        <div class="form-group">
+          <label for="instaInput">Instagram Handle or Video URL</label>
+          <input
+            type="text"
+            id="instaInput"
+            placeholder="@username or https://instagram.com/reel/..."
+            required
+          />
+          <div class="field-hint">Auto-detected from active browser tab.</div>
+        </div>
+
+        <!-- Stagger Settings -->
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="videoCount">Videos to Import</label>
+            <select id="videoCount">
+              <option value="3">3 videos</option>
+              <option value="6" selected>6 videos (recommended)</option>
+              <option value="10">10 videos</option>
+              <option value="15">15 videos</option>
+              <option value="20">20 videos</option>
+            </select>
+          </div>
+
+          <div class="form-group flex-1">
+            <label for="gapHours">Schedule Gap</label>
+            <select id="gapHours">
+              <option value="1">Every 1 hour</option>
+              <option value="2">Every 2 hours</option>
+              <option value="3" selected>Every 3 hours</option>
+              <option value="4">Every 4 hours</option>
+              <option value="6">Every 6 hours</option>
+              <option value="12">Every 12 hours</option>
+              <option value="24">Every 24 hours</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Submit Button -->
+        <button type="submit" id="submitBtn" class="btn primary">
+          <span class="btn-icon">⚡</span>
+          <span id="submitBtnText">Download &amp; Auto-Schedule (3h Gap)</span>
+        </button>
+      </form>
+    </div>
+
+    <!-- TAB 2: Web Video Grabber & Bulk Downloader -->
+    <div id="tabGrabber" class="tab-content">
+      <div class="grabber-header">
+        <div>
+          <div class="grabber-page-title" id="pageTitle">Current Webpage</div>
+          <div class="grabber-page-url" id="pageUrl">--</div>
+        </div>
+        <button type="button" id="rescanBtn" class="btn-sm secondary">
+          🔍 Rescan Page
+        </button>
+      </div>
+
+      <!-- Grabber Controls -->
+      <div class="grabber-toolbar">
+        <label class="checkbox-label">
+          <input type="checkbox" id="selectAllCheckbox" />
+          <span>Select All</span>
+        </label>
+        <span class="grabber-selected-count" id="selectedCountText">0 selected</span>
+      </div>
+
+      <!-- Video List -->
+      <div class="video-list-container" id="videoListContainer">
+        <div class="empty-state" id="emptyVideosState">
+          <span>Scanning this page for videos...</span>
         </div>
       </div>
 
-      <!-- Submit Button -->
-      <button type="submit" id="submitBtn" class="btn primary">
-        <span class="btn-icon">⚡</span>
-        <span id="submitBtnText">Download &amp; Auto-Schedule (3h Gap)</span>
-      </button>
-    </form>
+      <!-- Bulk Actions -->
+      <div class="grabber-actions">
+        <button type="button" id="bulkDownloadBtn" class="btn secondary" disabled>
+          📥 Download Selected to PC
+        </button>
+        <button type="button" id="bulkScheduleBtn" class="btn primary" disabled>
+          ⚡ Send Selected to YouTube (3h Gap)
+        </button>
+      </div>
+    </div>
 
-    <!-- Feedback Message Box -->
+    <!-- Result / Status Box -->
     <div id="resultBox" class="result-box hidden"></div>
   </div>
 

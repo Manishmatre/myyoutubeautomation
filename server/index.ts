@@ -143,7 +143,7 @@ const allowedOrigins = new Set(
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.has(origin)) {
+      if (!origin || allowedOrigins.has(origin) || origin.startsWith("chrome-extension://")) {
         cb(null, true);
       } else {
         cb(null, false);
@@ -1022,6 +1022,29 @@ app.patch("/api/settings", requireAuth, (req: AuthenticatedRequest, res) => {
   res.json(saved);
 });
 
+app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = readDb();
+  const wsId = req.workspaceId || db.workspaces[0]?._id;
+  const channels = wsId
+    ? db.youtube_channels.filter((c) => c.workspaceId === wsId)
+    : db.youtube_channels;
+  const tokens = wsId
+    ? db.youtube_tokens.filter((t) => t.workspaceId === wsId)
+    : db.youtube_tokens;
+
+  const result = channels.map((c) => ({
+    _id: c._id,
+    channelKey: c.channelKey,
+    channelTitle: c.channelTitle,
+    niche: c.niche,
+    connected: c.connected,
+    hasToken: tokens.some((t) => t.channelKey === c.channelKey),
+    oauthEmail: c.oauthEmail,
+    color: c.brandingColor,
+  }));
+  res.json(result);
+});
+
 app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {
   const {
     channelTitle,
@@ -1831,9 +1854,10 @@ app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authenti
   });
 });
 
-app.post("/api/instagram/import", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const workspaceId = req.workspaceId!;
+    const db = readDb();
+    const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
     const { handle, urls, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos } = req.body ?? {};
 
     if (!channelKey) {
