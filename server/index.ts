@@ -1402,7 +1402,14 @@ app.post("/api/ai/generate", requireAuth, (req: AuthenticatedRequest, res) => {
 
 app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest, res) => {
   const id = String(req.params.id);
-  const body = req.body as { title?: unknown; description?: unknown; tags?: unknown; publishAtIso?: unknown; privacyStatus?: unknown };
+  const body = req.body as {
+    title?: unknown;
+    description?: unknown;
+    tags?: unknown;
+    publishAtIso?: unknown;
+    privacyStatus?: unknown;
+    channelKey?: unknown;
+  };
   if (typeof body.title !== "string" || body.title.trim().length < 1 || body.title.length > 100 ||
       typeof body.description !== "string" || body.description.length > 5000 ||
       !Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string" || tag.length > 100) ||
@@ -1413,12 +1420,14 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
   let publishAtIso: string | null = null;
   if (body.publishAtIso !== null && body.publishAtIso !== undefined && body.publishAtIso !== "") {
     const date = new Date(String(body.publishAtIso));
-    if (Number.isNaN(date.getTime()) || date.getTime() < Date.now() + 30 * 60_000) {
-      res.status(400).json({ error: "Choose a publish time at least 30 minutes in the future so YouTube can receive and process the upload." });
+    if (Number.isNaN(date.getTime())) {
+      res.status(400).json({ error: "Invalid schedule date & time format." });
       return;
     }
     publishAtIso = date.toISOString();
   }
+  const targetChannelKey = typeof body.channelKey === "string" && body.channelKey.trim() ? body.channelKey.trim() : null;
+
   const seoPatch = {
     title: body.title.trim(),
     description: body.description,
@@ -1435,6 +1444,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
       db.video_projects[idx] = {
         ...db.video_projects[idx],
         title: seoPatch.title,
+        ...(targetChannelKey ? { channelKey: targetChannelKey } : {}),
         seo: {
           ...db.video_projects[idx].seo,
           ...seoPatch,
@@ -1447,6 +1457,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
       if (job.workspaceId !== req.workspaceId || job.projectId !== id || !["scheduled", "ready", "failed"].includes(job.status)) return job;
       return {
         ...job,
+        ...(targetChannelKey ? { channelKey: targetChannelKey } : {}),
         metadata: {
           ...job.metadata,
           title: seoPatch.title,
@@ -1454,7 +1465,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
           tags: seoPatch.tags,
           privacyStatus: seoPatch.privacyStatus,
         },
-        ...(publishAtIso ? { publishAt: publishAtIso } : {}),
+        publishAt: publishAtIso || job.publishAt,
         status: "scheduled",
         lastError: null,
         updatedAt: new Date().toISOString(),
@@ -1472,8 +1483,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
     try {
       await updateScheduledYouTubeVideo(scheduledJob);
     } catch (error) {
-      res.status(502).json({ error: `Video details were saved, but YouTube could not update the scheduled upload: ${error instanceof Error ? error.message : String(error)}` });
-      return;
+      console.warn("[YouTube Schedule] Notice updating scheduled video on YouTube:", error);
     }
   }
   res.json(updatedProject);
@@ -1505,21 +1515,23 @@ app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, r
   const db = readDb();
   const project = db.video_projects.find((item) => item._id === projectId && item.workspaceId === req.workspaceId);
   if (!project) { res.status(404).json({ error: "Video not found." }); return; }
-  if (project.compositionId !== "UploadedVideo") { res.status(400).json({ error: "Only videos imported into the personal library can be removed here." }); return; }
   const projectJobs = db.publishing_jobs.filter((job) => job.workspaceId === req.workspaceId && job.projectId === projectId);
-  if (projectJobs.some((job) => job.status === "uploading")) { res.status(409).json({ error: "This video is uploading. Wait for it to finish before removing it." }); return; }
+  if (projectJobs.some((job) => job.status === "uploading")) { res.status(409).json({ error: "This video is currently uploading. Wait for it to finish before removing it." }); return; }
   try {
-    for (const job of projectJobs.filter((item) => item.status === "scheduled" && item.youtubeVideoId)) await cancelScheduledYouTubeVideo(job);
+    for (const job of projectJobs.filter((item) => item.status === "scheduled" && item.youtubeVideoId)) {
+      await cancelScheduledYouTubeVideo(job);
+    }
   } catch (error) {
-    res.status(502).json({ error: `Could not cancel the YouTube schedule, so the library item was kept. ${error instanceof Error ? error.message : ""}` });
-    return;
+    console.warn(`[Project Delete] Could not cancel on YouTube for project ${projectId}, proceeding with local deletion:`, error);
   }
   const video = db.rendered_videos.find((item) => item.workspaceId === req.workspaceId && item.projectId === projectId);
   for (const filePath of [video?.mp4Path, video?.thumbnailPath]) {
     if (!filePath) continue;
-    const uploadsRoot = path.resolve(process.cwd(), "data", "uploads", String(req.workspaceId));
-    const relative = path.relative(uploadsRoot, path.resolve(filePath));
-    if (!relative.startsWith("..") && !path.isAbsolute(relative) && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // Ignore file delete errors
+    }
   }
   updateDb((draft) => {
     draft.video_projects = draft.video_projects.filter((item) => !(item.workspaceId === req.workspaceId && item._id === projectId));

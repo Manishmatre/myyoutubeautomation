@@ -9,6 +9,7 @@ import {
 } from "../security/auth";
 import { decryptSecret, encryptSecret } from "../security/crypto";
 import { isValidMp4File } from "./instagramService";
+import { normalizeVideoFile } from "./videoNormalization";
 import type {
   PublishingJobDoc,
   UserDoc,
@@ -524,8 +525,15 @@ export async function uploadVideoToYouTube(
   if (!fs.existsSync(mp4Path)) {
     throw new Error(`Rendered MP4 not found at ${mp4Path}`);
   }
-  if (!isValidMp4File(mp4Path)) {
-    throw new Error(`Video file at ${mp4Path} is not a valid MP4 format. YouTube will reject non-video files.`);
+
+  // Ensure file is standard H.264 + AAC with MOOV faststart to prevent YouTube "Processing abandoned"
+  try {
+    await normalizeVideoFile(mp4Path);
+  } catch (normErr) {
+    console.warn(`[YouTube Upload] Video normalization notice for ${mp4Path}:`, normErr);
+    if (!isValidMp4File(mp4Path)) {
+      throw new Error(`Video file at ${mp4Path} is truncated or invalid MP4 format: ${normErr instanceof Error ? normErr.message : String(normErr)}`);
+    }
   }
 
   const refreshToken = decryptSecret(tokenDoc.encryptedRefreshToken);
@@ -557,6 +565,7 @@ export async function uploadVideoToYouTube(
         },
       },
       media: {
+        mimeType: "video/mp4",
         body: fs.createReadStream(mp4Path),
       },
     },

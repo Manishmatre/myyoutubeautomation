@@ -1,8 +1,9 @@
 FROM node:22-bookworm-slim
 
-# System libraries required by Chromium/Remotion headless rendering
+# System libraries required by Chromium/Remotion headless rendering and FFmpeg video processing
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium \
+    ffmpeg \
     libnss3 \
     libatk-bridge2.0-0 \
     libdrm2 \

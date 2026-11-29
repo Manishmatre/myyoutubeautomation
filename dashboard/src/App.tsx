@@ -81,6 +81,7 @@ type ProjectSeoDraft = {
   tags: string;
   privacyStatus: "private" | "unlisted" | "public";
   publishAt: string;
+  channelKey?: string;
 };
 
 type DailyAutomationDraft = {
@@ -975,6 +976,7 @@ export const App: React.FC = () => {
           tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
           publishAtIso: draft.publishAt ? new Date(draft.publishAt).toISOString() : null,
           privacyStatus: draft.privacyStatus,
+          channelKey: draft.channelKey,
         }),
       });
       const body = await response.json() as VideoProjectDoc & { error?: string };
@@ -1888,30 +1890,25 @@ export const App: React.FC = () => {
                       <div className="row video-library-channel-row" style={{ justifyContent: "space-between" }}><div className="channel-badge"><span className="channel-avatar" style={{ background: chInfo.color }}>{chInfo.initial}</span><strong>{chInfo.title}</strong></div><span className={p.status === "published" ? "pill green" : "pill purple"}>{p.status === "published" ? "Published" : "In schedule"}</span></div>
                       <strong className="video-library-title">{draft.title}</strong>
                       <div className="muted video-library-meta">{video ? `${video.durationSec ? `${video.durationSec}s · ` : ""}${video.resolution} · ${video.fileSizeMb} MB` : "Video details unavailable"}</div>
-                      <div className="row library-card-actions"><button type="button" className="btn sm" onClick={() => setEditingLibraryProjectId(p._id)}>Edit details</button>{video ? <a href={video.mp4Url} download className="btn secondary sm"><Download size={14} /> Download</a> : null}<button type="button" className="btn secondary sm" onClick={() => void handleDeleteUploadedVideo(p)}><Trash2 size={14} /> Remove</button></div>
+                      <div className="row library-card-actions">
+                        <button type="button" className="btn sm" onClick={() => setEditingLibraryProjectId(p._id)}>
+                          Edit details
+                        </button>
+                        {video ? (
+                          <button type="button" className="btn secondary sm" onClick={() => setPreviewVideoUrl(video.mp4Url)}>
+                            Preview
+                          </button>
+                        ) : null}
+                        {video ? (
+                          <a href={video.mp4Url} download className="btn secondary sm">
+                            <Download size={14} /> Download
+                          </a>
+                        ) : null}
+                        <button type="button" className="btn secondary sm" onClick={() => void handleDeleteUploadedVideo(p)}>
+                          <Trash2 size={14} /> Remove
+                        </button>
+                      </div>
                     </div>
-                    {editingLibraryProjectId === p._id ? <div className="library-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingLibraryProjectId(null); }}><section className="card library-edit-modal" role="dialog" aria-modal="true" aria-labelledby={`library-edit-heading-${p._id}`}><div className="row" style={{ justifyContent: "space-between" }}><div><h3 id={`library-edit-heading-${p._id}`} style={{ margin: 0 }}>Edit video details</h3><span className="muted">Review metadata, thumbnail, privacy, and schedule.</span></div><button className="icon-btn" type="button" aria-label="Close editor" onClick={() => setEditingLibraryProjectId(null)}><X size={18} /></button></div>
-                    <label className="muted" htmlFor={`library-thumb-${p._id}`}>Custom thumbnail · JPG, up to 5 MB</label>
-                    <input id={`library-thumb-${p._id}`} type="file" accept="image/jpeg,.jpg,.jpeg" onChange={async (event) => {
-                      const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
-                      if (file.size > 5 * 1024 * 1024) { setErrorBanner("Thumbnail image must be 5 MB or smaller."); return; }
-                      const formData = new FormData(); formData.set("thumbnail", file); setBusyMsg("Saving custom thumbnail...");
-                      try {
-                        const response = await fetch(`/api/auto-publisher/${p._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
-                        const result = await response.json() as { error?: string; warning?: string | null };
-                        if (!response.ok) { setErrorBanner(result.error || "Unable to save thumbnail."); return; }
-                        if (result.warning) setErrorBanner(result.warning);
-                        await refresh();
-                      } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail."); }
-                      finally { setBusyMsg(null); }
-                    }} />
-                    <label className="muted" htmlFor={`library-title-${p._id}`}>YouTube title</label><input id={`library-title-${p._id}`} maxLength={100} value={draft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, title: event.target.value } }))} />
-                    <label className="muted" htmlFor={`library-description-${p._id}`}>Description</label><textarea id={`library-description-${p._id}`} rows={5} maxLength={5000} value={draft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, description: event.target.value } }))} />
-                    <label className="muted" htmlFor={`library-tags-${p._id}`}>Tags</label><input id={`library-tags-${p._id}`} value={draft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, tags: event.target.value } }))} />
-                    <label className="muted" htmlFor={`library-visibility-${p._id}`}>Visibility</label><select id={`library-visibility-${p._id}`} value={draft.privacyStatus} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, privacyStatus: event.target.value as ProjectSeoDraft["privacyStatus"] } }))}><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select>
-                    <div className="publish-mode-toggle" role="group" aria-label="When to publish"><button type="button" className={!draft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(p._id, draft, "now")}>Publish publicly now</button><button type="button" className={draft.publishAt ? "active" : ""} onClick={() => setProjectPublishMode(p._id, draft, "schedule")}>Schedule</button></div>
-                    {draft.publishAt ? <><label className="muted" htmlFor={`library-date-${p._id}`}>Publish date &amp; time</label><input id={`library-date-${p._id}`} type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={draft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, publishAt: event.target.value } }))} /></> : <span className="muted">Publish immediately and make the video public.</span>}
-                    <div className="row library-actions"><button type="button" className="btn secondary" disabled={busyMsg !== null} onClick={async () => { const saved = await handleSaveProjectSeo(p, draft); if (saved) setEditingLibraryProjectId(null); }}>Save details</button>{video ? <button type="button" className="btn" disabled={p.status === "published" || busyMsg !== null} onClick={async () => { const saved = await handleSaveProjectSeo(p, draft); if (saved) { setEditingLibraryProjectId(null); await handleQueueAndPublish(saved, video); } }}>Publish now</button> : null}<button type="button" className="btn secondary" onClick={() => setEditingLibraryProjectId(null)}>Cancel</button></div></section></div> : null}
                   </article>
                 );
                 const creditCost = getRenderCreditCost(p.format);
@@ -2915,6 +2912,294 @@ export const App: React.FC = () => {
             </div>
           </div>
         ) : null}
+
+        {/* Global Root-Level Video Edit & Schedule Modal */}
+        {editingLibraryProjectId && state ? (() => {
+          const p = state.projects.find((proj) => proj._id === editingLibraryProjectId);
+          if (!p) return null;
+          const video = state.renderedVideos.find((v) => v.projectId === p._id);
+          const job = state.jobs.find((j) => j.projectId === p._id);
+          const draft: ProjectSeoDraft = projectSeoDrafts[p._id] ?? {
+            title: p.seo.title,
+            description: p.seo.description,
+            tags: p.seo.tags.join(", "),
+            privacyStatus: p.seo.privacyStatus,
+            publishAt: p.seo.publishAtIso ? toLocalDateTimeValue(new Date(p.seo.publishAtIso)) : "",
+            channelKey: p.channelKey || state.channels[0]?.channelKey || "channel_A",
+          };
+          const isScheduled = Boolean(draft.publishAt && draft.publishAt !== "");
+
+          return (
+            <div
+              className="library-modal-backdrop"
+              role="presentation"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setEditingLibraryProjectId(null);
+              }}
+            >
+              <section
+                className="card library-edit-modal"
+                role="dialog"
+                aria-modal="true"
+                style={{
+                  maxWidth: 640,
+                  width: "100%",
+                  maxHeight: "90vh",
+                  overflowY: "auto",
+                  padding: 24,
+                  borderRadius: 12,
+                  border: "1px solid rgba(167, 139, 250, 0.3)",
+                  background: "#0c0f1d",
+                  boxShadow: "0 24px 80px rgba(0,0,0,0.8)",
+                }}
+              >
+                {/* Header */}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: 12 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 18, color: "#fff" }}>✏️ Edit Video Details &amp; Scheduling</h3>
+                    <span className="muted" style={{ fontSize: 12 }}>Configure metadata, thumbnail, target channel, and YouTube schedule.</span>
+                  </div>
+                  <button className="icon-btn" type="button" aria-label="Close editor" onClick={() => setEditingLibraryProjectId(null)}>
+                    <X size={20} />
+                  </button>
+                </div>
+
+                {/* Video Preview & File Info Pill */}
+                <div style={{ display: "flex", gap: 12, alignItems: "center", background: "#13172c", padding: 10, borderRadius: 8, marginTop: 12 }}>
+                  {video?.thumbnailUrl ? (
+                    <img src={video.thumbnailUrl} alt="Thumbnail" style={{ width: 80, height: 48, objectFit: "cover", borderRadius: 4 }} />
+                  ) : (
+                    <div style={{ width: 80, height: 48, background: "#1e2442", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>🎬</div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#e2e8f0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {draft.title || "Untitled Video"}
+                    </div>
+                    <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                      {video ? `${video.durationSec ? `${video.durationSec}s · ` : ""}${video.resolution || "720x1280"} · ${video.fileSizeMb || "0"} MB` : "Video ready"}
+                      {job?.status ? ` · Status: ${job.status}` : ""}
+                    </div>
+                  </div>
+                  {video?.mp4Url ? (
+                    <button
+                      type="button"
+                      className="btn secondary sm"
+                      style={{ fontSize: 12, padding: "5px 10px" }}
+                      onClick={() => setPreviewVideoUrl(video.mp4Url)}
+                    >
+                      ▶ Preview
+                    </button>
+                  ) : null}
+                </div>
+
+                {/* Form Fields */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
+                  {/* Channel Selector */}
+                  <div>
+                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                      Target YouTube Channel
+                    </label>
+                    <select
+                      value={draft.channelKey || p.channelKey}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)" }}
+                      onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, channelKey: e.target.value } }))}
+                    >
+                      {state.channels.map((ch) => (
+                        <option key={ch.channelKey} value={ch.channelKey}>
+                          {ch.channelTitle} ({ch.connected ? "Authorized" : "Configured"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Title */}
+                  <div>
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                      <label className="muted" style={{ fontSize: 12 }}>YouTube Title</label>
+                      <span style={{ fontSize: 11, color: draft.title.length > 90 ? "#f87171" : "#94a3b8" }}>{draft.title.length}/100</span>
+                    </div>
+                    <input
+                      maxLength={100}
+                      value={draft.title}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)" }}
+                      onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, title: e.target.value } }))}
+                      placeholder="Catchy YouTube title (include #Shorts for shorts)"
+                    />
+                  </div>
+
+                  {/* Description */}
+                  <div>
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                      <label className="muted" style={{ fontSize: 12 }}>Description &amp; Credits</label>
+                      <span style={{ fontSize: 11, color: draft.description.length > 4800 ? "#f87171" : "#94a3b8" }}>{draft.description.length}/5000</span>
+                    </div>
+                    <textarea
+                      rows={4}
+                      maxLength={5000}
+                      value={draft.description}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)", resize: "vertical" }}
+                      onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, description: e.target.value } }))}
+                      placeholder="Description, hashtags, links and credits..."
+                    />
+                  </div>
+
+                  {/* Tags */}
+                  <div>
+                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                      Tags (comma separated)
+                    </label>
+                    <input
+                      value={draft.tags}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)" }}
+                      onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, tags: e.target.value } }))}
+                      placeholder="e.g. shorts, reels, motivation, viral"
+                    />
+                  </div>
+
+                  {/* Visibility */}
+                  <div>
+                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>Visibility / Privacy Status</label>
+                    <select
+                      value={draft.privacyStatus}
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)" }}
+                      onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, privacyStatus: e.target.value as ProjectSeoDraft["privacyStatus"] } }))}
+                    >
+                      <option value="public">Public (Everyone can see)</option>
+                      <option value="unlisted">Unlisted (Anyone with link can see)</option>
+                      <option value="private">Private (Only you can see)</option>
+                    </select>
+                  </div>
+
+                  {/* Schedule Mode */}
+                  <div>
+                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 6 }}>Publishing Timing</label>
+                    <div className="publish-mode-toggle" role="group" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+                      <button
+                        type="button"
+                        className={`btn sm ${!isScheduled ? "" : "secondary"}`}
+                        style={{ flex: 1, padding: "8px 12px" }}
+                        onClick={() => setProjectPublishMode(p._id, draft, "now")}
+                      >
+                        ⚡ Publish Now
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn sm ${isScheduled ? "" : "secondary"}`}
+                        style={{ flex: 1, padding: "8px 12px" }}
+                        onClick={() => setProjectPublishMode(p._id, draft, "schedule")}
+                      >
+                        📅 Schedule Date &amp; Time
+                      </button>
+                    </div>
+                    {isScheduled ? (
+                      <div>
+                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 4 }}>Publish Date &amp; Time (Local / IST)</label>
+                        <input
+                          type="datetime-local"
+                          value={draft.publishAt}
+                          style={{ width: "100%", padding: "8px 10px", borderRadius: 6, background: "#161b33", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.12)" }}
+                          onChange={(e) => setProjectSeoDrafts((drafts) => ({ ...drafts, [p._id]: { ...draft, publishAt: e.target.value } }))}
+                        />
+                      </div>
+                    ) : (
+                      <span className="muted" style={{ fontSize: 11 }}>Will publish immediately when triggered.</span>
+                    )}
+                  </div>
+
+                  {/* Custom Thumbnail */}
+                  <div style={{ background: "#13172c", padding: 12, borderRadius: 8, border: "1px solid rgba(255,255,255,0.06)" }}>
+                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                      Custom Thumbnail (JPG / PNG, up to 5 MB)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                      style={{ fontSize: 12, color: "#94a3b8" }}
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        if (file.size > 5 * 1024 * 1024) {
+                          setErrorBanner("Thumbnail image must be 5 MB or smaller.");
+                          return;
+                        }
+                        const formData = new FormData();
+                        formData.set("thumbnail", file);
+                        setBusyMsg("Uploading custom thumbnail...");
+                        try {
+                          const response = await fetch(`/api/auto-publisher/${p._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
+                          const result = (await response.json()) as { error?: string; warning?: string | null };
+                          if (!response.ok) {
+                            setErrorBanner(result.error || "Unable to save thumbnail.");
+                            return;
+                          }
+                          await refresh();
+                        } catch (error) {
+                          setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail.");
+                        } finally {
+                          setBusyMsg(null);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 20, paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+                  <button
+                    type="button"
+                    className="btn secondary sm"
+                    style={{ color: "#f87171", border: "1px solid rgba(239, 68, 68, 0.4)", background: "rgba(239,68,68,0.1)" }}
+                    onClick={async () => {
+                      setEditingLibraryProjectId(null);
+                      await handleDeleteUploadedVideo(p);
+                    }}
+                  >
+                    <Trash2 size={14} style={{ marginRight: 4 }} /> Delete Video
+                  </button>
+
+                  <div className="row" style={{ gap: 8 }}>
+                    <button type="button" className="btn secondary sm" onClick={() => setEditingLibraryProjectId(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={busyMsg !== null}
+                      onClick={async () => {
+                        const saved = await handleSaveProjectSeo(p, draft);
+                        if (saved) setEditingLibraryProjectId(null);
+                      }}
+                    >
+                      💾 Save Changes
+                    </button>
+                    {video ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        style={{ background: "linear-gradient(135deg, #8b5cf6, #ec4899)", color: "#fff", fontWeight: 600 }}
+                        disabled={busyMsg !== null || p.status === "published"}
+                        onClick={async () => {
+                          const saved = await handleSaveProjectSeo(p, draft);
+                          if (saved) {
+                            setEditingLibraryProjectId(null);
+                            if (job?._id) {
+                              await handlePublishJobNow(job._id);
+                            } else {
+                              await handleQueueAndPublish(saved, video);
+                            }
+                          }
+                        }}
+                      >
+                        🚀 Publish Now
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
+            </div>
+          );
+        })() : null}
 
       </main>
     </div>

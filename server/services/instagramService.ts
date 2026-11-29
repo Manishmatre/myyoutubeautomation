@@ -7,6 +7,7 @@ import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
 import { enqueuePublishingJob, processPublishingJob } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
+import { normalizeVideoFile } from "./videoNormalization";
 
 export interface InstagramImportItem {
   readonly url: string;
@@ -78,9 +79,20 @@ export function isValidMp4File(filePath: string): boolean {
   }
 }
 
-function downloadFileToDisk(url: string, destination: string): Promise<number> {
+function downloadFileToDisk(url: string, destination: string, redirectCount = 0): Promise<number> {
+  if (redirectCount > 5) {
+    return Promise.reject(new Error("Too many redirects while downloading video."));
+  }
+
   return new Promise((resolve, reject) => {
-    const parsedUrl = new URL(url);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      reject(new Error(`Invalid URL: ${url}`));
+      return;
+    }
+
     const client = parsedUrl.protocol === "http:" ? http : https;
     const request = client.get(
       url,
@@ -93,7 +105,8 @@ function downloadFileToDisk(url: string, destination: string): Promise<number> {
       },
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          downloadFileToDisk(res.headers.location, destination).then(resolve).catch(reject);
+          const redirectUrl = new URL(res.headers.location, url).toString();
+          downloadFileToDisk(redirectUrl, destination, redirectCount + 1).then(resolve).catch(reject);
           return;
         }
         if (res.statusCode !== 200) {
@@ -105,34 +118,77 @@ function downloadFileToDisk(url: string, destination: string): Promise<number> {
           reject(new Error("URL returned an HTML webpage instead of a direct MP4 video stream."));
           return;
         }
+
+        const expectedLength = parseInt(String(res.headers["content-length"] || "0"), 10);
+        let receivedLength = 0;
+
         const fileStream = fs.createWriteStream(destination);
+        res.on("data", (chunk: Buffer) => {
+          receivedLength += chunk.length;
+        });
+
         res.pipe(fileStream);
+
         fileStream.on("finish", () => {
           fileStream.close(() => {
             try {
+              if (expectedLength > 0 && receivedLength < expectedLength) {
+                try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
+                reject(new Error(`Video stream truncated: received ${receivedLength} of ${expectedLength} bytes.`));
+                return;
+              }
               const size = fs.statSync(destination).size;
+              if (size < 1024) {
+                try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
+                reject(new Error(`Downloaded file is too small (${size} bytes). Likely invalid or empty.`));
+                return;
+              }
               resolve(size);
             } catch (e) {
               reject(e);
             }
           });
         });
+
         fileStream.on("error", (err) => {
-          fs.unlink(destination, () => {});
+          try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
+          reject(err);
+        });
+
+        res.on("error", (err) => {
+          try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
           reject(err);
         });
       },
     );
 
     request.on("error", (err) => {
-      fs.unlink(destination, () => {});
+      try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(err);
     });
-    request.setTimeout(90_000, () => {
+
+    request.setTimeout(120_000, () => {
       request.destroy();
+      try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(new Error("Video download timed out"));
     });
   });
+}
+
+async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 3): Promise<number> {
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await downloadFileToDisk(url, destination);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      console.warn(`[Download] Attempt ${attempt}/${maxAttempts} failed for ${url.slice(0, 80)}: ${lastError.message}`);
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+    }
+  }
+  throw lastError || new Error("Failed to download video after retries.");
 }
 
 /**
@@ -503,7 +559,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     const storedPath = path.join(uploadRoot, `${projectId}.mp4`);
 
     try {
-      const bytes = await downloadFileToDisk(downloadUrl, storedPath);
+      await downloadFileWithRetry(downloadUrl, storedPath);
       if (!isValidMp4File(storedPath)) {
         try {
           fs.unlinkSync(storedPath);
@@ -513,7 +569,16 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
         console.warn(`[Instagram] Skipping item ${index + 1}: downloaded stream is not a valid MP4.`);
         continue;
       }
-      const fileSizeMb = Number((bytes / (1024 * 1024)).toFixed(2));
+
+      // Normalize video with FFmpeg (+faststart, standard AAC audio) to guarantee YouTube acceptance
+      try {
+        await normalizeVideoFile(storedPath);
+      } catch (normErr) {
+        console.warn(`[Instagram] Skipping item ${index + 1}: video normalization failed (shortened or corrupted file):`, normErr);
+        try { fs.unlinkSync(storedPath); } catch { /* Ignore unlink */ }
+        continue;
+      }
+      const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
 
       // Download thumbnail locally for offline preservation
       let storedThumbnailPath: string | null = null;
