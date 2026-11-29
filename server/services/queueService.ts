@@ -205,14 +205,23 @@ export async function processPublishingJob(
     return readDb().publishing_jobs.find((j) => j._id === jobId)!;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const isQuotaError =
+      message.includes("uploadLimitExceeded") ||
+      message.includes("quotaExceeded") ||
+      message.includes("exceeded the number of videos") ||
+      message.includes("exceeded upload limit");
+
     updateDb((draft) => {
       const idx = draft.publishing_jobs.findIndex((j) => j._id === jobId);
       if (idx >= 0) {
         draft.publishing_jobs[idx] = {
           ...draft.publishing_jobs[idx],
-          status: "failed",
+          // If YouTube daily limit was reached, keep scheduled so it automatically resumes
+          status: isQuotaError ? "scheduled" : "failed",
           retryCount: draft.publishing_jobs[idx].retryCount + 1,
-          lastError: message,
+          lastError: isQuotaError
+            ? "YouTube daily upload limit reached (uploadLimitExceeded). Studio will safely hold this video and auto-resume uploading when YouTube quota resets."
+            : message,
           updatedAt: new Date().toISOString(),
         };
       }
@@ -304,16 +313,31 @@ export function startAutomationScheduler(): void {
         .map((w) => w._id),
     );
 
+    // Just-In-Time (JIT) Upload Buffer: Upload to YouTube 1 hour before scheduled release time.
+    // Future videos wait in Studio queue so YouTube's daily upload limit (uploadLimitExceeded) is NEVER hit!
+    const JIT_UPLOAD_WINDOW_MS = 60 * 60 * 1000;
+    // Daily channel upload safety limit (max 8 uploads per 24 hours per channel)
+    const MAX_DAILY_UPLOADS_PER_CHANNEL = 8;
+    const oneDayAgo = now - 24 * 60 * 60 * 1000;
+
+    const recentUploadCountByChannel = new Map<string, number>();
+    for (const j of db.publishing_jobs) {
+      if (j.youtubeVideoId && Date.parse(j.updatedAt) >= oneDayAgo) {
+        const key = workerLockKey(j.workspaceId, j.channelKey);
+        recentUploadCountByChannel.set(key, (recentUploadCountByChannel.get(key) || 0) + 1);
+      }
+    }
+
     const dueJobs = db.publishing_jobs.filter(
       (j) =>
         enabledWorkspaces.has(j.workspaceId) &&
         activeSubscriptions.has(j.workspaceId) &&
         (j.status === "scheduled" || j.status === "ready") &&
         !j.youtubeVideoId &&
-        // Upload future jobs early so YouTube receives a private video with its
-        // publishAt timestamp and performs the actual release at the scheduled time.
-        Number.isFinite(Date.parse(j.publishAt)) && Date.parse(j.publishAt) <= now + 365 * 24 * 60 * 60 * 1000 &&
-        !activeChannelWorkers.has(workerLockKey(j.workspaceId, j.channelKey)),
+        // Just-in-time: only pick up jobs scheduled within the next 60 minutes (or due now)
+        Number.isFinite(Date.parse(j.publishAt)) && Date.parse(j.publishAt) <= now + JIT_UPLOAD_WINDOW_MS &&
+        !activeChannelWorkers.has(workerLockKey(j.workspaceId, j.channelKey)) &&
+        ((recentUploadCountByChannel.get(workerLockKey(j.workspaceId, j.channelKey)) || 0) < MAX_DAILY_UPLOADS_PER_CHANNEL),
     );
     const dueScheduledUploads = db.publishing_jobs.filter((job) =>
       job.status === "scheduled" &&

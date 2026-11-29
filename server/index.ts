@@ -63,7 +63,7 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
-import { getInstagramCookie, getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, saveInstagramCookie } from "./services/instagramService";
+import { getInstagramCookie, getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, resolveReelFromEmbed, saveInstagramCookie } from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1978,12 +1978,18 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           const publishAt = getPublishAtForIndex(index).toISOString();
           return enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
         });
+        // Just-In-Time Background YouTube upload:
+        // Only upload videos due within the next 60 minutes. Future videos wait safely in Studio queue!
         void (async () => {
+          const now = Date.now();
           for (const job of createdJobs) {
-            try {
-              await processPublishingJob(job._id, workspaceId);
-            } catch (error) {
-              console.warn(`[AutoPublisher] YouTube upload/schedule error for ${job._id}:`, error instanceof Error ? error.message : error);
+            const jobTime = Date.parse(job.publishAt);
+            if (Number.isFinite(jobTime) && jobTime <= now + 60 * 60_000) {
+              try {
+                await processPublishingJob(job._id, workspaceId);
+              } catch (error) {
+                console.warn(`[AutoPublisher] YouTube upload error for ${job._id}:`, error instanceof Error ? error.message : error);
+              }
             }
           }
         })();
@@ -2066,16 +2072,6 @@ app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest
   res.json(Array.from(set));
 });
 
-app.get("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const wsId = req.workspaceId;
-  const cookie = getInstagramCookie(wsId);
-  const db = readDb();
-  res.json({
-    hasSession: Boolean(cookie && cookie.includes("sessionid")),
-    hasWorkspaceSession: Boolean(wsId && db.automation_settings.some((s) => s.workspaceId === wsId && Boolean((s as unknown as Record<string, unknown>).instagramCookie))),
-  });
-});
-
 app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
@@ -2086,15 +2082,14 @@ app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res
     if (typeof cookie === "string" && cookie.trim()) {
       fullCookie = cookie.trim();
     } else if (sessionId) {
-      const cleanSessionId = String(sessionId).trim().replace(/^sessionid=/, "");
-      const parts: string[] = [`sessionid=${cleanSessionId}`];
+      const parts: string[] = [`sessionid=${sessionId}`];
       if (csrfToken) parts.push(`csrftoken=${csrfToken}`);
       if (dsUserId) parts.push(`ds_user_id=${dsUserId}`);
       fullCookie = parts.join("; ") + ";";
     }
 
     if (!fullCookie) {
-      res.status(400).json({ error: "Missing Instagram session cookie or sessionId." });
+      res.status(400).json({ error: "Missing Instagram session cookie." });
       return;
     }
 
@@ -2105,11 +2100,30 @@ app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res
   }
 });
 
+app.get("/api/instagram/resolve-direct", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const shortcode = String(req.query.shortcode || "").trim();
+    if (!shortcode) {
+      res.status(400).json({ error: "Missing shortcode parameter" });
+      return;
+    }
+    const cookie = getInstagramCookie(req.workspaceId);
+    const resolved = await resolveReelFromEmbed(shortcode, cookie);
+    if (resolved?.url && (resolved.url.includes(".mp4") || resolved.url.includes("scontent") || resolved.url.includes("fbcdn"))) {
+      res.json({ directMp4Url: resolved.url, caption: resolved.caption, thumbnail: resolved.thumbnail });
+    } else {
+      res.status(404).json({ error: "Could not resolve direct MP4 video stream." });
+    }
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Error resolving direct URL" });
+  }
+});
+
 app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
     const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
-    const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos } = req.body ?? {};
+    const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates } = req.body ?? {};
 
     if (!channelKey) {
       res.status(400).json({ error: "Select a target YouTube channel for scheduling." });
@@ -2127,6 +2141,7 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
       startDate: typeof startDate === "string" ? startDate : undefined,
       timeIst: typeof timeIst === "string" ? timeIst : undefined,
       maxVideos: Math.min(100, Math.max(1, Number(maxVideos) || 50)),
+      allowDuplicates: Boolean(allowDuplicates),
     });
 
     res.status(201).json(result);

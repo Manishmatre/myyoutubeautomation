@@ -294,7 +294,6 @@ export const App: React.FC = () => {
   const [libraryFilter, setLibraryFilter] = useState<"all" | "scheduled" | "published" | "draft">("all");
   const [librarySearch, setLibrarySearch] = useState<string>("");
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
-  const [videoLoadError, setVideoLoadError] = useState<boolean>(false);
   const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
 
   // Instagram Auto-Import state
@@ -303,9 +302,7 @@ export const App: React.FC = () => {
   const [instaImportCount, setInstaImportCount] = useState<number>(6);
   const [instaImportBusy, setInstaImportBusy] = useState<boolean>(false);
   const [instaImportStatus, setInstaImportStatus] = useState<string | null>(null);
-  const [instaSessionId, setInstaSessionId] = useState<string>("");
-  const [instaSessionActive, setInstaSessionActive] = useState<boolean | null>(null);
-  const [showSessionConfig, setShowSessionConfig] = useState<boolean>(false);
+  const [allowReimportDuplicates, setAllowReimportDuplicates] = useState<boolean>(false);
   const [socialAccountIds, setSocialAccountIds] = useState<string[]>([]);
   const [socialVideoId, setSocialVideoId] = useState("");
   const [socialTitle, setSocialTitle] = useState("");
@@ -433,10 +430,6 @@ export const App: React.FC = () => {
     if (!res.ok) return;
     const data = (await res.json()) as StudioState;
     setState(data);
-    fetch("/api/instagram/session", { credentials: "include" })
-      .then((r) => r.json())
-      .then((d: { hasSession?: boolean }) => setInstaSessionActive(Boolean(d?.hasSession)))
-      .catch(() => {});
     const linkedChannels = data.channels.filter((channel) => channel.connected && channel.hasToken);
     if (linkedChannels.length > 0 && !linkedChannels.some((c) => c.channelKey === channelKey)) {
       setChannelKey(linkedChannels[0].channelKey);
@@ -772,8 +765,7 @@ export const App: React.FC = () => {
 
   async function handleInstagramImport(e: React.FormEvent) {
     e.preventDefault();
-    const rawInput = instaHandleOrUrl.trim();
-    if (!rawInput) {
+    if (!instaHandleOrUrl.trim()) {
       setErrorBanner("Enter an Instagram username (e.g. @username) or paste Instagram Reel URLs.");
       return;
     }
@@ -785,6 +777,7 @@ export const App: React.FC = () => {
     setInstaImportStatus("Connecting to Instagram and downloading videos server-to-server...");
     setErrorBanner(null);
     try {
+      const rawInput = instaHandleOrUrl.trim();
       const extractedUrls = rawInput.match(/https?:\/\/[^\s"',;]+/g);
       const isUrlList = Boolean(extractedUrls && extractedUrls.length > 0);
       const cleanHandle = isUrlList
@@ -805,6 +798,7 @@ export const App: React.FC = () => {
           startDate: autoUploadStartDate,
           timeIst: autoUploadTime,
           maxVideos: instaImportCount,
+          allowDuplicates: allowReimportDuplicates,
         }),
       });
 
@@ -820,34 +814,6 @@ export const App: React.FC = () => {
       setErrorBanner(err instanceof Error ? err.message : "Instagram import failed.");
     } finally {
       setInstaImportBusy(false);
-    }
-  }
-
-  async function handleSaveInstagramSession(e: React.FormEvent) {
-    e.preventDefault();
-    if (!instaSessionId.trim()) return;
-    setBusyMsg("Saving Instagram session cookie to Studio...");
-    setErrorBanner(null);
-    try {
-      const res = await fetch("/api/instagram/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ sessionId: instaSessionId.trim() }),
-      });
-      const data = (await res.json()) as { success?: boolean; error?: string; message?: string };
-      if (!res.ok || !data.success) {
-        setErrorBanner(data.error || "Failed to save Instagram session.");
-      } else {
-        setInstaSessionActive(true);
-        setInstaSessionId("");
-        setShowSessionConfig(false);
-        setInstaImportStatus("✅ Instagram session saved successfully! You can now import any @handle without restrictions.");
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Error saving Instagram session.");
-    } finally {
-      setBusyMsg(null);
     }
   }
 
@@ -1787,6 +1753,23 @@ export const App: React.FC = () => {
                               <span className="pill green yt-studio-visibility-badge">
                                 <Eye size={12} /> Public
                               </span>
+                            ) : job?.lastError?.includes("uploadLimitExceeded") || job?.lastError?.includes("daily upload limit") ? (
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                <span className="pill amber yt-studio-visibility-badge" title={job?.lastError}>
+                                  <Clock size={12} /> YouTube Limit Paused
+                                </span>
+                                <span style={{ fontSize: 10.5, color: "#f59e0b" }}>
+                                  Auto-resumes when quota resets
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn-mini secondary"
+                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer" }}
+                                  onClick={() => void handlePublishJobNow(job._id)}
+                                >
+                                  🚀 Force Publish
+                                </button>
+                              </div>
                             ) : job?.status === "failed" ? (
                               <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                                 <span className="pill red yt-studio-visibility-badge" title={job?.lastError || "Upload failed"}>
@@ -1809,8 +1792,11 @@ export const App: React.FC = () => {
                               </div>
                             ) : isScheduled ? (
                               <div>
-                                <span className="pill purple yt-studio-visibility-badge">
-                                  <Lock size={12} /> Scheduled
+                                <span
+                                  className={`pill ${job?.youtubeVideoId ? "purple" : "cyan"} yt-studio-visibility-badge`}
+                                  title={job?.youtubeVideoId ? "Uploaded to YouTube & set to private/scheduled release" : "Stored in Studio waiting queue. Drips to YouTube 1 hour before release time."}
+                                >
+                                  <Lock size={12} /> {job?.youtubeVideoId ? "Scheduled on YouTube" : "Queued in Studio (JIT)"}
                                 </span>
                                 <div className="yt-studio-schedule-time">
                                   <Clock size={11} />
@@ -1823,6 +1809,11 @@ export const App: React.FC = () => {
                                     hour12: true,
                                   })} IST
                                 </div>
+                                {!job?.youtubeVideoId ? (
+                                  <span style={{ fontSize: 10, color: "#94a3b8", display: "block", marginTop: 2 }}>
+                                    Uploads 1h prior
+                                  </span>
+                                ) : null}
                               </div>
                             ) : isUploading ? (
                               <span className="pill cyan yt-studio-visibility-badge">
@@ -1959,6 +1950,8 @@ export const App: React.FC = () => {
                 const totalSceneSec = p.scenes.reduce((acc, s) => acc + s.durationSec, 0) || 1;
                 const isMenuOpen = openMenuProjectId === p._id;
                 const showScript = expandedScriptProjectId === p._id;
+                const job = state.jobs.find((j) => j.projectId === p._id);
+                const isScheduled = Boolean(p.seo.publishAtIso || job?.publishAt);
 
                 return (
                   <div key={p._id} className="card">
@@ -1981,7 +1974,13 @@ export const App: React.FC = () => {
 
                       <span
                         className={
-                          p.status === "published" || video
+                          p.status === "published"
+                            ? "pill green"
+                            : job?.youtubeVideoId
+                            ? "pill purple"
+                            : isScheduled
+                            ? "pill cyan"
+                            : video
                             ? "pill green"
                             : "pill slate"
                         }
@@ -1993,7 +1992,17 @@ export const App: React.FC = () => {
                               : "status-dot"
                           }
                         />
-                        <span>{video ? (p.status === "published" ? "Published" : "Rendered") : "Draft"}</span>
+                        <span>
+                          {p.status === "published"
+                            ? "Published"
+                            : job?.youtubeVideoId
+                            ? "Scheduled on YouTube"
+                            : isScheduled
+                            ? "Queued in Studio (JIT)"
+                            : video
+                            ? "Rendered"
+                            : "Draft"}
+                        </span>
                       </span>
                     </div>
 
@@ -2368,78 +2377,20 @@ export const App: React.FC = () => {
                 </div>
 
                 <div>
-                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                    <label className="muted" htmlFor="insta-handle" style={{ fontWeight: 600 }}>
-                      Instagram Handle or Video URLs (Paste @handle or Reel links)
-                    </label>
-                    <button
-                      type="button"
-                      className="btn-mini secondary"
-                      style={{ fontSize: 11, padding: "3px 8px" }}
-                      onClick={() => setShowSessionConfig((prev) => !prev)}
-                    >
-                      ⚙️ {showSessionConfig ? "Hide Session Settings" : "Instagram Session / Cookie Settings"}
-                    </button>
-                  </div>
+                  <label className="muted" htmlFor="insta-handle">
+                    Instagram Handle or Video URLs (one URL per line)
+                  </label>
                   <textarea
                     id="insta-handle"
                     rows={3}
-                    placeholder="e.g. @shotbyjeett OR paste one or multiple Reel links (https://www.instagram.com/reel/C8xxx/) separated by commas or newlines"
+                    placeholder="e.g. @your_insta_name or https://www.instagram.com/reel/C8xxx/"
                     value={instaHandleOrUrl}
                     onChange={(e) => setInstaHandleOrUrl(e.target.value)}
                     required
                   />
-
-                  {/* Helper row with direct links and extension helper */}
-                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-                    <span className="muted" style={{ fontSize: 11 }}>
-                      Paste direct Reel URLs for 100% guaranteed server-to-server download with zero login needed.
-                    </span>
-                    {instaHandleOrUrl.trim() && !instaHandleOrUrl.includes("http") ? (
-                      <a
-                        href={`https://www.instagram.com/${instaHandleOrUrl.replace(/^@/, "").trim()}/reels/`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-mini secondary"
-                        style={{ fontSize: 11, textDecoration: "none", color: "#c4b5fd" }}
-                      >
-                        🌐 Open @{instaHandleOrUrl.replace(/^@/, "").trim()} in Instagram ↗
-                      </a>
-                    ) : null}
-                  </div>
-
-                  {/* Expandable Session Settings */}
-                  {showSessionConfig ? (
-                    <div style={{ marginTop: 10, padding: 12, background: "#11162d", borderRadius: 8, border: "1px solid rgba(167, 139, 250, 0.25)" }}>
-                      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                        <strong style={{ fontSize: 13, color: "#e2e8f0" }}>🔑 Instagram Server Session (For @handle scraping)</strong>
-                        <span className={`pill ${instaSessionActive ? "green" : "slate"}`} style={{ fontSize: 11 }}>
-                          {instaSessionActive ? "🟢 Server Session Active" : "⚪ Unauthenticated"}
-                        </span>
-                      </div>
-                      <p className="muted" style={{ fontSize: 11.5, margin: "4px 0 8px 0" }}>
-                        Meta restricts public profile scraping from cloud server IPs. Saving your Instagram <code style={{ color: "#a78bfa" }}>sessionid</code> cookie lets the Studio server directly download all reels from any <code style={{ color: "#a78bfa" }}>@handle</code>!
-                      </p>
-                      <div className="row" style={{ gap: 8 }}>
-                        <input
-                          type="text"
-                          placeholder="Paste sessionid cookie value (e.g. 6842189...)"
-                          value={instaSessionId}
-                          onChange={(e) => setInstaSessionId(e.target.value)}
-                          style={{ flex: 1, padding: "6px 10px", fontSize: 12, background: "#1a203c", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 6, color: "#fff" }}
-                        />
-                        <button
-                          type="button"
-                          className="btn sm"
-                          style={{ fontSize: 12, padding: "6px 12px" }}
-                          disabled={!instaSessionId.trim() || busyMsg !== null}
-                          onClick={(e) => void handleSaveInstagramSession(e)}
-                        >
-                          💾 Save Session
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Tip: You can also use our Chrome Extension on any Instagram page or video downloader website to trigger 1-click import!
+                  </span>
                 </div>
 
                 <div className="auto-stagger-controls">
@@ -2473,6 +2424,16 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", margin: "6px 0 10px 0", color: "#e2e8f0" }}>
+                  <input
+                    type="checkbox"
+                    checked={allowReimportDuplicates}
+                    onChange={(e) => setAllowReimportDuplicates(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: "#a78bfa", cursor: "pointer" }}
+                  />
+                  <span>Allow re-importing already scheduled videos (ignores duplicate filter)</span>
+                </label>
 
                 {instaImportStatus ? (
                   <div className="card" style={{ background: "rgba(167, 139, 250, 0.12)", border: "1px solid rgba(167, 139, 250, 0.3)" }}>
@@ -2986,11 +2947,11 @@ export const App: React.FC = () => {
 
 
         {previewVideoUrl ? (
-          <div className="video-modal-backdrop" onClick={() => { setPreviewVideoUrl(null); setVideoLoadError(false); }}>
+          <div className="video-modal-backdrop" onClick={() => setPreviewVideoUrl(null)}>
             <div className="video-modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="row" style={{ justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid rgba(167, 139, 250, 0.2)" }}>
                 <strong style={{ fontSize: 14 }}>Video Preview Player</strong>
-                <button className="icon-btn" type="button" onClick={() => { setPreviewVideoUrl(null); setVideoLoadError(false); }}>
+                <button className="icon-btn" type="button" onClick={() => setPreviewVideoUrl(null)}>
                   <X size={18} />
                 </button>
               </div>
@@ -3002,17 +2963,7 @@ export const App: React.FC = () => {
                 playsInline
                 preload="metadata"
                 style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
-                onError={() => setVideoLoadError(true)}
-                onLoadedData={() => setVideoLoadError(false)}
               />
-              {videoLoadError ? (
-                <div style={{ padding: "12px 18px", background: "rgba(239, 68, 68, 0.15)", borderTop: "1px solid rgba(239, 68, 68, 0.4)", color: "#fca5a5", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <span>⚠️ Browser could not decode or play this video directly. File may still be normalizing or encoded in an alternate profile.</span>
-                  <a href={previewVideoUrl} target="_blank" rel="noreferrer" download className="btn sm secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                    📥 Download MP4
-                  </a>
-                </div>
-              ) : null}
               <div className="row" style={{ justifyContent: "space-between", padding: "8px 16px", background: "#0e1124", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 12 }}>
                 <a href={previewVideoUrl} target="_blank" rel="noreferrer" download style={{ color: "#a78bfa", textDecoration: "underline" }}>
                   Direct MP4 Link / Download

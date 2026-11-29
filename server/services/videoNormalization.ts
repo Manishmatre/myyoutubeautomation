@@ -143,7 +143,7 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
         "-preset",
         "fast",
         "-crf",
-        "22",
+        "18", // Maximum visual fidelity / virtually lossless
         "-map",
         "0:v:0",
         "-map",

@@ -29,6 +29,7 @@ export interface InstagramImportInput {
   readonly startDate?: string;
   readonly timeIst?: string;
   readonly maxVideos?: number;
+  readonly allowDuplicates?: boolean;
 }
 
 export interface InstagramImportResult {
@@ -192,62 +193,101 @@ async function downloadFileWithRetry(url: string, destination: string, maxAttemp
 }
 
 /**
- * Resolves video media and caption directly from Instagram's public embed endpoint.
+ * Resolves video media and caption directly from Instagram's public embed or JSON endpoint.
  * Works even when cloud servers are blocked from the standard API.
  */
-async function resolveReelFromEmbed(shortcode: string): Promise<InstagramImportItem | null> {
+export async function resolveReelFromEmbed(shortcode: string, cookie?: string): Promise<InstagramImportItem | null> {
+  // 1. Try public embed endpoint
   try {
     const embedUrl = `https://www.instagram.com/p/${encodeURIComponent(shortcode)}/embed/captioned/`;
-    const res = await fetch(embedUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
+    const headers: Record<string, string> = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    };
+    if (cookie) headers["Cookie"] = cookie;
 
-    if (!res.ok) return null;
-    const html = await res.text();
+    const res = await fetch(embedUrl, { headers });
 
-    // Extract video URL (handles unicode escaped forward slashes & ampersands)
-    let videoUrl: string | null = null;
-    const vMatch = html.match(/"video_url":"([^"]+)"/) || html.match(/<video[^>]+src="([^"]+)"/);
-    if (vMatch && vMatch[1]) {
-      videoUrl = vMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
-    }
+    if (res.ok) {
+      const html = await res.text();
 
-    // Extract poster / thumbnail
-    let thumbnail: string | undefined;
-    const tMatch = html.match(/"display_url":"([^"]+)"/) || html.match(/<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"/);
-    if (tMatch && tMatch[1]) {
-      thumbnail = tMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
-    }
+      // Extract video URL (handles unicode escaped forward slashes & ampersands)
+      let videoUrl: string | null = null;
+      const vMatch = html.match(/"video_url":"([^"]+)"/) || html.match(/<video[^>]+src="([^"]+)"/);
+      if (vMatch && vMatch[1]) {
+        videoUrl = vMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+      }
 
-    // Extract caption text
-    let caption: string | undefined;
-    const cMatch = html.match(/class="Caption"[^>]*>([\s\S]*?)<\/div>/i) || html.match(/"caption":"([^"]+)"/);
-    if (cMatch && cMatch[1]) {
-      caption = cMatch[1]
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\\n/g, "\n")
-        .replace(/&amp;/g, "&")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .trim();
-    }
+      // Extract poster / thumbnail
+      let thumbnail: string | undefined;
+      const tMatch = html.match(/"display_url":"([^"]+)"/) || html.match(/<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"/);
+      if (tMatch && tMatch[1]) {
+        thumbnail = tMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+      }
 
-    if (videoUrl) {
-      return {
-        url: videoUrl,
-        caption: caption || `Instagram Reel #${shortcode}`,
-        thumbnail,
-        shortcode,
-        postUrl: `https://www.instagram.com/reel/${shortcode}/`,
-      };
+      // Extract caption text
+      let caption: string | undefined;
+      const cMatch = html.match(/class="Caption"[^>]*>([\s\S]*?)<\/div>/i) || html.match(/"caption":"([^"]+)"/);
+      if (cMatch && cMatch[1]) {
+        caption = cMatch[1]
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\\n/g, "\n")
+          .replace(/&amp;/g, "&")
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .trim();
+      }
+
+      if (videoUrl) {
+        return {
+          url: videoUrl,
+          caption: caption || `Instagram Reel #${shortcode}`,
+          thumbnail,
+          shortcode,
+          postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+        };
+      }
     }
   } catch (err) {
-    console.warn(`[Instagram] Embed resolve error for ${shortcode}:`, err instanceof Error ? err.message : err);
+    console.warn(`[Instagram] Embed resolve notice for ${shortcode}:`, err instanceof Error ? err.message : err);
   }
+
+  // 2. Fallback: Query ?__a=1&__d=dis with cookie
+  if (cookie) {
+    try {
+      const jsonUrl = `https://www.instagram.com/reel/${encodeURIComponent(shortcode)}/?__a=1&__d=dis`;
+      const res = await fetch(jsonUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "X-IG-App-ID": "936619743392459",
+          "X-Requested-With": "XMLHttpRequest",
+          Cookie: cookie,
+        },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as Record<string, unknown>;
+        const media = (data?.graphql as Record<string, unknown>)?.shortcode_media as Record<string, unknown> ||
+          ((data?.items as Record<string, unknown>[])?.[0]);
+        const videoUrl = (media?.video_url as string) || ((media?.video_versions as Record<string, unknown>[])?.[0]?.url as string);
+        const displayUrl = (media?.display_url as string);
+        const caption = ((media?.edge_media_to_caption as Record<string, unknown>)?.edges as Array<{ node: { text: string } }>)?.[0]?.node?.text;
+        if (videoUrl) {
+          return {
+            url: videoUrl,
+            caption: caption || `Instagram Reel #${shortcode}`,
+            thumbnail: displayUrl,
+            shortcode,
+            postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+          };
+        }
+      }
+    } catch {
+      // Ignore fallback error
+    }
+  }
+
   return null;
 }
 
@@ -505,6 +545,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     startDate,
     timeIst = "18:00",
     maxVideos = 50,
+    allowDuplicates = false,
   } = input;
 
   const db = readDb();
@@ -570,7 +611,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
       (candShortcode && importedSet.has(candShortcode)) ||
       importedSet.has(candUrl);
 
-    if (isDuplicate) {
+    if (isDuplicate && !allowDuplicates) {
       skippedCount++;
     } else {
       unimportedCandidates.push(cand);
@@ -579,11 +620,11 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
   if (unimportedCandidates.length === 0) {
     return {
-      success: true,
+      success: false,
       importedCount: 0,
       skippedCount,
       projects: [],
-      error: `All ${skippedCount} videos from this profile have already been imported and scheduled! No duplicates added.`,
+      error: `All ${skippedCount} videos from this source were already imported in your Studio! To schedule them again, check "Allow Re-importing Existing Videos".`,
     };
   }
 
@@ -608,10 +649,12 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     let downloadUrl = item.url;
     let itemCaption = item.caption;
     let itemThumbnail = item.thumbnail;
+    const effectiveShortcode = item.shortcode || extractShortcode(downloadUrl) || extractShortcode(item.postUrl || "");
 
     // If candidate URL is a reel link rather than direct video stream, resolve via embed first
-    if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && item.shortcode) {
-      const resolved = await resolveReelFromEmbed(item.shortcode);
+    if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && !downloadUrl.includes("fbcdn") && effectiveShortcode) {
+      const cookie = getInstagramCookie(workspaceId);
+      const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
       if (resolved?.url) {
         downloadUrl = resolved.url;
         if (resolved.caption) itemCaption = resolved.caption;
@@ -814,13 +857,19 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     });
   });
 
-  // Background YouTube upload
+  // Just-In-Time Background YouTube upload:
+  // Only upload jobs scheduled within the next 60 minutes (or due now).
+  // Future videos wait safely in the Studio Waiting List and drip to YouTube 1h before release!
   void (async () => {
+    const now = Date.now();
     for (const job of createdJobs) {
-      try {
-        await processPublishingJob(job._id, workspaceId);
-      } catch (err) {
-        console.warn(`[Instagram] YouTube background schedule failed for job ${job._id}:`, err instanceof Error ? err.message : err);
+      const jobTime = Date.parse(job.publishAt);
+      if (Number.isFinite(jobTime) && jobTime <= now + 60 * 60_000) {
+        try {
+          await processPublishingJob(job._id, workspaceId);
+        } catch (err) {
+          console.warn(`[Instagram] Initial YouTube upload notice for job ${job._id}:`, err instanceof Error ? err.message : err);
+        }
       }
     }
   })();

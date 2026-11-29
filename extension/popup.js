@@ -539,6 +539,57 @@ selectAllCheckbox.addEventListener("change", (e) => {
   renderVideoList();
 });
 
+async function resolveDirectVideoDownloadUrl(vid) {
+  if (!vid || !vid.url) return null;
+  // If it is already a direct CDN MP4 stream
+  if (vid.url.includes(".mp4") || vid.url.includes("cdninstagram.com") || vid.url.includes("fbcdn.net")) {
+    return vid.url;
+  }
+
+  const shortcode = vid.shortcode || vid.url.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
+  if (!shortcode) return null;
+
+  // 1. In browser, try ?__a=1&__d=dis with active session
+  try {
+    const res = await fetch(`https://www.instagram.com/p/${shortcode}/?__a=1&__d=dis`, {
+      credentials: "include",
+      headers: { "X-IG-App-ID": "936619743392459", "X-Requested-With": "XMLHttpRequest" },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const media = data?.graphql?.shortcode_media || data?.items?.[0];
+      const direct = media?.video_url || media?.video_versions?.[0]?.url;
+      if (direct && (direct.includes(".mp4") || direct.includes("cdninstagram") || direct.includes("fbcdn"))) {
+        return direct;
+      }
+    }
+  } catch {}
+
+  // 2. In browser, try public embed
+  try {
+    const res = await fetch(`https://www.instagram.com/p/${shortcode}/embed/captioned/`, { credentials: "include" });
+    if (res.ok) {
+      const html = await res.text();
+      const vMatch = html.match(/"video_url":"([^"]+)"/) || html.match(/<video[^>]+src="([^"]+)"/);
+      if (vMatch && vMatch[1]) {
+        return vMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+      }
+    }
+  } catch {}
+
+  // 3. Fallback to Studio server direct URL resolver
+  try {
+    const serverUrl = (serverUrlInput?.value?.trim() || "https://myyoutube.arionextech.in").replace(/\/+$/, "");
+    const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`);
+    if (sRes.ok) {
+      const d = await sRes.json();
+      if (d?.directMp4Url) return d.directMp4Url;
+    }
+  } catch {}
+
+  return null;
+}
+
 // ---------------- 5. BULK ACTIONS ----------------
 // A. Download Selected to PC
 bulkDownloadBtn.addEventListener("click", async () => {
@@ -549,13 +600,25 @@ bulkDownloadBtn.addEventListener("click", async () => {
   showResult(`Starting bulk download of ${selected.length} video(s) to PC...`, "loading");
 
   let successCount = 0;
+  let skippedCount = 0;
+
   for (let i = 0; i < selected.length; i++) {
     const vid = selected[i];
     try {
+      showResult(`Resolving video stream ${i + 1} of ${selected.length}...`, "loading");
+      const directUrl = await resolveDirectVideoDownloadUrl(vid);
+
+      if (!directUrl || (!directUrl.includes(".mp4") && !directUrl.includes("cdninstagram") && !directUrl.includes("fbcdn"))) {
+        console.warn(`[Bulk Download] Skipping ${vid.url} - could not resolve direct MP4 video stream (prevented downloading HTML page).`);
+        skippedCount++;
+        continue;
+      }
+
       const sanitized = (vid.title || "video").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
-      const filename = `ViralMotion_${sanitized}_${i + 1}.mp4`;
+      const filename = `ViralMotion_${sanitized}_${Date.now()}_${i + 1}.mp4`;
+
       await chrome.downloads.download({
-        url: vid.url,
+        url: directUrl,
         filename: `ViralMotion_Videos/${filename}`,
         saveAs: false,
       });
@@ -565,7 +628,11 @@ bulkDownloadBtn.addEventListener("click", async () => {
     }
   }
 
-  showResult(`📥 Downloaded ${successCount} of ${selected.length} video(s) to Downloads/ViralMotion_Videos folder!`, "success");
+  if (successCount > 0) {
+    showResult(`📥 Downloaded ${successCount} MP4 video(s) to Downloads/ViralMotion_Videos!${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
+  } else {
+    showResult(`⚠️ Could not resolve direct MP4 video stream for ${selected.length} video(s). Prevented downloading HTML web pages. Use "Bulk Auto-Schedule to Studio" for 100% server-side download!`, "error");
+  }
   bulkDownloadBtn.disabled = false;
 });
 
