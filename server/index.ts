@@ -63,7 +63,7 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
-import { getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos } from "./services/instagramService";
+import { getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, saveInstagramCookie } from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1867,6 +1867,34 @@ app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest
   const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
   const set = getImportedUrlsSet(wsId);
   res.json(Array.from(set));
+});
+
+app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const db = readDb();
+    const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
+    const { cookie, sessionId, csrfToken, dsUserId } = req.body ?? {};
+
+    let fullCookie = "";
+    if (typeof cookie === "string" && cookie.trim()) {
+      fullCookie = cookie.trim();
+    } else if (sessionId) {
+      const parts: string[] = [`sessionid=${sessionId}`];
+      if (csrfToken) parts.push(`csrftoken=${csrfToken}`);
+      if (dsUserId) parts.push(`ds_user_id=${dsUserId}`);
+      fullCookie = parts.join("; ") + ";";
+    }
+
+    if (!fullCookie) {
+      res.status(400).json({ error: "Missing Instagram session cookie." });
+      return;
+    }
+
+    saveInstagramCookie(wsId, fullCookie);
+    res.json({ success: true, message: "Instagram session synced successfully." });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "Failed to save Instagram session." });
+  }
 });
 
 app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {

@@ -73,6 +73,11 @@ function downloadFileToDisk(url: string, destination: string): Promise<number> {
           reject(new Error(`Failed to download video stream, HTTP status: ${res.statusCode}`));
           return;
         }
+        const contentType = String(res.headers["content-type"] || "");
+        if (contentType.includes("text/html")) {
+          reject(new Error("URL returned an HTML webpage instead of a direct MP4 video stream."));
+          return;
+        }
         const fileStream = fs.createWriteStream(destination);
         res.pipe(fileStream);
         fileStream.on("finish", () => {
@@ -163,26 +168,60 @@ async function resolveReelFromEmbed(shortcode: string): Promise<InstagramImportI
   return null;
 }
 
+export function getInstagramCookie(workspaceId?: string): string {
+  if (process.env.INSTAGRAM_SESSION_ID) {
+    return `sessionid=${process.env.INSTAGRAM_SESSION_ID};`;
+  }
+  if (process.env.INSTAGRAM_COOKIE) {
+    return process.env.INSTAGRAM_COOKIE;
+  }
+  if (workspaceId) {
+    const db = readDb();
+    const setting = db.automation_settings.find((s) => s.workspaceId === workspaceId);
+    return ((setting as Record<string, unknown>)?.instagramCookie as string) || "";
+  }
+  return "";
+}
+
+export function saveInstagramCookie(workspaceId: string, cookie: string): void {
+  updateDb((draft) => {
+    const idx = draft.automation_settings.findIndex((s) => s.workspaceId === workspaceId);
+    if (idx >= 0) {
+      draft.automation_settings[idx] = {
+        ...draft.automation_settings[idx],
+        instagramCookie: cookie,
+        instagramCookieUpdatedAt: new Date().toISOString(),
+      };
+    }
+  });
+}
+
 /**
  * Resolves Instagram Reels for a given handle or URLs.
  */
-export async function resolveInstagramReels(handle: string, maxCount = 20): Promise<InstagramImportItem[]> {
+export async function resolveInstagramReels(handle: string, maxCount = 50, workspaceId?: string): Promise<InstagramImportItem[]> {
   const username = cleanHandle(handle);
   if (!username) return [];
 
   const items: InstagramImportItem[] = [];
+  const cookie = getInstagramCookie(workspaceId);
 
-  // Attempt 1: Instagram public web profile info API
+  // Attempt 1: Instagram web profile info API (works when session cookie is synced)
   try {
     const profileUrl = `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`;
-    const res = await fetch(profileUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "X-IG-App-ID": "936619743392459",
-        Accept: "*/*",
-      },
-    });
+    const headers: Record<string, string> = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "X-IG-App-ID": "936619743392459",
+      "X-Requested-With": "XMLHttpRequest",
+      Referer: `https://www.instagram.com/${username}/`,
+      Accept: "*/*",
+    };
+    if (cookie) {
+      headers["Cookie"] = cookie;
+    }
+
+    const res = await fetch(profileUrl, { headers });
 
     if (res.ok) {
       const data = (await res.json()) as {
@@ -221,7 +260,6 @@ export async function resolveInstagramReels(handle: string, maxCount = 20): Prom
             handle: username,
           });
         } else if (shortcode) {
-          // If video_url is omitted, resolve via public embed
           const resolved = await resolveReelFromEmbed(shortcode);
           if (resolved) {
             items.push({ ...resolved, handle: username });
@@ -360,7 +398,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
 
   // If handle provided, resolve reels
   if (handle && handle.trim()) {
-    const fetched = await resolveInstagramReels(handle.trim(), maxVideos);
+    const fetched = await resolveInstagramReels(handle.trim(), maxVideos, workspaceId);
     for (const item of fetched) {
       if (!candidates.some((c) => c.url === item.url || (c.shortcode && c.shortcode === item.shortcode))) {
         candidates.push(item);

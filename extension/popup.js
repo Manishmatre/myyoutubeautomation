@@ -123,8 +123,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     console.debug("Error querying active tab:", err);
   }
 
-  // Connect to Studio Server
+  // Connect to Studio Server & sync Instagram session
   await fetchChannelsAndHistory();
+  void syncInstagramSession();
 });
 
 function switchTab(tabName) {
@@ -143,6 +144,35 @@ function switchTab(tabName) {
 }
 
 // ---------------- 2. STUDIO SERVER & CHANNELS & HISTORY ----------------
+async function syncInstagramSession() {
+  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+  try {
+    const cookies = await chrome.cookies.getAll({ domain: ".instagram.com" });
+    if (!cookies || cookies.length === 0) return;
+
+    const sessionCookie = cookies.find((c) => c.name === "sessionid");
+    const csrfCookie = cookies.find((c) => c.name === "csrftoken");
+    const userCookie = cookies.find((c) => c.name === "ds_user_id");
+
+    if (sessionCookie && sessionCookie.value) {
+      const fullCookie = `sessionid=${sessionCookie.value}; ${csrfCookie ? `csrftoken=${csrfCookie.value}; ` : ""}${userCookie ? `ds_user_id=${userCookie.value};` : ""}`;
+      await fetch(`${serverUrl}/api/instagram/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cookie: fullCookie,
+          sessionId: sessionCookie.value,
+          csrfToken: csrfCookie?.value,
+          dsUserId: userCookie?.value,
+        }),
+      });
+      console.log("[ViralMotion] Instagram session cookie synced to Studio.");
+    }
+  } catch (err) {
+    console.debug("[ViralMotion] Cookie sync notice:", err);
+  }
+}
+
 async function fetchChannelsAndHistory() {
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
   statusBadge.textContent = "Connecting...";
@@ -161,11 +191,13 @@ async function fetchChannelsAndHistory() {
       headers["Authorization"] = `Bearer ${sessionCookie.value}`;
     }
 
-    // 1. Fetch connected channels
-    const [chanRes, importedRes] = await Promise.all([
-      fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include" }),
-      fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers, credentials: "include" }).catch(() => null),
-    ]);
+    // 1. Fetch connected channels (try with auth headers, then fallback)
+    let chanRes = null;
+    try {
+      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers });
+    } catch {
+      chanRes = await fetch(`${serverUrl}/api/channels`);
+    }
 
     if (!chanRes.ok) {
       throw new Error(`Server returned HTTP ${chanRes.status}`);
@@ -174,15 +206,16 @@ async function fetchChannelsAndHistory() {
     const channels = await chanRes.json();
     const list = Array.isArray(channels) ? channels : [];
 
-    // Parse already-imported URLs set for deduplication
-    if (importedRes && importedRes.ok) {
-      try {
+    // Deduplication URLs
+    try {
+      const importedRes = await fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers });
+      if (importedRes && importedRes.ok) {
         const arr = await importedRes.json();
         if (Array.isArray(arr)) {
           importedUrlsSet = new Set(arr.map((u) => String(u).toLowerCase().trim()));
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
     if (list.length === 0) {
       statusBadge.textContent = "Online (No Channels)";
@@ -213,7 +246,7 @@ async function fetchChannelsAndHistory() {
     statusBadge.textContent = "Offline";
     statusBadge.className = "status-badge disconnected";
     channelSelect.innerHTML = `<option value="" disabled selected>Cannot reach Studio</option>`;
-    channelHint.innerHTML = `Error reaching ${serverUrl}. Click ⚙️ Settings above to verify URL.`;
+    channelHint.innerHTML = `Error reaching ${serverUrl}. Click ⚙️ Settings above to verify URL or reload extension.`;
     channelCountPill.textContent = "Offline";
   }
 }

@@ -2116,8 +2116,9 @@ export const App: React.FC = () => {
                       <option value={3}>3 latest videos</option>
                       <option value={6}>6 latest videos (recommended)</option>
                       <option value={10}>10 latest videos</option>
-                      <option value={15}>15 latest videos</option>
                       <option value={20}>20 latest videos</option>
+                      <option value={50}>50 latest videos</option>
+                      <option value={100}>100 latest videos (Max)</option>
                     </select>
                   </div>
                 </div>

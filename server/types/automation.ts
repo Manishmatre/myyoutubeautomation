@@ -340,6 +340,8 @@ export type AutomationSettingsDoc = {
   readonly defaultPrivacyStatus: PrivacyStatus;
   readonly enforcePrivateUntilVerified: boolean;
   readonly schedulerRunning: boolean;
+  readonly instagramCookie?: string;
+  readonly instagramCookieUpdatedAt?: string;
   readonly updatedAt: string;
 };
 

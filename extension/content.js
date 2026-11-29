@@ -6,7 +6,7 @@
   console.log("[ViralMotion v1.2] Content script initialized on:", window.location.href);
 
   // 1. Harvest all Instagram reels and web videos with full captions and metadata
-  function extractVideosFromPage() {
+  async function extractVideosFromPageAsync() {
     const found = [];
     const seenUrls = new Set();
     const seenShortcodes = new Set();
@@ -43,41 +43,45 @@
         ? handleMatch[1]
         : null;
 
-      // Scan all reel links / posts in grid
-      document.querySelectorAll("a[href*='/reel/'], a[href*='/p/']").forEach((link, idx) => {
-        const href = link.href;
-        const scMatch = href.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/);
-        const shortcode = scMatch ? scMatch[1] : null;
-        if (!shortcode || seenShortcodes.has(shortcode)) return;
-
-        // Try extracting poster or image from inside link
-        const img = link.querySelector("img");
-        const poster = img ? img.src : null;
-        const altCaption = img ? img.alt : "";
-
-        // Try extracting video element if rendered
-        const vid = link.querySelector("video") || link.closest("article")?.querySelector("video");
-        const videoSrc = vid ? (vid.src || vid.currentSrc) : null;
-
-        // Clean caption text
-        let caption = altCaption || "";
-        if (caption.startsWith("Photo by ") || caption.startsWith("Video by ")) {
-          const parts = caption.split(/ on .*: /);
-          if (parts[1]) caption = parts[1];
+      // 1. First, attempt in-page authenticated profile API call (bypasses all blocks since it runs in the real browser!)
+      if (currentHandle) {
+        try {
+          const profileRes = await fetch(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(currentHandle)}`, {
+            headers: {
+              "X-IG-App-ID": "936619743392459",
+              "X-Requested-With": "XMLHttpRequest",
+              "Accept": "*/*",
+            },
+            credentials: "include",
+          });
+          if (profileRes.ok) {
+            const profileData = await profileRes.json();
+            const edges = profileData?.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
+            for (const edge of edges) {
+              const node = edge?.node;
+              if (!node || !node.is_video) continue;
+              const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${currentHandle}`;
+              const shortcode = node.shortcode;
+              const videoUrl = node.video_url;
+              if (videoUrl) {
+                addVideo({
+                  url: videoUrl,
+                  title: caption ? caption.slice(0, 60) : `Reel (${shortcode})`,
+                  caption,
+                  thumbnail: node.display_url,
+                  shortcode,
+                  postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
+                  handle: currentHandle,
+                });
+              }
+            }
+          }
+        } catch (err) {
+          console.debug("[ViralMotion] In-page API notice:", err);
         }
+      }
 
-        addVideo({
-          url: videoSrc || href,
-          title: caption ? caption.slice(0, 60) : `Reel #${idx + 1} (${shortcode})`,
-          caption: caption || `Instagram Reel from @${currentHandle || "creator"}`,
-          thumbnail: poster,
-          shortcode,
-          postUrl: `https://www.instagram.com/reel/${shortcode}/`,
-          handle: currentHandle,
-        });
-      });
-
-      // Scan all active <video> tags on Instagram
+      // 2. Scan all active <video> tags on Instagram (direct CDN .mp4)
       document.querySelectorAll("video").forEach((vid, idx) => {
         const src = vid.src || vid.currentSrc;
         if (!src) return;
@@ -101,32 +105,61 @@
           handle: currentHandle,
         });
       });
+
+      // 3. Scan all reel links in grid
+      document.querySelectorAll("a[href*='/reel/'], a[href*='/p/']").forEach((link, idx) => {
+        const href = link.href;
+        const scMatch = href.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/);
+        const shortcode = scMatch ? scMatch[1] : null;
+        if (!shortcode || seenShortcodes.has(shortcode)) return;
+
+        const img = link.querySelector("img");
+        const poster = img ? img.src : null;
+        const altCaption = img ? img.alt : "";
+
+        const vid = link.querySelector("video") || link.closest("article")?.querySelector("video");
+        const videoSrc = vid ? (vid.src || vid.currentSrc) : null;
+
+        let caption = altCaption || "";
+        if (caption.startsWith("Photo by ") || caption.startsWith("Video by ")) {
+          const parts = caption.split(/ on .*: /);
+          if (parts[1]) caption = parts[1];
+        }
+
+        addVideo({
+          url: videoSrc || href,
+          title: caption ? caption.slice(0, 60) : `Reel #${idx + 1} (${shortcode})`,
+          caption: caption || `Instagram Reel from @${currentHandle || "creator"}`,
+          thumbnail: poster,
+          shortcode,
+          postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+          handle: currentHandle,
+        });
+      });
     }
 
-    // B. GENERAL WEB VIDEO SCANNER (<video>, .mp4 links, downloaders)
-    document.querySelectorAll("video").forEach((vid, index) => {
+    // B. GENERAL HTML5 <video> TAGS
+    document.querySelectorAll("video").forEach((vid, idx) => {
       const src = vid.src || vid.currentSrc;
-      const poster = vid.poster || null;
-      const dur = vid.duration && isFinite(vid.duration) ? `${Math.round(vid.duration)}s` : null;
-
       if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
         addVideo({
           url: src,
-          title: `Video Track #${index + 1}`,
-          caption: document.title,
-          thumbnail: poster,
-          duration: dur,
+          title: vid.getAttribute("title") || vid.getAttribute("aria-label") || document.title || `Video ${idx + 1}`,
+          thumbnail: vid.poster || null,
+          duration: vid.duration ? Math.round(vid.duration) : null,
+          caption: vid.getAttribute("title") || document.title,
         });
       }
 
+      // Check <source> tags inside <video>
       vid.querySelectorAll("source").forEach((source) => {
         if (source.src && !source.src.startsWith("blob:")) {
           addVideo({
             url: source.src,
-            title: `Source Track #${index + 1}`,
+            title: vid.getAttribute("title") || document.title,
+            thumbnail: vid.poster || null,
+            duration: vid.duration ? Math.round(vid.duration) : null,
             caption: document.title,
-            thumbnail: poster,
-            duration: dur,
           });
         }
       });
@@ -164,18 +197,20 @@
   // 2. Respond to extension requests
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     if (request.type === "SCAN_VIDEOS") {
-      const videos = extractVideosFromPage();
-      sendResponse({
-        success: true,
-        title: document.title,
-        url: window.location.href,
-        videos,
+      extractVideosFromPageAsync().then((videos) => {
+        sendResponse({
+          success: true,
+          title: document.title,
+          url: window.location.href,
+          videos,
+        });
       });
+      return true; // Keep message channel open for async response
     } else if (request.type === "SCROLL_AND_HARVEST") {
       // Auto-scroll to load more reels if available
       window.scrollBy({ top: 1200, behavior: "smooth" });
-      setTimeout(() => {
-        const videos = extractVideosFromPage();
+      setTimeout(async () => {
+        const videos = await extractVideosFromPageAsync();
         sendResponse({
           success: true,
           title: document.title,
@@ -208,25 +243,11 @@
   }
 
   function checkUrlAndInject() {
-    if (!window.location.hostname.includes("instagram.com")) return;
-    const isReelOrPost = window.location.pathname.startsWith("/reel/") || window.location.pathname.startsWith("/p/");
-    const existingBtn = document.getElementById("viralmotion-float-btn");
-
-    if (isReelOrPost) {
-      if (!existingBtn) createFloatingButton();
-    } else {
-      if (existingBtn) existingBtn.remove();
+    if (window.location.href.includes("instagram.com/reel/") || window.location.href.includes("instagram.com/p/")) {
+      createFloatingButton();
     }
   }
 
-  let lastUrl = location.href;
-  new MutationObserver(() => {
-    const currentUrl = location.href;
-    if (currentUrl !== lastUrl) {
-      lastUrl = currentUrl;
-      checkUrlAndInject();
-    }
-  }).observe(document, { subtree: true, childList: true });
-
   checkUrlAndInject();
+  setInterval(checkUrlAndInject, 2000);
 })();

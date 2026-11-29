@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ViralMotion — Video Auto-Scheduler & Web Downloader",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Auto-schedule Instagram reels to YouTube with 3h gap, or scan, select, and bulk download any webpage videos directly to PC or Studio.",
   "icons": {
     "16": "icon16.png",
