@@ -221,7 +221,7 @@ export const App: React.FC = () => {
     authenticated: false,
     oauthConfigured: true,
     stripeConfigured: false,
-    appDomain: "viralmotionstudio.toolio.tech",
+    appDomain: "myyoutube.arionextech.in",
     plans: [],
     creditPacks: [],
   });

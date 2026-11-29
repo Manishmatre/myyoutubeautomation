@@ -41,7 +41,7 @@ function createFounderWorkspace(nowIso: string, ownerUserId = "pending_owner"): 
     billingCustomerId: null,
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
-    customDomain: process.env.APP_DOMAIN || "viralmotionstudio.toolio.tech",
+    customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -212,7 +212,7 @@ export function provisionWorkspaceInDb(
     billingCustomerId: null,
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
-    customDomain: process.env.APP_DOMAIN || "viralmotionstudio.toolio.tech",
+    customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
     createdAt: nowIso,
     updatedAt: nowIso,
   };

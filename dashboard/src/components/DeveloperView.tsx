@@ -15,7 +15,7 @@ export const DeveloperView: React.FC<DeveloperViewProps> = ({
   const [data, setData] = useState<DeveloperOverview | null>(null);
   const [keyName, setKeyName] = useState("n8n / Production Cron");
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
-  const [webhookUrl, setWebhookUrl] = useState("https://viralmotionstudio.toolio.tech/webhook");
+  const [webhookUrl, setWebhookUrl] = useState(`https://${appDomain}/webhook`);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function loadDev() {

@@ -68,7 +68,7 @@ import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDo
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 5000);
-const APP_DOMAIN = process.env.APP_DOMAIN || "viralmotionstudio.toolio.tech";
+const APP_DOMAIN = process.env.APP_DOMAIN || "myyoutube.arionextech.in";
 const INCOMING_DIR = path.resolve(process.cwd(), "out", "incoming");
 const incomingVideoUpload = multer({
   dest: INCOMING_DIR,
