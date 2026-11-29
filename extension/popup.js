@@ -191,12 +191,18 @@ async function fetchChannelsAndHistory() {
       headers["Authorization"] = `Bearer ${sessionCookie.value}`;
     }
 
-    // 1. Fetch connected channels (try with auth headers & credentials, then fallback)
+    // 1. Fetch connected channels (try with auth headers & credentials, then fallback with retry)
     let chanRes = null;
     try {
       chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include" });
     } catch {
-      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
+      try {
+        chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
+      } catch {
+        // Retry once after 1000ms in case server was momentarily restarting
+        await new Promise((r) => setTimeout(r, 1000));
+        chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
+      }
     }
 
     if (!chanRes.ok) {
@@ -246,8 +252,11 @@ async function fetchChannelsAndHistory() {
     statusBadge.textContent = "Offline";
     statusBadge.className = "status-badge disconnected";
     channelSelect.innerHTML = `<option value="" disabled selected>Cannot reach Studio</option>`;
-    channelHint.innerHTML = `Error reaching ${serverUrl}. Click ⚙️ Settings above to verify URL or reload extension.`;
+    channelHint.innerHTML = `Error reaching ${serverUrl}. <button type="button" id="quickRetryBtn" style="background:#4f46e5;color:#fff;border:none;padding:1px 7px;border-radius:4px;cursor:pointer;font-size:11px;margin-left:4px;">Retry ⟳</button>`;
     channelCountPill.textContent = "Offline";
+    setTimeout(() => {
+      document.getElementById("quickRetryBtn")?.addEventListener("click", () => void fetchChannelsAndHistory());
+    }, 50);
   }
 }
 
@@ -540,54 +549,46 @@ selectAllCheckbox.addEventListener("change", (e) => {
 });
 
 async function resolveDirectVideoDownloadUrl(vid) {
-  if (!vid || !vid.url) return null;
-  // If it is already a direct CDN MP4 stream
-  if (vid.url.includes(".mp4") || vid.url.includes("cdninstagram.com") || vid.url.includes("fbcdn.net")) {
+  if (!vid) return null;
+  // 1. If it is already a direct CDN MP4 stream
+  if (vid.url && (vid.url.includes(".mp4") || vid.url.includes("cdninstagram.com") || vid.url.includes("fbcdn.net"))) {
     return vid.url;
   }
 
-  const shortcode = vid.shortcode || vid.url.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
-  if (!shortcode) return null;
+  const shortcode = vid.shortcode || vid.url?.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
+  const postUrl = vid.postUrl || (shortcode ? `https://www.instagram.com/reel/${shortcode}/` : vid.url);
 
-  // 1. In browser, try ?__a=1&__d=dis with active session
-  try {
-    const res = await fetch(`https://www.instagram.com/p/${shortcode}/?__a=1&__d=dis`, {
-      credentials: "include",
-      headers: { "X-IG-App-ID": "936619743392459", "X-Requested-With": "XMLHttpRequest" },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const media = data?.graphql?.shortcode_media || data?.items?.[0];
-      const direct = media?.video_url || media?.video_versions?.[0]?.url;
-      if (direct && (direct.includes(".mp4") || direct.includes("cdninstagram") || direct.includes("fbcdn"))) {
-        return direct;
+  // 2. Ask active tab in-page content script to resolve same-origin (inherits active user session)
+  if (activeTab?.id && shortcode) {
+    try {
+      const pageRes = await chrome.tabs.sendMessage(activeTab.id, {
+        type: "RESOLVE_REEL_MP4",
+        shortcode,
+        postUrl,
+      });
+      if (pageRes?.success && pageRes.directUrl) {
+        return pageRes.directUrl;
       }
+    } catch {
+      // Content script message failed or tab not active
     }
-  } catch {}
+  }
 
-  // 2. In browser, try public embed
-  try {
-    const res = await fetch(`https://www.instagram.com/p/${shortcode}/embed/captioned/`, { credentials: "include" });
-    if (res.ok) {
-      const html = await res.text();
-      const vMatch = html.match(/"video_url":"([^"]+)"/) || html.match(/<video[^>]+src="([^"]+)"/);
-      if (vMatch && vMatch[1]) {
-        return vMatch[1].replace(/\\u0026/g, "&").replace(/\\/g, "");
+  // 3. Try Studio server direct URL resolver
+  const serverUrl = (serverUrlInput?.value?.trim() || DEFAULT_SERVER_URL).replace(/\/+$/, "");
+  if (shortcode) {
+    try {
+      const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`);
+      if (sRes.ok) {
+        const d = await sRes.json();
+        if (d?.directMp4Url) return d.directMp4Url;
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
-  // 3. Fallback to Studio server direct URL resolver
-  try {
-    const serverUrl = (serverUrlInput?.value?.trim() || "https://myyoutube.arionextech.in").replace(/\/+$/, "");
-    const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`);
-    if (sRes.ok) {
-      const d = await sRes.json();
-      if (d?.directMp4Url) return d.directMp4Url;
-    }
-  } catch {}
-
-  return null;
+  // 4. Universal server stream proxy fallback (downloads, normalizes, and streams real MP4)
+  const sanitizedTitle = (vid.title || vid.caption || "video").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+  return `${serverUrl}/api/instagram/download-stream?url=${encodeURIComponent(postUrl || vid.url)}&title=${encodeURIComponent(sanitizedTitle)}`;
 }
 
 // ---------------- 5. BULK ACTIONS ----------------
@@ -605,11 +606,11 @@ bulkDownloadBtn.addEventListener("click", async () => {
   for (let i = 0; i < selected.length; i++) {
     const vid = selected[i];
     try {
-      showResult(`Resolving video stream ${i + 1} of ${selected.length}...`, "loading");
+      showResult(`Downloading video ${i + 1} of ${selected.length}...`, "loading");
       const directUrl = await resolveDirectVideoDownloadUrl(vid);
 
-      if (!directUrl || (!directUrl.includes(".mp4") && !directUrl.includes("cdninstagram") && !directUrl.includes("fbcdn"))) {
-        console.warn(`[Bulk Download] Skipping ${vid.url} - could not resolve direct MP4 video stream (prevented downloading HTML page).`);
+      if (!directUrl || (!directUrl.includes(".mp4") && !directUrl.includes("cdninstagram") && !directUrl.includes("fbcdn") && !directUrl.includes("/api/instagram/download-stream"))) {
+        console.warn(`[Bulk Download] Skipping ${vid.url} - could not resolve stream.`);
         skippedCount++;
         continue;
       }
@@ -629,9 +630,9 @@ bulkDownloadBtn.addEventListener("click", async () => {
   }
 
   if (successCount > 0) {
-    showResult(`📥 Downloaded ${successCount} MP4 video(s) to Downloads/ViralMotion_Videos!${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
+    showResult(`📥 Downloaded ${successCount} MP4 video(s) directly to your PC (Downloads/ViralMotion_Videos)!${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
   } else {
-    showResult(`⚠️ Could not resolve direct MP4 video stream for ${selected.length} video(s). Prevented downloading HTML web pages. Use "Bulk Auto-Schedule to Studio" for 100% server-side download!`, "error");
+    showResult(`⚠️ Could not resolve MP4 video stream for ${selected.length} video(s). Please try clicking "Bulk Auto-Schedule to Studio" to schedule directly!`, "error");
   }
   bulkDownloadBtn.disabled = false;
 });

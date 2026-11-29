@@ -63,7 +63,16 @@ import { startDailyAutomationRun, startDailyAutomationScheduler } from "./servic
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
 import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
-import { getInstagramCookie, getInstagramImportHistory, getImportedUrlsSet, importInstagramVideos, resolveReelFromEmbed, saveInstagramCookie } from "./services/instagramService";
+import {
+  downloadAnyVideoStream,
+  getInstagramCookie,
+  getInstagramImportHistory,
+  getImportedUrlsSet,
+  importInstagramVideos,
+  isValidMp4File,
+  resolveReelFromEmbed,
+  saveInstagramCookie,
+} from "./services/instagramService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1169,13 +1178,51 @@ app.delete("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest,
 });
 
 app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res) => {
-  const channelKey = String(req.query.channelKey ?? "channel_A");
-  const ownsChannel = readDb().youtube_channels.some(
-    (c) => c.workspaceId === req.workspaceId && c.channelKey === channelKey,
-  );
+  const db = readDb();
+  let channelKey = String(req.query.channelKey ?? "channel_A").trim();
+  const userChannels = db.youtube_channels.filter((c) => c.workspaceId === req.workspaceId);
+
+  if (!channelKey) {
+    channelKey = userChannels[0]?.channelKey || `channel_${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+  }
+
+  const ownsChannel = userChannels.some((c) => c.channelKey === channelKey);
   if (!ownsChannel) {
-    res.status(404).json({ error: "Channel slot not found in active workspace" });
-    return;
+    // Auto-create channel slot for this workspace so ANY user can connect their YouTube channel with 1 click
+    const nowIso = new Date().toISOString();
+    updateDb((draft) => {
+      draft.youtube_channels.push({
+        _id: `ch_${crypto.randomUUID().slice(0, 6)}`,
+        workspaceId: req.workspaceId!,
+        channelKey,
+        channelId: null,
+        channelTitle: "New YouTube Channel",
+        niche: "Business stories",
+        language: "en",
+        defaultFormat: "short",
+        dailyLimit: 8,
+        connected: false,
+        oauthEmail: null,
+        brandingColor: "#F59E0B",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      draft.channel_schedules.push({
+        _id: `sched_${crypto.randomUUID().slice(0, 6)}`,
+        workspaceId: req.workspaceId!,
+        channelKey,
+        enabled: true,
+        timeIst: "18:00",
+        format: "short",
+        compositionId: "RichestCompaniesCinematic",
+        category: "business-stories",
+        autoGenerateEnabled: false,
+        automationPrompt: "",
+        leadTimeMinutes: 60,
+        socialAccountIds: [],
+        updatedAt: nowIso,
+      });
+    });
   }
 
   const result = getYouTubeAuthUrl({
@@ -1411,9 +1458,9 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
     channelKey?: unknown;
   };
   if (typeof body.title !== "string" || body.title.trim().length < 1 || body.title.length > 100 ||
-      typeof body.description !== "string" || body.description.length > 5000 ||
-      !Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string" || tag.length > 100) ||
-      !["private", "unlisted", "public"].includes(String(body.privacyStatus))) {
+    typeof body.description !== "string" || body.description.length > 5000 ||
+    !Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string" || tag.length > 100) ||
+    !["private", "unlisted", "public"].includes(String(body.privacyStatus))) {
     res.status(400).json({ error: "Enter a title, description, and valid tags." });
     return;
   }
@@ -1784,7 +1831,7 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
         5,
         Number(req.body.intervalMinutes) ||
         (Number(req.body.intervalHours) ? Math.round(Number(req.body.intervalHours) * 60) :
-        (Number(req.body.cadenceDays) ? Math.round(Number(req.body.cadenceDays) * 1440) : 180))
+          (Number(req.body.cadenceDays) ? Math.round(Number(req.body.cadenceDays) * 1440) : 180))
       );
       let customPublishTimes: string[] = [];
       try {
@@ -2072,6 +2119,16 @@ app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest
   res.json(Array.from(set));
 });
 
+app.get("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const wsId = req.workspaceId;
+  const cookie = getInstagramCookie(wsId);
+  const db = readDb();
+  res.json({
+    hasSession: Boolean(cookie && cookie.includes("sessionid")),
+    hasWorkspaceSession: Boolean(wsId && db.automation_settings.some((s) => s.workspaceId === wsId && Boolean((s as unknown as Record<string, unknown>).instagramCookie))),
+  });
+});
+
 app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
@@ -2082,14 +2139,15 @@ app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res
     if (typeof cookie === "string" && cookie.trim()) {
       fullCookie = cookie.trim();
     } else if (sessionId) {
-      const parts: string[] = [`sessionid=${sessionId}`];
+      const cleanSessionId = String(sessionId).trim().replace(/^sessionid=/, "");
+      const parts: string[] = [`sessionid=${cleanSessionId}`];
       if (csrfToken) parts.push(`csrftoken=${csrfToken}`);
       if (dsUserId) parts.push(`ds_user_id=${dsUserId}`);
       fullCookie = parts.join("; ") + ";";
     }
 
     if (!fullCookie) {
-      res.status(400).json({ error: "Missing Instagram session cookie." });
+      res.status(400).json({ error: "Missing Instagram session cookie or sessionId." });
       return;
     }
 
@@ -2116,6 +2174,46 @@ app.get("/api/instagram/resolve-direct", optionalAuth, async (req: Authenticated
     }
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Error resolving direct URL" });
+  }
+});
+
+app.get("/api/instagram/download-stream", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rawUrl = String(req.query.url || "").trim();
+    const rawTitle = String(req.query.title || "video").trim();
+    if (!rawUrl) {
+      res.status(400).json({ error: "Missing video url parameter" });
+      return;
+    }
+
+    const sanitizedTitle = rawTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 50) || "ViralMotion_Video";
+    const cacheKey = crypto.createHash("md5").update(rawUrl).digest("hex").slice(0, 12);
+    const tempDir = path.resolve(process.cwd(), "data", "temp");
+    if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+
+    const tempFile = path.join(tempDir, `dl_${cacheKey}.mp4`);
+
+    // Check if already downloaded and valid
+    let ready = isValidMp4File(tempFile);
+    if (!ready) {
+      const cookie = getInstagramCookie(req.workspaceId);
+      ready = await downloadAnyVideoStream(rawUrl, tempFile, cookie);
+    }
+
+    if (!ready || !isValidMp4File(tempFile)) {
+      res.status(502).json({ error: "Failed to download and normalize video stream from source." });
+      return;
+    }
+
+    const stat = fs.statSync(tempFile);
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Content-Disposition", `attachment; filename="ViralMotion_${sanitizedTitle}.mp4"`);
+    res.setHeader("Content-Length", stat.size);
+    res.setHeader("Accept-Ranges", "bytes");
+
+    fs.createReadStream(tempFile).pipe(res);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Error streaming video" });
   }
 });
 

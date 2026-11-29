@@ -56,16 +56,22 @@
           });
           if (profileRes.ok) {
             const profileData = await profileRes.json();
-            const edges = profileData?.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
-            for (const edge of edges) {
+            const user = profileData?.data?.user;
+            const timelineEdges = user?.edge_owner_to_timeline_media?.edges ?? [];
+            const reelEdges = user?.edge_felix_video_timeline?.edges ?? [];
+            const allEdges = [...reelEdges, ...timelineEdges];
+
+            for (const edge of allEdges) {
               const node = edge?.node;
-              if (!node || !node.is_video) continue;
+              if (!node) continue;
+
               const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${currentHandle}`;
               const shortcode = node.shortcode;
-              const videoUrl = node.video_url;
-              if (videoUrl) {
+
+              // Check direct video URL on node
+              if (node.is_video && node.video_url) {
                 addVideo({
-                  url: videoUrl,
+                  url: node.video_url,
                   title: caption ? caption.slice(0, 60) : `Reel (${shortcode})`,
                   caption,
                   thumbnail: node.display_url,
@@ -73,6 +79,23 @@
                   postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
                   handle: currentHandle,
                 });
+              }
+
+              // Check sidecar / carousel videos
+              const sidecarChildren = node.edge_sidecar_to_children?.edges ?? [];
+              for (const childEdge of sidecarChildren) {
+                const childNode = childEdge?.node;
+                if (childNode?.is_video && childNode?.video_url) {
+                  addVideo({
+                    url: childNode.video_url,
+                    title: caption ? caption.slice(0, 60) : `Reel (${childNode.shortcode || shortcode})`,
+                    caption,
+                    thumbnail: childNode.display_url,
+                    shortcode: childNode.shortcode || shortcode,
+                    postUrl: `https://www.instagram.com/reel/${childNode.shortcode || shortcode}/`,
+                    handle: currentHandle,
+                  });
+                }
               }
             }
           }
@@ -219,8 +242,65 @@
         });
       }, 1000);
       return true;
+    } else if (request.type === "RESOLVE_REEL_MP4") {
+      const shortcode = request.shortcode;
+      if (!shortcode) {
+        sendResponse({ success: false, error: "No shortcode provided" });
+        return true;
+      }
+
+      (async () => {
+        // 1. Try in-page fetch of reel JSON (runs same-origin with active cookies)
+        try {
+          const res = await fetch(`/p/${shortcode}/?__a=1&__d=dis`, {
+            headers: {
+              "X-IG-App-ID": "936619743392459",
+              "X-Requested-With": "XMLHttpRequest",
+              "Accept": "*/*",
+            },
+            credentials: "include",
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const media = data?.graphql?.shortcode_media || data?.items?.[0];
+            const direct = media?.video_url || media?.video_versions?.[0]?.url;
+            if (direct && (direct.includes(".mp4") || direct.includes("cdninstagram") || direct.includes("fbcdn"))) {
+              sendResponse({ success: true, directUrl: direct });
+              return;
+            }
+          }
+        } catch (err) {
+          console.debug("[ViralMotion] Reel JSON fetch notice:", err);
+        }
+
+        // 2. Try in-page GraphQL query
+        try {
+          const gRes = await fetch(`/graphql/query/?query_hash=b3055c2c477986a80b3084f8e6819713&variables=${encodeURIComponent(JSON.stringify({ shortcode }))}`, {
+            credentials: "include",
+          });
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            const direct = gData?.data?.shortcode_media?.video_url;
+            if (direct) {
+              sendResponse({ success: true, directUrl: direct });
+              return;
+            }
+          }
+        } catch (err) {
+          console.debug("[ViralMotion] GraphQL notice:", err);
+        }
+
+        // 3. Inspect in-page mounted video elements or meta tags matching this reel
+        const metaVid = document.querySelector('meta[property="og:video"]')?.getAttribute("content");
+        if (metaVid && (metaVid.includes(".mp4") || metaVid.includes("cdninstagram") || metaVid.includes("fbcdn"))) {
+          sendResponse({ success: true, directUrl: metaVid });
+          return;
+        }
+
+        sendResponse({ success: false, error: "Could not resolve stream in page" });
+      })();
+      return true;
     }
-    return true;
   });
 
   // 3. Floating Button on Instagram Reels

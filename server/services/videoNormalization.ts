@@ -64,7 +64,7 @@ export function findFfmpegPath(): string | null {
   return null;
 }
 
-function runFfmpeg(ffmpegBin: string, args: string[]): Promise<void> {
+function runFfmpeg(ffmpegBin: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const proc = spawn(ffmpegBin, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
@@ -74,7 +74,7 @@ function runFfmpeg(ffmpegBin: string, args: string[]): Promise<void> {
     proc.on("error", (err) => reject(err));
     proc.on("close", (code) => {
       if (code === 0) {
-        resolve();
+        resolve(stderr);
       } else {
         reject(new Error(`FFmpeg exited with code ${code}: ${stderr.slice(-500)}`));
       }
@@ -83,11 +83,32 @@ function runFfmpeg(ffmpegBin: string, args: string[]): Promise<void> {
 }
 
 /**
+ * Probes media file using FFmpeg to detect audio tracks and streams.
+ */
+export async function probeMedia(ffmpegBin: string, filePath: string): Promise<{ hasVideo: boolean; hasAudio: boolean }> {
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpegBin, ["-i", filePath], { stdio: ["ignore", "ignore", "pipe"] });
+    let output = "";
+    proc.stderr.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
+    proc.on("close", () => {
+      const hasVideo = /Stream #.*Video:/i.test(output);
+      const hasAudio = /Stream #.*Audio:/i.test(output);
+      resolve({ hasVideo, hasAudio });
+    });
+    proc.on("error", () => {
+      resolve({ hasVideo: true, hasAudio: true });
+    });
+  });
+}
+
+/**
  * Normalizes an MP4 video file to guarantee 100% YouTube ingestion compatibility:
  * 1. Validates the container structure.
- * 2. Moves the MOOV atom to the beginning of the file (+faststart).
- * 3. Normalizes audio to standard AAC format (with silent fallback if no audio stream exists).
- * 4. Ensures clean H.264 video format.
+ * 2. Normalizes video to H.264 YUV420p at CFR 30fps with even dimensions.
+ * 3. Normalizes audio to standard AAC stereo (generates silent audio track if silent).
+ * 4. Moves the MOOV atom to the beginning of the file (+faststart).
  * If successful, replaces the original file with the normalized file.
  */
 export async function normalizeVideoFile(filePath: string): Promise<boolean> {
@@ -102,58 +123,67 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
 
   const ffmpegBin = findFfmpegPath();
   if (!ffmpegBin) {
-    // If FFmpeg is unavailable, return true if file meets basic size check
     return true;
   }
 
   const tempNormalized = `${filePath}.norm_${Date.now()}.mp4`;
 
   try {
-    // Pass 1: Fast stream-copy remux with AAC audio and +faststart
+    const probe = await probeMedia(ffmpegBin, filePath);
+
+    // Pass 1: High-fidelity normalize with guaranteed audio track, even dimensions, and faststart
     try {
-      await runFfmpeg(ffmpegBin, [
-        "-y",
-        "-i",
-        filePath,
-        "-c:v",
-        "copy",
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a?",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
-        tempNormalized,
-      ]);
+      const args: string[] = ["-y", "-i", filePath];
+
+      if (!probe.hasAudio) {
+        // Generate silent audio track if original video is silent so YouTube ingest never fails
+        args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
+        args.push(
+          "-c:v", "libx264",
+          "-pix_fmt", "yuv420p",
+          "-preset", "fast",
+          "-crf", "18",
+          "-r", "30",
+          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
+          "-c:a", "aac",
+          "-b:a", "128k",
+          "-ar", "44100",
+          "-shortest",
+          "-movflags", "+faststart",
+          tempNormalized
+        );
+      } else {
+        // Standard video with audio
+        args.push(
+          "-c:v", "libx264",
+          "-pix_fmt", "yuv420p",
+          "-preset", "fast",
+          "-crf", "18",
+          "-r", "30",
+          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
+          "-map", "0:v:0",
+          "-map", "0:a:0",
+          "-c:a", "aac",
+          "-b:a", "128k",
+          "-ar", "44100",
+          "-movflags", "+faststart",
+          tempNormalized
+        );
+      }
+
+      await runFfmpeg(ffmpegBin, args);
     } catch (pass1Error) {
-      console.warn("[FFmpeg] Stream copy remux failed, falling back to full H.264/AAC transcode:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
-      // Pass 2: Full H.264 transcode if stream copy failed
+      console.warn("[FFmpeg] Full transcode warning, attempting stream copy with faststart:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
+      // Pass 2: Stream-copy remux with AAC audio and +faststart as safety fallback
       await runFfmpeg(ffmpegBin, [
         "-y",
-        "-i",
-        filePath,
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-preset",
-        "fast",
-        "-crf",
-        "18", // Maximum visual fidelity / virtually lossless
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a?",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
+        "-i", filePath,
+        "-c:v", "copy",
+        "-map", "0:v:0",
+        "-map", "0:a?",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-movflags", "+faststart",
         tempNormalized,
       ]);
     }

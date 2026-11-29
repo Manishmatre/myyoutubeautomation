@@ -266,8 +266,26 @@ export async function handleYouTubeOAuthCallback(
   const palette = ["#8247FF", "#13B981", "#13C5D7", "#F59E0B", "#F472B6", "#60A5FA"];
 
   updateDb((db) => {
-    const pendingSlot = db.youtube_channels.find((channel) => channel.workspaceId === workspaceId && channel.channelKey === channelKey);
-    if (!pendingSlot) throw new Error("The channel connection expired. Return to the app and connect the account again.");
+    let pendingSlot = db.youtube_channels.find((channel) => channel.workspaceId === workspaceId && channel.channelKey === channelKey);
+    if (!pendingSlot) {
+      pendingSlot = {
+        _id: `ch_${crypto.randomUUID().slice(0, 8)}`,
+        workspaceId,
+        channelKey,
+        channelId: null,
+        channelTitle: "Connecting YouTube Channel",
+        niche: "Business stories",
+        language: "en",
+        defaultFormat: "short",
+        dailyLimit: 8,
+        connected: false,
+        oauthEmail,
+        brandingColor: "#8247FF",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.youtube_channels.push(pendingSlot);
+    }
     let canUsePendingSlot = !pendingSlot.connected && !pendingSlot.channelId;
     for (const discovered of discoveredChannels) {
       const id = discovered.id;

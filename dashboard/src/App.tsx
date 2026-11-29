@@ -294,6 +294,7 @@ export const App: React.FC = () => {
   const [libraryFilter, setLibraryFilter] = useState<"all" | "scheduled" | "published" | "draft">("all");
   const [librarySearch, setLibrarySearch] = useState<string>("");
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewVideoError, setPreviewVideoError] = useState<boolean>(false);
   const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
 
   // Instagram Auto-Import state
@@ -2947,23 +2948,37 @@ export const App: React.FC = () => {
 
 
         {previewVideoUrl ? (
-          <div className="video-modal-backdrop" onClick={() => setPreviewVideoUrl(null)}>
+          <div className="video-modal-backdrop" onClick={() => { setPreviewVideoUrl(null); setPreviewVideoError(false); }}>
             <div className="video-modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="row" style={{ justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid rgba(167, 139, 250, 0.2)" }}>
                 <strong style={{ fontSize: 14 }}>Video Preview Player</strong>
-                <button className="icon-btn" type="button" onClick={() => setPreviewVideoUrl(null)}>
+                <button className="icon-btn" type="button" onClick={() => { setPreviewVideoUrl(null); setPreviewVideoError(false); }}>
                   <X size={18} />
                 </button>
               </div>
-              <video
-                key={previewVideoUrl}
-                src={previewVideoUrl}
-                controls
-                autoPlay
-                playsInline
-                preload="metadata"
-                style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
-              />
+              {previewVideoError ? (
+                <div style={{ padding: "40px 24px", textAlign: "center", background: "#0c0f1d", color: "#f8fafc" }}>
+                  <div style={{ fontSize: 32, marginBottom: 8 }}>⚠️</div>
+                  <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream could not be loaded directly</div>
+                  <p style={{ fontSize: 13, color: "#94a3b8", maxWidth: 440, margin: "8px auto 20px", lineHeight: 1.5 }}>
+                    The video may be an external stream, undergoing processing, or your browser is blocking autoplay. You can download or view it directly:
+                  </p>
+                  <a href={previewVideoUrl} target="_blank" rel="noreferrer" download className="btn primary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
+                    📥 Download / Open Direct Video File
+                  </a>
+                </div>
+              ) : (
+                <video
+                  key={previewVideoUrl}
+                  src={previewVideoUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  onError={() => setPreviewVideoError(true)}
+                  style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
+                />
+              )}
               <div className="row" style={{ justifyContent: "space-between", padding: "8px 16px", background: "#0e1124", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 12 }}>
                 <a href={previewVideoUrl} target="_blank" rel="noreferrer" download style={{ color: "#a78bfa", textDecoration: "underline" }}>
                   Direct MP4 Link / Download

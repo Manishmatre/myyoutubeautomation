@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { spawn } from "node:child_process";
 import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
 import { enqueuePublishingJob, processPublishingJob } from "./queueService";
@@ -190,6 +191,103 @@ async function downloadFileWithRetry(url: string, destination: string, maxAttemp
     }
   }
   throw lastError || new Error("Failed to download video after retries.");
+}
+
+/**
+ * Downloads a video using standalone yt-dlp binary if available.
+ */
+export async function downloadWithYtDlp(url: string, destination: string, cookie?: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const args = [
+      "--no-warnings",
+      "--no-check-certificates",
+      "-f", "best[ext=mp4]/best",
+      "-o", destination,
+    ];
+    if (cookie) {
+      args.push("--add-header", `Cookie: ${cookie}`);
+    }
+    args.push(url);
+
+    try {
+      const proc = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "ignore"] });
+      proc.on("close", (code) => {
+        if (code === 0 && isValidMp4File(destination)) {
+          resolve(true);
+        } else {
+          resolve(false);
+        }
+      });
+      proc.on("error", () => {
+        resolve(false);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * Universal video resolver & downloader:
+ * Tries direct download, embed shortcode resolution, yt-dlp, and normalization.
+ */
+export async function downloadAnyVideoStream(url: string, destination: string, cookie?: string): Promise<boolean> {
+  try {
+    const effectiveShortcode = extractShortcode(url);
+
+    // 1. If direct MP4 or CDN URL, try direct download
+    if (url.includes(".mp4") || url.includes("scontent") || url.includes("fbcdn")) {
+      try {
+        await downloadFileWithRetry(url, destination);
+        if (isValidMp4File(destination)) {
+          await normalizeVideoFile(destination);
+          return true;
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 2. If shortcode available, try embed extraction
+    if (effectiveShortcode) {
+      const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
+      if (resolved?.url) {
+        try {
+          await downloadFileWithRetry(resolved.url, destination);
+          if (isValidMp4File(destination)) {
+            await normalizeVideoFile(destination);
+            return true;
+          }
+        } catch {
+          // Fall through
+        }
+      }
+    }
+
+    // 3. Fallback: yt-dlp download
+    const ytSuccess = await downloadWithYtDlp(url, destination, cookie);
+    if (ytSuccess && isValidMp4File(destination)) {
+      await normalizeVideoFile(destination);
+      return true;
+    }
+
+    // 4. Final attempt: direct fetch on original url if not tried yet
+    if (!url.includes(".mp4")) {
+      try {
+        await downloadFileWithRetry(url, destination);
+        if (isValidMp4File(destination)) {
+          await normalizeVideoFile(destination);
+          return true;
+        }
+      } catch {
+        // Failed
+      }
+    }
+  } catch (err) {
+    console.warn(`[Video Download] Error downloading ${url}:`, err instanceof Error ? err.message : err);
+  }
+
+  return false;
 }
 
 /**
@@ -667,8 +765,20 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     const storedPath = path.join(uploadRoot, `${projectId}.mp4`);
 
     try {
-      await downloadFileWithRetry(downloadUrl, storedPath);
-      if (!isValidMp4File(storedPath)) {
+      let downloaded = false;
+      try {
+        await downloadFileWithRetry(downloadUrl, storedPath);
+        if (isValidMp4File(storedPath)) downloaded = true;
+      } catch {
+        // Fall back to universal downloader
+      }
+
+      if (!downloaded) {
+        const cookie = getInstagramCookie(workspaceId);
+        downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie);
+      }
+
+      if (!downloaded || !isValidMp4File(storedPath)) {
         try {
           fs.unlinkSync(storedPath);
         } catch {
