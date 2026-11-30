@@ -131,52 +131,61 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
   try {
     const probe = await probeMedia(ffmpegBin, filePath);
 
-    // Pass 1: High-fidelity normalize with guaranteed audio track, even dimensions, and faststart
-    try {
-      const args: string[] = ["-y", "-i", filePath];
-
-      if (!probe.hasAudio) {
-        // Generate silent audio track if original video is silent so YouTube ingest never fails
-        args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
-        args.push(
+    if (probe.hasAudio) {
+      // The video HAS audio track: 100% preserve original audio, NEVER inject silence!
+      try {
+        // Attempt 1: Transcode video to CFR 30fps H.264, even dimensions, and cleanly encode audio to standard 192k AAC stereo
+        await runFfmpeg(ffmpegBin, [
+          "-y",
+          "-i", filePath,
           "-c:v", "libx264",
           "-pix_fmt", "yuv420p",
           "-preset", "fast",
           "-crf", "18",
           "-r", "30",
-          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
-          "-c:a", "aac",
-          "-b:a", "128k",
-          "-ar", "44100",
-          "-shortest",
-          "-movflags", "+faststart",
-          tempNormalized
-        );
-      } else {
-        // Standard video with audio: Use optional audio mapping 0:a:0? with fallback to silent audio
-        args.push(
-          "-c:v", "libx264",
-          "-pix_fmt", "yuv420p",
-          "-preset", "fast",
-          "-crf", "18",
-          "-r", "30",
-          "-vsync", "cfr",
-          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
+          "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
           "-map", "0:v:0",
-          "-map", "0:a:0?",
+          "-map", "0:a:0",
           "-c:a", "aac",
-          "-b:a", "128k",
+          "-b:a", "192k",
           "-ar", "44100",
           "-ac", "2",
           "-movflags", "+faststart",
-          tempNormalized
-        );
+          tempNormalized,
+        ]);
+      } catch (pass1Error) {
+        console.warn("[FFmpeg] Audio transcode attempt 1 notice, falling back to audio stream-copy:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
+        try {
+          // Attempt 2: Stream copy audio untouched with CFR 30fps video
+          await runFfmpeg(ffmpegBin, [
+            "-y",
+            "-i", filePath,
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-preset", "fast",
+            "-crf", "18",
+            "-r", "30",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-map", "0:v:0",
+            "-map", "0:a:0",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            tempNormalized,
+          ]);
+        } catch (pass2Error) {
+          console.warn("[FFmpeg] Transcode fallback notice, using fast stream copy remux:", pass2Error instanceof Error ? pass2Error.message : String(pass2Error));
+          // Attempt 3: Fast stream copy remux with faststart
+          await runFfmpeg(ffmpegBin, [
+            "-y",
+            "-i", filePath,
+            "-c", "copy",
+            "-movflags", "+faststart",
+            tempNormalized,
+          ]);
+        }
       }
-
-      await runFfmpeg(ffmpegBin, args);
-    } catch (pass1Error) {
-      console.warn("[FFmpeg] Full transcode attempt 1 notice, falling back to transcode with synthetic audio fallback:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
-      // Pass 2: Transcode with synthetic silent audio fallback (fixes videos with corrupt or missing audio)
+    } else {
+      // Video is completely silent (no audio stream): Generate synthetic silent stereo AAC so YouTube ingest never rejects it
       try {
         await runFfmpeg(ffmpegBin, [
           "-y",
@@ -185,10 +194,11 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
           "-c:v", "libx264",
           "-pix_fmt", "yuv420p",
           "-preset", "fast",
-          "-crf", "20",
+          "-crf", "18",
           "-r", "30",
-          "-vsync", "cfr",
-          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
+          "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+          "-map", "0:v:0",
+          "-map", "1:a:0",
           "-c:a", "aac",
           "-b:a", "128k",
           "-ar", "44100",
@@ -196,17 +206,12 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
           "-movflags", "+faststart",
           tempNormalized,
         ]);
-      } catch (pass2Error) {
-        console.warn("[FFmpeg] Synthetic transcode warning, attempting stream copy remux with faststart:", pass2Error instanceof Error ? pass2Error.message : String(pass2Error));
-        // Pass 3: Stream copy remux with +faststart
+      } catch (silentErr) {
+        console.warn("[FFmpeg] Silent video transcode fallback notice:", silentErr);
         await runFfmpeg(ffmpegBin, [
           "-y",
           "-i", filePath,
-          "-c:v", "copy",
-          "-map", "0:v:0",
-          "-map", "0:a?",
-          "-c:a", "aac",
-          "-b:a", "128k",
+          "-c", "copy",
           "-movflags", "+faststart",
           tempNormalized,
         ]);

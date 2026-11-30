@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Calendar,
   CalendarClock,
   Bot,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   Clock,
   Copy,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   Film,
@@ -23,6 +25,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Save,
   Share2,
   Search,
   Sparkles,
@@ -31,6 +34,7 @@ import {
   Upload,
   Wand2,
   X,
+  Zap,
 } from "lucide-react";
 import { getRenderCreditCost } from "../../server/config/plans";
 import type {
@@ -50,6 +54,14 @@ import type { AuthMeResponse, StudioState } from "./types/saas";
 const YouTubeIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = ({ size = 18, style }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" style={style}>
     <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.5 12 3.5 12 3.5s-7.505 0-9.377.55a3.016 3.016 0 0 0-2.122 2.136C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.55 9.376.55 9.376.55s7.505 0 9.377-.55a3.016 3.016 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+  </svg>
+);
+
+const InstagramIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = ({ size = 18, style }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}>
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5"/>
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/>
   </svg>
 );
 
@@ -362,7 +374,7 @@ export const App: React.FC = () => {
     mp4Url?: string | null;
   }) => {
     const ytId = opts.youtubeId || extractYouTubeVideoId(opts.url);
-    const hasMp4 = Boolean(opts.mp4Url || (opts.url && (opts.url.includes(".mp4") || opts.url.startsWith("/api/auto-publisher/media/"))));
+    const hasMp4 = Boolean(opts.mp4Url || (opts.url && !ytId));
     const activeSource: "youtube" | "mp4" = ytId ? "youtube" : "mp4";
     setPreviewVideoMeta({
       url: opts.url,
@@ -396,10 +408,10 @@ export const App: React.FC = () => {
         document.execCommand("copy");
         document.body.removeChild(textarea);
       }
-      setSocialNotice(`📋 ${label} copied to clipboard!`);
+      setSocialNotice(`${label} copied to clipboard.`);
       setTimeout(() => setSocialNotice(null), 3500);
     } catch {
-      setSocialNotice(`⚠️ Could not copy to clipboard.`);
+      setSocialNotice(`Could not copy to clipboard.`);
       setTimeout(() => setSocialNotice(null), 3000);
     }
   }, []);
@@ -618,7 +630,7 @@ export const App: React.FC = () => {
         throw new Error(data.error || "Failed to sync YouTube channel information.");
       }
       await refresh();
-      setSocialNotice(`✅ Synced with YouTube: latest channel names, profile pictures & handles updated!`);
+      setSocialNotice(`Synced with YouTube: latest channel names, profile pictures & handles updated.`);
       setTimeout(() => setSocialNotice(null), 4500);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to sync YouTube channels.");
@@ -1314,7 +1326,7 @@ export const App: React.FC = () => {
         },
       }));
       await refresh();
-      setSocialNotice(`✨ 1-Click AI Title updated: "${newTitle}"`);
+      setSocialNotice(`AI Title updated: "${newTitle}"`);
       setTimeout(() => setSocialNotice(null), 4000);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to generate title.");
@@ -1354,7 +1366,7 @@ export const App: React.FC = () => {
         });
       }
       await refresh();
-      setSocialNotice(`✨ Successfully generated AI titles for ${data.updatedCount ?? targets.length} videos!`);
+      setSocialNotice(`Successfully generated AI titles for ${data.updatedCount ?? targets.length} videos.`);
       setTimeout(() => setSocialNotice(null), 4500);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Failed to bulk generate titles.");
@@ -1577,7 +1589,7 @@ export const App: React.FC = () => {
                   title="Sync all connected channel names and avatars from YouTube"
                 >
                   <RefreshCw size={15} className={syncingChannels ? "vms-spin" : ""} />
-                  <span>{syncingChannels ? "Syncing..." : "🔄 Sync All Channels"}</span>
+                  <span>{syncingChannels ? "Syncing..." : "Sync All Channels"}</span>
                 </button>
                 <button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}>
                   <Plus size={18} /> Add Channel Slot
@@ -1701,16 +1713,16 @@ export const App: React.FC = () => {
                     </div>
 
                     <div className="row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                      <button type="submit" className="btn sm" disabled={busyMsg !== null} style={{ fontSize: 12, padding: "4px 10px" }}>
-                        💾 Save Customization
+                      <button type="submit" className="btn sm" disabled={busyMsg !== null} style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Save size={13} /> Save Customization
                       </button>
                       <button
                         type="button"
                         className="btn secondary sm"
-                        style={{ fontSize: 12, padding: "4px 10px", color: "#f87171" }}
+                        style={{ fontSize: 12, padding: "4px 10px", color: "#f87171", display: "inline-flex", alignItems: "center", gap: 5 }}
                         onClick={() => void handleDeleteChannel(ch.channelKey, ch.channelTitle)}
                       >
-                        🗑️ Remove
+                        <Trash2 size={13} /> Remove
                       </button>
                     </div>
                   </form>
@@ -1719,10 +1731,18 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="btn secondary sm"
-                      style={{ flex: 1, fontSize: 12 }}
+                      style={{ flex: 1, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
                       onClick={() => void handleConnectChannel(ch.channelKey)}
                     >
-                      {ch.connected ? "🔄 Reconnect YouTube with Google" : "🔗 Connect YouTube Channel"}
+                      {ch.connected ? (
+                        <>
+                          <RefreshCw size={13} /> Reconnect YouTube with Google
+                        </>
+                      ) : (
+                        <>
+                          <YouTubeIcon size={14} /> Connect YouTube Channel
+                        </>
+                      )}
                     </button>
                   </div>
 
@@ -1963,7 +1983,7 @@ export const App: React.FC = () => {
                 title="1-Click AI Title Optimizer for all visible videos"
               >
                 <Sparkles size={13} style={{ color: "#ec4899" }} />
-                <span>{bulkGeneratingTitles ? "Optimizing Titles..." : "✨ 1-Click AI Titles (All)"}</span>
+                <span>{bulkGeneratingTitles ? "Optimizing Titles..." : "Optimize All Titles (AI)"}</span>
               </button>
             </div>
 
@@ -2116,10 +2136,10 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   className="btn-mini secondary"
-                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer" }}
+                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
                                   onClick={() => void handlePublishJobNow(job._id)}
                                 >
-                                  🚀 Force Publish
+                                  <Upload size={10} /> Force Publish
                                 </button>
                               </div>
                             ) : job?.status === "failed" ? (
@@ -2136,10 +2156,10 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   className="btn-mini secondary"
-                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#fca5a5" }}
+                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#fca5a5", display: "inline-flex", alignItems: "center", gap: 4 }}
                                   onClick={() => void handlePublishJobNow(job._id)}
                                 >
-                                  🔄 Retry Upload
+                                  <RefreshCw size={10} /> Retry Upload
                                 </button>
                               </div>
                             ) : isScheduled ? (
@@ -2180,10 +2200,10 @@ export const App: React.FC = () => {
                                   <button
                                     type="button"
                                     className="btn-mini secondary"
-                                    style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer" }}
+                                    style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
                                     onClick={() => void handlePublishJobNow(job._id)}
                                   >
-                                    🚀 Publish Now
+                                    <Upload size={10} /> Publish Now
                                   </button>
                                 ) : null}
                               </div>
@@ -2250,7 +2270,7 @@ export const App: React.FC = () => {
                                   style={{ color: "#38bdf8" }}
                                   onClick={() => void handlePublishJobNow(job._id)}
                                 >
-                                  🚀
+                                  <Upload size={13} />
                                 </button>
                               ) : null}
                               <button
@@ -2269,7 +2289,7 @@ export const App: React.FC = () => {
                                 title="Edit details & thumbnail"
                                 onClick={() => setEditingLibraryProjectId(p._id)}
                               >
-                                ✏️
+                                <Edit3 size={13} />
                               </button>
                               {video ? (
                                 <a
@@ -2741,7 +2761,9 @@ export const App: React.FC = () => {
               <form className="card insta-import-card" onSubmit={(e) => void handleInstagramImport(e)}>
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                   <div className="row" style={{ gap: 8, alignItems: "center" }}>
-                    <span className="insta-badge">📸 Instagram Importer</span>
+                    <span className="insta-badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <InstagramIcon size={14} /> Instagram Importer
+                    </span>
                     <strong style={{ fontSize: 15 }}>Direct Server-to-Server Sync</strong>
                   </div>
                   <span className="pill cyan">Zero local download required</span>
@@ -2765,7 +2787,9 @@ export const App: React.FC = () => {
                       ))}
                     </select>
                     {!state.channels.some((channel) => channel.connected && channel.hasToken) ? (
-                      <span className="channel-scope-notice" style={{ marginTop: 4 }}>⚠️ Connect a YouTube channel before importing.</span>
+                      <span className="channel-scope-notice" style={{ marginTop: 4 }}>
+                        <AlertTriangle size={13} style={{ marginRight: 4, verticalAlign: "middle" }} /> Connect a YouTube channel before importing.
+                      </span>
                     ) : null}
                   </div>
 
@@ -2879,7 +2903,11 @@ export const App: React.FC = () => {
                   <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
                     {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}</option>)}
                   </select>
-                  {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="channel-scope-notice" style={{ marginTop: 4 }}>⚠️ Connect a YouTube channel before publishing.</span> : null}
+                  {!state.channels.some((channel) => channel.connected && channel.hasToken) ? (
+                    <span className="channel-scope-notice" style={{ marginTop: 4 }}>
+                      <AlertTriangle size={13} style={{ marginRight: 4, verticalAlign: "middle" }} /> Connect a YouTube channel before publishing.
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -2953,15 +2981,17 @@ export const App: React.FC = () => {
                           type="button"
                           className={`gap-preset-btn ${autoUploadStartMode === "now" ? "active" : ""}`}
                           onClick={() => setAutoUploadStartMode("now")}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                         >
-                          ⚡ Start Soonest (~15 min buffer)
+                          <Zap size={13} /> Start Soonest (~15 min buffer)
                         </button>
                         <button
                           type="button"
                           className={`gap-preset-btn ${autoUploadStartMode === "custom" ? "active" : ""}`}
                           onClick={() => setAutoUploadStartMode("custom")}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                         >
-                          📅 Specific Date &amp; Time
+                          <Calendar size={13} /> Specific Date &amp; Time
                         </button>
                       </div>
                     </div>
@@ -3210,7 +3240,9 @@ export const App: React.FC = () => {
             <div className="card" style={{ marginTop: 20 }}>
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <h3 style={{ margin: 0 }}>📸 Instagram Sources &amp; Import History</h3>
+                  <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                    <InstagramIcon size={18} /> Instagram Sources &amp; Import History
+                  </h3>
                   <span className="muted">
                     Full record of connected Instagram profiles, imported reels, and target YouTube channels.
                   </span>
@@ -3528,7 +3560,7 @@ export const App: React.FC = () => {
                                   </div>
                                   {isShort ? (
                                     <span className="yt-studio-duration" style={{ background: "#ef4444", color: "#fff", fontWeight: 700 }}>
-                                      ⚡ Shorts
+                                      Shorts
                                     </span>
                                   ) : (
                                     <span className="yt-studio-duration">YouTube</span>
@@ -3702,7 +3734,7 @@ export const App: React.FC = () => {
         {/* Dual-Engine Video Preview Player Modal */}
         {(previewVideoUrl || previewVideoMeta) ? (() => {
           const ytId = previewVideoMeta?.youtubeId || extractYouTubeVideoId(previewVideoUrl) || (previewVideoMeta?.url ? extractYouTubeVideoId(previewVideoMeta.url) : null);
-          const effectiveMp4Url = previewVideoMeta?.mp4Url || (previewVideoUrl && !extractYouTubeVideoId(previewVideoUrl) && (previewVideoUrl.includes(".mp4") || previewVideoUrl.startsWith("/api/auto-publisher/media/") || previewVideoUrl.startsWith("/media/")) ? previewVideoUrl : null);
+          const effectiveMp4Url = previewVideoMeta?.mp4Url || (previewVideoUrl && !extractYouTubeVideoId(previewVideoUrl) ? previewVideoUrl : null);
           const activeSrc = previewVideoMeta?.activeSource || (ytId ? "youtube" : "mp4");
           const title = previewVideoMeta?.title || "Video Preview Player";
           const hasBoth = Boolean(ytId && effectiveMp4Url);
@@ -3761,7 +3793,9 @@ export const App: React.FC = () => {
                   </div>
                 ) : previewVideoError || (!effectiveMp4Url && !ytId) ? (
                   <div style={{ padding: "40px 24px", textAlign: "center", background: "#0c0f1d", color: "#f8fafc" }}>
-                    <div style={{ fontSize: 32, marginBottom: 8 }}>🎬</div>
+                    <div style={{ marginBottom: 12, display: "flex", justifyContent: "center" }}>
+                      <Film size={36} color="#94a3b8" />
+                    </div>
                     <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream not ready or available</div>
                     <p style={{ fontSize: 13, color: "#94a3b8", maxWidth: 440, margin: "8px auto 20px", lineHeight: 1.5 }}>
                       This video may be a draft that has not been rendered yet, an external reel still downloading, or undergoing YouTube ingestion.
@@ -3780,18 +3814,17 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ position: "relative", width: "100%", background: "#000", display: "flex", justifyContent: "center", alignItems: "center", minHeight: 280 }}>
+                  <div style={{ position: "relative", width: "100%", background: "#050714", display: "flex", justifyContent: "center", alignItems: "center", minHeight: 340 }}>
                     <video
                       key={effectiveMp4Url ?? "empty"}
+                      src={effectiveMp4Url ?? undefined}
                       controls
                       autoPlay
                       playsInline
-                      preload="auto"
-                      crossOrigin="anonymous"
+                      preload="metadata"
                       onError={() => setPreviewVideoError(true)}
-                      style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
+                      style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000", objectFit: "contain" }}
                     >
-                      {effectiveMp4Url ? <source src={effectiveMp4Url} type="video/mp4" /> : null}
                       Your browser does not support the video tag.
                     </video>
                   </div>
@@ -3820,7 +3853,7 @@ export const App: React.FC = () => {
                       </button>
                     ) : null}
                   </div>
-                  <span style={{ color: "#64748b" }}>Click outside or ✕ to close</span>
+                  <span style={{ color: "#64748b" }}>Click outside or close</span>
                 </div>
               </div>
             </div>
@@ -3870,7 +3903,9 @@ export const App: React.FC = () => {
                 {/* Header */}
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: 12 }}>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: 18, color: "#fff" }}>✏️ Edit Video Details &amp; Scheduling</h3>
+                    <h3 style={{ margin: 0, fontSize: 18, color: "#fff", display: "flex", alignItems: "center", gap: 8 }}>
+                      <Edit3 size={18} /> Edit Video Details &amp; Scheduling
+                    </h3>
                     <span className="muted" style={{ fontSize: 12 }}>Configure metadata, thumbnail, target channel, and YouTube schedule.</span>
                   </div>
                   <button className="icon-btn" type="button" aria-label="Close editor" onClick={() => setEditingLibraryProjectId(null)}>
@@ -3883,7 +3918,9 @@ export const App: React.FC = () => {
                   {video?.thumbnailUrl ? (
                     <img src={video.thumbnailUrl} alt="Thumbnail" style={{ width: 80, height: 48, objectFit: "cover", borderRadius: 4 }} />
                   ) : (
-                    <div style={{ width: 80, height: 48, background: "#1e2442", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>🎬</div>
+                    <div style={{ width: 80, height: 48, background: "#1e2442", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <Film size={22} style={{ color: "#64748b" }} />
+                    </div>
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: "#e2e8f0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -3898,10 +3935,10 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="btn secondary sm"
-                      style={{ fontSize: 12, padding: "5px 10px" }}
+                      style={{ fontSize: 12, padding: "5px 10px", display: "inline-flex", alignItems: "center", gap: 4 }}
                       onClick={() => openVideoPreview({ url: video.mp4Url, title: draft.title || p.title, mp4Url: video.mp4Url })}
                     >
-                      ▶ Preview
+                      <Play size={12} /> Preview
                     </button>
                   ) : null}
                 </div>
@@ -3951,7 +3988,7 @@ export const App: React.FC = () => {
                           title="Generate high-CTR viral title from video content"
                         >
                           <Sparkles size={11} style={{ color: "#ec4899" }} />
-                          <span>{generatingTitleProjectId === p._id ? "Generating..." : "✨ 1-Click AI Title"}</span>
+                          <span>{generatingTitleProjectId === p._id ? "Generating..." : "1-Click AI Title"}</span>
                         </button>
                       </div>
                       <span style={{ fontSize: 11, color: draft.title.length > 90 ? "#f87171" : "#94a3b8" }}>{draft.title.length}/100</span>
@@ -4015,18 +4052,18 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         className={`btn sm ${!isScheduled ? "" : "secondary"}`}
-                        style={{ flex: 1, padding: "8px 12px" }}
+                        style={{ flex: 1, padding: "8px 12px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5 }}
                         onClick={() => setProjectPublishMode(p._id, draft, "now")}
                       >
-                        ⚡ Publish Now
+                        <Zap size={14} /> Publish Now
                       </button>
                       <button
                         type="button"
                         className={`btn sm ${isScheduled ? "" : "secondary"}`}
-                        style={{ flex: 1, padding: "8px 12px" }}
+                        style={{ flex: 1, padding: "8px 12px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5 }}
                         onClick={() => setProjectPublishMode(p._id, draft, "schedule")}
                       >
-                        📅 Schedule Date &amp; Time
+                        <CalendarClock size={14} /> Schedule Date &amp; Time
                       </button>
                     </div>
                     {isScheduled ? (
@@ -4103,19 +4140,20 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       className="btn sm"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
                       disabled={busyMsg !== null}
                       onClick={async () => {
                         const saved = await handleSaveProjectSeo(p, draft);
                         if (saved) setEditingLibraryProjectId(null);
                       }}
                     >
-                      💾 Save Changes
+                      <Save size={14} /> Save Changes
                     </button>
                     {video ? (
                       <button
                         type="button"
                         className="btn sm"
-                        style={{ background: "linear-gradient(135deg, #8b5cf6, #ec4899)", color: "#fff", fontWeight: 600 }}
+                        style={{ background: "linear-gradient(135deg, #8b5cf6, #ec4899)", color: "#fff", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}
                         disabled={busyMsg !== null || p.status === "published"}
                         onClick={async () => {
                           const saved = await handleSaveProjectSeo(p, draft);
@@ -4129,7 +4167,7 @@ export const App: React.FC = () => {
                           }
                         }}
                       >
-                        🚀 Publish Now
+                        <Upload size={14} /> Publish Now
                       </button>
                     ) : null}
                   </div>

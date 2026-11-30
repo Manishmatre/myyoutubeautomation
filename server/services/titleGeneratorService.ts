@@ -10,50 +10,50 @@ export type TitleGeneratorInput = {
 
 const NICHE_HOOKS: Record<string, string[]> = {
   "Business stories": [
-    "The Secret Strategy Behind Billion-Dollar Empires 📈",
-    "How Top Entrepreneurs Win Against All Odds 🚀",
-    "The 1 Habit That Made Him Millions 💡",
-    "Why 99% Of People Never Get Rich 💰",
-    "The Brutal Truth About Money Nobody Tells You 🧠",
+    "The Secret Strategy Behind Billion-Dollar Empires",
+    "How Top Entrepreneurs Win Against All Odds",
+    "The 1 Habit That Made Him Millions",
+    "Why 99% Of People Never Get Rich",
+    "The Brutal Truth About Money Nobody Tells You",
   ],
   "Billionaires & money": [
-    "How Billionaires Actually Think Differently 💎",
-    "The Wealth Rule The Ultra Rich Live By 💰",
-    "From Zero To Millions: The Untold Truth 🚀",
-    "Why Saving Money Won't Make You Rich 💸",
-    "The Most Valuable Skill In The Modern World ✨",
+    "How Billionaires Actually Think Differently",
+    "The Wealth Rule The Ultra Rich Live By",
+    "From Zero To Millions: The Untold Truth",
+    "Why Saving Money Won't Make You Rich",
+    "The Most Valuable Skill In The Modern World",
   ],
   "AI & technology": [
-    "This New AI Secret Changes Everything 🤯",
-    "The Future of Tech is Arriving Faster Than You Think ⚡",
-    "Why Everyone Is Talking About This AI Tool 🤖",
-    "Mind-Blowing Tech You Need To See To Believe 🚀",
-    "What AI Will Look Like In Just 2 Years 🧠",
+    "This New AI Secret Changes Everything",
+    "The Future of Tech is Arriving Faster Than You Think",
+    "Why Everyone Is Talking About This AI Tool",
+    "Mind-Blowing Tech You Need To See To Believe",
+    "What AI Will Look Like In Just 2 Years",
   ],
   "Motivational stories": [
-    "The Hardest Lesson You Need To Hear Today 💥",
-    "When You Feel Like Giving Up, Remember This ✨",
-    "The Daily Discipline That Changes Your Whole Life 🔥",
-    "Stop Doubting Yourself And Watch This ⚡",
-    "The Mindset That Turns Pain Into Pure Power 🏆",
+    "The Hardest Lesson You Need To Hear Today",
+    "When You Feel Like Giving Up, Remember This",
+    "The Daily Discipline That Changes Your Whole Life",
+    "Stop Doubting Yourself And Watch This",
+    "The Mindset That Turns Pain Into Pure Power",
   ],
   "Finance & Crypto": [
-    "The Hidden Financial Trap Keeping People Broke ⚠️",
-    "Smart Money Rules You Must Know In 2026 📊",
-    "How Compound Interest Actually Creates Wealth 💎",
-    "The Biggest Financial Mistake To Avoid 💡",
+    "The Hidden Financial Trap Keeping People Broke",
+    "Smart Money Rules You Must Know In 2026",
+    "How Compound Interest Actually Creates Wealth",
+    "The Biggest Financial Mistake To Avoid",
   ],
   "Science & Facts": [
-    "The Mind-Blowing Scientific Fact Nobody Taught You 🔬",
-    "Why This Phenomenon Baffles The Smartest Scientists 🌌",
-    "Incredible Fact About Reality That Feels Illegal To Know 🤯",
+    "The Mind-Blowing Scientific Fact Nobody Taught You",
+    "Why This Phenomenon Baffles The Smartest Scientists",
+    "Incredible Fact About Reality That Feels Illegal To Know",
   ],
   "Entertainment": [
-    "Wait Till You See What Happens Next! 😱",
-    "Nobody Expected This Crazy Twist! 🔥",
-    "This Is Absolutely Incredible To Watch! ✨",
-    "You Won't Believe How This Ended! 🤯",
-    "The Moment Everything Changed! ⚡",
+    "Wait Till You See What Happens Next",
+    "Nobody Expected This Crazy Twist",
+    "This Is Absolutely Incredible To Watch",
+    "You Won't Believe How This Ended",
+    "The Moment Everything Changed",
   ],
 };
 
@@ -104,8 +104,8 @@ ${input.channelTitle ? `Channel: ${input.channelTitle}` : ""}
 
 Rules:
 - Length: strictly between 30 and 85 characters.
-- Must be catchy, curiosity-inducing, and truthful to the context.
-- Use 1 or 2 natural emojis (e.g. 😱, 🔥, 🚀, 💡, 🤯, 💰, ✨).
+- Must be professional, high-CTR, curiosity-inducing, and truthful to the context.
+- Do NOT use cartoon emojis or spam symbols. Clean professional text only.
 - ${isShort ? "Always end with #Shorts" : "Do not include #Shorts"}.
 - Return ONLY the title text. No quotation marks, no explanations, no labels.`;
 
@@ -157,8 +157,7 @@ Rules:
     const questionMatch = cleaned.match(/([^.!?\n]+?\?)/);
     if (questionMatch && questionMatch[1].trim().length >= 15 && questionMatch[1].trim().length <= 75) {
       const q = toTitleCase(questionMatch[1].trim());
-      const emoji = q.includes("Why") ? "🤔" : "💡";
-      return isShort ? `${q} ${emoji} #Shorts`.slice(0, 100) : `${q} ${emoji}`.slice(0, 100);
+      return isShort ? `${q} #Shorts`.slice(0, 100) : q.slice(0, 100);
     }
 
     // Split into sentences and take the first punchy statement
@@ -171,8 +170,7 @@ Rules:
         candidate = words.slice(0, 9).join(" ");
       }
       const title = toTitleCase(candidate);
-      const emoji = "✨";
-      return isShort ? `${title} ${emoji} #Shorts`.slice(0, 100) : `${title} ${emoji}`.slice(0, 100);
+      return isShort ? `${title} #Shorts`.slice(0, 100) : title.slice(0, 100);
     }
   }
 

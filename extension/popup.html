@@ -9,7 +9,9 @@
 <body>
   <div class="header">
     <div class="logo-group">
-      <div class="logo-mark">⚡</div>
+      <div class="logo-mark">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
       <div>
         <div class="logo-title">ViralMotion Studio <span style="font-size:10px; opacity:0.7; font-weight:normal;">v1.3</span></div>
         <div class="logo-sub">Auto-Scheduler &amp; Video Grabber</div>
@@ -17,24 +19,26 @@
     </div>
     <div class="header-right">
       <span class="status-badge" id="statusBadge">Checking...</span>
-      <button type="button" id="refreshConnBtn" class="icon-btn-mini" title="Refresh Studio Connection">🔄</button>
+      <button type="button" id="refreshConnBtn" class="icon-btn-mini" title="Refresh Studio Connection" aria-label="Refresh">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
+      </button>
     </div>
   </div>
 
   <!-- Navigation Tabs -->
   <div class="nav-tabs" role="tablist">
     <button type="button" class="nav-tab active" id="tabSchedulerBtn" data-tab="scheduler">
-      ⚡ Auto-Scheduler
+      Auto-Scheduler
     </button>
     <button type="button" class="nav-tab" id="tabGrabberBtn" data-tab="grabber">
-      📥 Web Video Grabber <span class="tab-badge" id="grabberCountBadge">0</span>
+      Web Video Grabber <span class="tab-badge" id="grabberCountBadge">0</span>
     </button>
   </div>
 
   <div class="body">
     <!-- Server URL Config (collapsible) -->
     <details class="server-details" id="serverSettingsDetails">
-      <summary>⚙️ Studio Connection Settings</summary>
+      <summary>Studio Connection Settings</summary>
       <div class="form-group" style="margin-top: 8px;">
         <label for="serverUrl">Studio API URL</label>
         <input type="text" id="serverUrl" value="https://myyoutube.arionextech.in" />
@@ -63,7 +67,7 @@
         <!-- Active Reel Quick Action Card (shown when watching/scrolling an Instagram reel) -->
         <div id="activeReelCard" class="active-reel-card hidden" style="background:linear-gradient(135deg, rgba(139,92,246,0.18), rgba(236,72,153,0.18)); border:1px solid rgba(167,139,250,0.35); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
           <div style="font-size:11px; font-weight:700; color:#a78bfa; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
-            <span>⚡ Active Reel on Screen</span>
+            <span>Active Reel on Screen</span>
             <span id="activeReelHandle" style="color:#f472b6; font-size:11px; font-weight:600;">--</span>
           </div>
           <div style="display:flex; gap:10px; align-items:center;">
@@ -75,10 +79,10 @@
           </div>
           <div style="display:flex; gap:6px; margin-top:8px;">
             <button type="button" id="scheduleActiveReelBtn" class="btn primary" style="flex:1; padding:6px 10px; font-size:12px;">
-              ⚡ Schedule This Reel Now
+              Schedule This Reel Now
             </button>
             <button type="button" id="downloadActiveReelBtn" class="btn secondary" style="padding:6px 10px; font-size:12px;" title="Download MP4 to PC">
-              📥 MP4
+              Download MP4
             </button>
           </div>
         </div>
@@ -94,7 +98,7 @@
           />
           <div class="field-hint">Auto-detected from active browser tab.</div>
           <button type="button" id="openAndHarvestBtn" class="btn-sm secondary" style="margin-top:6px; width:100%; display:flex; align-items:center; justify-content:center; gap:6px;">
-            <span>🌐 Open Profile &amp; Harvest All Reels</span>
+            <span>Open Profile &amp; Harvest All Reels</span>
           </button>
         </div>
 
@@ -136,7 +140,6 @@
 
         <!-- Submit Button -->
         <button type="submit" id="submitBtn" class="btn primary">
-          <span class="btn-icon">⚡</span>
           <span id="submitBtnText">Download &amp; Auto-Schedule (3h Gap)</span>
         </button>
       </form>
@@ -151,10 +154,10 @@
         </div>
         <div style="display:flex; gap:5px;">
           <button type="button" id="scrollMoreBtn" class="btn-sm secondary" title="Scroll down page to load and harvest more reels">
-            ⬇️ Load More
+            Load More
           </button>
           <button type="button" id="rescanBtn" class="btn-sm secondary">
-            🔄 Rescan
+            Rescan
           </button>
         </div>
       </div>
@@ -178,10 +181,10 @@
       <!-- Bulk Actions -->
       <div class="grabber-actions">
         <button type="button" id="bulkDownloadBtn" class="btn secondary" disabled>
-          📥 Download Selected to PC
+          Download Selected to PC
         </button>
         <button type="button" id="bulkScheduleBtn" class="btn primary" disabled>
-          ⚡ Send Selected to YouTube (3h Gap)
+          Send Selected to YouTube (3h Gap)
         </button>
       </div>
     </div>

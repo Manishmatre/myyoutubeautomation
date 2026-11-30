@@ -2035,8 +2035,8 @@ textarea:focus {
   }
 
   .topbar {
-    padding: 10px 14px;
-    gap: 10px;
+    padding: 10px 12px;
+    gap: 8px;
   }
 
   .topbar-left {
@@ -2061,16 +2061,65 @@ textarea:focus {
     max-width: 100% !important;
   }
 
-  .yt-studio-table-wrap,
-  .yt-published-table-wrap {
-    display: block;
-    width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+  /* Responsive Mobile Card List for Content and Published Tables */
+  .yt-studio-table thead,
+  .yt-published-table-wrap table thead {
+    display: none;
   }
 
-  .yt-studio-table {
-    min-width: 680px;
+  .yt-studio-table,
+  .yt-studio-table tbody,
+  .yt-published-table-wrap table,
+  .yt-published-table-wrap table tbody {
+    display: block;
+    width: 100% !important;
+    min-width: 100% !important;
+  }
+
+  .yt-studio-row,
+  .yt-published-row {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #0d1024;
+    border: 1px solid rgba(167, 139, 250, 0.16);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+
+  .yt-studio-row td,
+  .yt-published-row td {
+    display: flex;
+    padding: 0 !important;
+    border: none !important;
+    width: 100% !important;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .yt-studio-row td:first-child,
+  .yt-published-row td:first-child {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+    padding-bottom: 10px !important;
+  }
+
+  .yt-studio-cell-video {
+    width: 100%;
+  }
+
+  .yt-studio-row td:last-child,
+  .yt-published-row td:last-child {
+    margin-top: 4px;
+    padding-top: 8px !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
+    justify-content: flex-end;
+  }
+
+  .yt-studio-actions-row {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .video-modal-backdrop {
@@ -2098,11 +2147,25 @@ textarea:focus {
   .daily-automation-grid {
     grid-template-columns: 1fr;
   }
+
+  /* Touch targets minimum 38-40px for mobile ergonomics */
+  button.btn, 
+  .icon-btn,
+  .nav-tab,
+  input,
+  select {
+    min-height: 38px;
+  }
+
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+  }
 }
 
 @media (max-width: 480px) {
   .main {
-    padding: 12px 10px 32px;
+    padding: 10px 8px 32px;
   }
 
   .topbar {
@@ -2123,5 +2186,9 @@ textarea:focus {
     width: 96vw;
     max-height: 92vh;
     padding: 12px;
+  }
+
+  .video-library-grid {
+    grid-template-columns: 1fr !important;
   }
 }
