@@ -216,7 +216,42 @@ app.post(
 );
 
 app.use(express.json({ limit: "2mb" }));
+
+function cleanBaseName(filePath: string): string {
+  return filePath.replace(/\\/g, "/").split("/").pop() || "";
+}
+
+function sendFallbackThumbnailSvg(res: Response, title = "Video Preview"): void {
+  const safeTitle = title.replace(/[<>&"]/g, "").slice(0, 42);
+  res.setHeader("Content-Type", "image/svg+xml");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.status(200).send(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0e1d"/>
+      <stop offset="100%" stop-color="#1b1734"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <circle cx="320" cy="160" r="40" fill="#8b5cf6" fill-opacity="0.25"/>
+  <polygon points="312,144 336,160 312,176" fill="#a78bfa"/>
+  <text x="320" y="235" fill="#94a3b8" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="500" text-anchor="middle">${safeTitle}</text>
+</svg>`);
+}
+
 app.use("/media/out", express.static(path.resolve(process.cwd(), "out")));
+
+// Fallback for missing static thumbnails in /media/out/thumbnails/* to prevent browser 404s
+app.get("/media/out/thumbnails/:file", (req, res) => {
+  const fileName = cleanBaseName(req.params.file);
+  const outThumb = path.resolve(process.cwd(), "out", "thumbnails", fileName);
+  if (fs.existsSync(outThumb)) {
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.sendFile(outThumb);
+    return;
+  }
+  sendFallbackThumbnailSvg(res, fileName.replace(/\.[^.]+$/, ""));
+});
 
 // Lightweight sliding-window rate limiter on auth endpoints
 const authAttempts = new Map<string, number[]>();
@@ -1851,13 +1886,15 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
 
   // Multi-candidate file path resolution to withstand docker mounts, path separators, or migrations
   let filePath = video?.mp4Path || "";
+  const rawBase = filePath ? cleanBaseName(filePath) : "";
   if (!filePath || !fs.existsSync(filePath)) {
     const candidatePaths = [
       path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", `${projectId}.mp4`),
       path.resolve(process.cwd(), "data", "uploads", `${projectId}.mp4`),
       path.resolve(process.cwd(), "out", `${projectId}.mp4`),
-      filePath ? path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "", path.basename(filePath)) : "",
-      filePath ? path.resolve(process.cwd(), "out", path.basename(filePath)) : "",
+      rawBase ? path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", rawBase) : "",
+      rawBase ? path.resolve(process.cwd(), "data", "uploads", rawBase) : "",
+      rawBase ? path.resolve(process.cwd(), "out", rawBase) : "",
     ].filter(Boolean);
 
     for (const cand of candidatePaths) {
@@ -1868,40 +1905,40 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
     }
   }
 
-  // Also check glob in out/ for projectId
+  // Also check glob in out/ and data/uploads/ for projectId with any video extension (.mp4, .mov, .webm, .m4v)
   if (!filePath || !fs.existsSync(filePath)) {
-    const outDir = path.resolve(process.cwd(), "out");
-    if (fs.existsSync(outDir)) {
+    const searchDirs = [
+      path.resolve(process.cwd(), "data", "uploads"),
+      path.resolve(process.cwd(), "out"),
+    ];
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
       try {
-        const files = fs.readdirSync(outDir);
-        const match = files.find((f) => f.includes(projectId) && f.endsWith(".mp4"));
-        if (match) filePath = path.join(outDir, match);
-      } catch {
-        // ignore out dir scan error
-      }
-    }
-  }
-
-  if (!filePath || !fs.existsSync(filePath)) {
-    // Fallback search across data/uploads subdirectories
-    const uploadsDir = path.resolve(process.cwd(), "data", "uploads");
-    if (fs.existsSync(uploadsDir)) {
-      try {
-        const findInDir = (dir: string): string | null => {
-          const entries = fs.readdirSync(dir, { withFileTypes: true });
+        const findVideo = (currentDir: string, depth = 0): string | null => {
+          if (depth > 3) return null;
+          const entries = fs.readdirSync(currentDir, { withFileTypes: true });
           for (const entry of entries) {
-            const full = path.join(dir, entry.name);
+            const full = path.join(currentDir, entry.name);
             if (entry.isDirectory()) {
-              const found = findInDir(full);
-              if (found) return found;
-            } else if (entry.name === `${projectId}.mp4` || (video?.mp4Path && entry.name === path.basename(video.mp4Path))) {
-              return full;
+              const res = findVideo(full, depth + 1);
+              if (res) return res;
+            } else if (
+              entry.name.startsWith(projectId) ||
+              (rawBase && entry.name === rawBase)
+            ) {
+              const ext = path.extname(entry.name).toLowerCase();
+              if ([".mp4", ".mov", ".webm", ".m4v", ".mkv"].includes(ext)) {
+                return full;
+              }
             }
           }
           return null;
         };
-        const discovered = findInDir(uploadsDir);
-        if (discovered) filePath = discovered;
+        const match = findVideo(dir);
+        if (match) {
+          filePath = match;
+          break;
+        }
       } catch {
         /* ignore directory search error */
       }
@@ -1999,15 +2036,19 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
     db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
     db.rendered_videos.find((item) => item.projectId === projectId);
 
+  const project = db.video_projects.find((p) => p._id === projectId);
   let thumbPath = video?.thumbnailPath || "";
+  const rawThumbBase = thumbPath ? cleanBaseName(thumbPath) : "";
   if (!thumbPath || !fs.existsSync(thumbPath)) {
     const candidateThumbs = [
-      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}.jpg`),
-      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}-thumbnail.jpg`),
+      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", `${projectId}.jpg`),
+      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", `${projectId}-thumbnail.jpg`),
       path.resolve(process.cwd(), "data", "uploads", `${projectId}.jpg`),
+      rawThumbBase ? path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", rawThumbBase) : "",
+      rawThumbBase ? path.resolve(process.cwd(), "out", "thumbnails", rawThumbBase) : "",
       path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.jpg`),
       path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.png`),
-    ];
+    ].filter(Boolean);
     for (const cand of candidateThumbs) {
       if (fs.existsSync(cand)) {
         thumbPath = cand;
@@ -2027,7 +2068,8 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
       res.sendFile(defaultThumb);
       return;
     }
-    res.status(404).json({ error: "Video thumbnail is not available." });
+    // Return clean dynamic SVG placeholder poster (HTTP 200) instead of throwing 404 in browser console
+    sendFallbackThumbnailSvg(res, project?.title || video?.compositionId || "Video Preview");
     return;
   }
 
@@ -2518,8 +2560,14 @@ app.post("/api/publish/run/:jobId", requireAuth, async (req: AuthenticatedReques
       : await processPublishingJob(jobId, req.workspaceId!);
     res.json(updatedJob);
   } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : String(err),
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isInvalidGrant = /invalid_grant/i.test(rawMsg);
+    const authDesc = describeYouTubeAuthorizationError(err);
+    res.status(isInvalidGrant ? 401 : 500).json({
+      error: isInvalidGrant
+        ? "YouTube authorization expired or was revoked by Google (invalid_grant). Please reconnect this YouTube channel in Channels settings to authorize uploading."
+        : authDesc || rawMsg,
+      code: isInvalidGrant ? "YOUTUBE_REAUTH_REQUIRED" : "PUBLISH_FAILED",
     });
   }
 });

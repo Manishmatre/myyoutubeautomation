@@ -715,7 +715,13 @@ export const App: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorBanner(data.error || "Failed to publish video to YouTube.");
+        if (data.code === "YOUTUBE_REAUTH_REQUIRED" || /invalid_grant/i.test(data.error || "")) {
+          setErrorBanner(
+            "⚠️ YouTube authorization expired or was revoked by Google (invalid_grant). Click 'Reconnect Channel with Google' below to re-authorize."
+          );
+        } else {
+          setErrorBanner(data.error || "Failed to publish video to YouTube.");
+        }
       } else {
         await refresh();
       }
@@ -1080,8 +1086,14 @@ export const App: React.FC = () => {
         body: JSON.stringify({ publishNow: !uploadProject.seo.publishAtIso }),
       });
       if (!publishRes.ok) {
-        const body = (await publishRes.json()) as { error?: string };
-        setErrorBanner(body.error || "Video is queued, but YouTube upload did not start");
+        const body = (await publishRes.json()) as { error?: string; code?: string };
+        if (body.code === "YOUTUBE_REAUTH_REQUIRED" || /invalid_grant/i.test(body.error || "")) {
+          setErrorBanner(
+            "⚠️ YouTube authorization expired or was revoked by Google (invalid_grant). Click 'Reconnect Channel with Google' below to re-authorize."
+          );
+        } else {
+          setErrorBanner(body.error || "Video is queued, but YouTube upload did not start");
+        }
         await refresh();
         return;
       }
@@ -1544,7 +1556,24 @@ export const App: React.FC = () => {
             }}
           >
             <strong style={{ color: "#f87171", fontSize: 13 }}>{errorBanner}</strong>
-            <div className="row">
+            <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              {/invalid_grant|authorization expired|reconnect/i.test(errorBanner) ? (
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 5, background: "linear-gradient(135deg, #ef4444, #dc2626)", color: "#fff", fontWeight: 600 }}
+                  onClick={() => {
+                    const targetChannel = state?.channels.find((c) => c.connected) || state?.channels[0];
+                    if (targetChannel) {
+                      void handleConnectChannel(targetChannel.channelKey);
+                    } else {
+                      handleSelectTab("channels");
+                    }
+                  }}
+                >
+                  <RefreshCw size={13} /> Reconnect YouTube Channel
+                </button>
+              ) : null}
               {retryRenderProjectId && /voiceover synthesis failed/i.test(errorBanner) ? (
                 <button type="button" className="btn sm" onClick={() => void handleRenderVideo(retryRenderProjectId)}>
                   Retry Render
@@ -2046,7 +2075,7 @@ export const App: React.FC = () => {
                                 title="Click to play video preview"
                               >
                                 {video?.thumbnailUrl ? (
-                                  <img className="yt-studio-thumb-img" src={video.thumbnailUrl} alt={draft.title} />
+                                  <img className="yt-studio-thumb-img" src={video.thumbnailUrl} alt={draft.title} onError={(e) => { (e.target as HTMLElement).style.display = "none"; }} />
                                 ) : (
                                   <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: "#0e1226", color: "#64748b" }}>
                                     <Film size={18} />
@@ -3916,7 +3945,7 @@ export const App: React.FC = () => {
                 {/* Video Preview & File Info Pill */}
                 <div style={{ display: "flex", gap: 12, alignItems: "center", background: "#13172c", padding: 10, borderRadius: 8, marginTop: 12 }}>
                   {video?.thumbnailUrl ? (
-                    <img src={video.thumbnailUrl} alt="Thumbnail" style={{ width: 80, height: 48, objectFit: "cover", borderRadius: 4 }} />
+                    <img src={video.thumbnailUrl} alt="Thumbnail" style={{ width: 80, height: 48, objectFit: "cover", borderRadius: 4 }} onError={(e) => { (e.target as HTMLElement).style.display = "none"; }} />
                   ) : (
                     <div style={{ width: 80, height: 48, background: "#1e2442", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <Film size={22} style={{ color: "#64748b" }} />

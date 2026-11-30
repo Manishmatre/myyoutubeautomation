@@ -210,6 +210,12 @@ export async function processPublishingJob(
       message.includes("quotaExceeded") ||
       message.includes("exceeded the number of videos") ||
       message.includes("exceeded upload limit");
+    const isInvalidGrant = /invalid_grant/i.test(message);
+    const friendlyError = isQuotaError
+      ? "YouTube daily upload limit reached (uploadLimitExceeded). Studio will safely hold this video and auto-resume uploading when YouTube quota resets."
+      : isInvalidGrant
+        ? "YouTube authorization expired or revoked by Google (invalid_grant). Please reconnect your YouTube channel in Channels settings to re-authorize."
+        : message;
 
     updateDb((draft) => {
       const idx = draft.publishing_jobs.findIndex((j) => j._id === jobId);
@@ -219,11 +225,24 @@ export async function processPublishingJob(
           // If YouTube daily limit was reached, keep scheduled so it automatically resumes
           status: isQuotaError ? "scheduled" : "failed",
           retryCount: draft.publishing_jobs[idx].retryCount + 1,
-          lastError: isQuotaError
-            ? "YouTube daily upload limit reached (uploadLimitExceeded). Studio will safely hold this video and auto-resume uploading when YouTube quota resets."
-            : message,
+          lastError: friendlyError,
           updatedAt: new Date().toISOString(),
         };
+      }
+      if (isInvalidGrant) {
+        draft.youtube_tokens = draft.youtube_tokens.filter(
+          (t) => !(t.channelKey === job.channelKey && t.workspaceId === job.workspaceId),
+        );
+        const chIdx = draft.youtube_channels.findIndex(
+          (c) => c.channelKey === job.channelKey && c.workspaceId === job.workspaceId,
+        );
+        if (chIdx >= 0) {
+          draft.youtube_channels[chIdx] = {
+            ...draft.youtube_channels[chIdx],
+            connected: false,
+            updatedAt: new Date().toISOString(),
+          };
+        }
       }
     });
     throw err;
@@ -284,9 +303,37 @@ export async function publishJobNow(jobId: string, workspaceId: string): Promise
     void dispatchWorkspaceWebhook(workspaceId, "video.published", { jobId, channelKey: job.channelKey, youtubeVideoId: job.youtubeVideoId, youtubeUrl: job.youtubeUrl, simulated: job.simulated });
     return readDb().publishing_jobs.find((item) => item._id === jobId && item.workspaceId === workspaceId)!;
   } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    const isInvalidGrant = /invalid_grant/i.test(errorMsg);
+    const friendlyError = isInvalidGrant
+      ? "YouTube authorization expired or revoked by Google (invalid_grant). Please reconnect your YouTube channel in Channels settings to re-authorize."
+      : errorMsg;
     updateDb((draft) => {
       const index = draft.publishing_jobs.findIndex((item) => item._id === jobId && item.workspaceId === workspaceId);
-      if (index >= 0) draft.publishing_jobs[index] = { ...draft.publishing_jobs[index], status: "failed", retryCount: draft.publishing_jobs[index].retryCount + 1, lastError: error instanceof Error ? error.message : String(error), updatedAt: new Date().toISOString() };
+      if (index >= 0) {
+        draft.publishing_jobs[index] = {
+          ...draft.publishing_jobs[index],
+          status: "failed",
+          retryCount: draft.publishing_jobs[index].retryCount + 1,
+          lastError: friendlyError,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      if (isInvalidGrant) {
+        draft.youtube_tokens = draft.youtube_tokens.filter(
+          (t) => !(t.channelKey === job.channelKey && t.workspaceId === workspaceId),
+        );
+        const chIdx = draft.youtube_channels.findIndex(
+          (c) => c.channelKey === job.channelKey && c.workspaceId === workspaceId,
+        );
+        if (chIdx >= 0) {
+          draft.youtube_channels[chIdx] = {
+            ...draft.youtube_channels[chIdx],
+            connected: false,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
     });
     throw error;
   } finally {
