@@ -546,7 +546,7 @@ scheduleForm.addEventListener("submit", async (e) => {
       const isInstagramProfile = activeTab?.url && (activeTab.url.includes(`instagram.com/${cleanUser}`) || inputVal.startsWith("@"));
 
       if (isInstagramProfile && discoveredVideos.length > 0) {
-        const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+        const candidateList = allowDuplicates ? discoveredVideos : discoveredVideos.filter((v) => !v.isAlreadyImported);
         const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
         if (toSend.length > 0) {
           payloadItems = toSend.map((v) => ({
@@ -560,33 +560,80 @@ scheduleForm.addEventListener("submit", async (e) => {
         }
       }
 
-      // 2. If no videos were scanned yet and user entered an @handle,
-      // harvest reels automatically in the browser background so it NEVER blocks!
+      // 1. Try direct browser-origin API fetch with user's Chrome session & cookies
       if (!payloadItems || payloadItems.length === 0) {
-        showResult(`Harvesting reels for @${cleanUser} via Chrome...`, "loading");
+        showResult(`Fetching public reels for @${cleanUser} directly from Chrome...`, "loading");
+        try {
+          const igApiUrl = `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(cleanUser)}`;
+          const igRes = await fetch(igApiUrl, {
+            headers: {
+              "X-IG-App-ID": "936619743392459",
+              Accept: "*/*",
+            },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (igRes.ok) {
+            const igData = await igRes.json();
+            const edges = igData?.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
+            const candidateVideos = [];
+            for (const edge of edges) {
+              const node = edge.node;
+              if (!node || !node.is_video) continue;
+              const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${cleanUser}`;
+              const shortcode = node.shortcode;
+              const directUrl = node.video_url || (shortcode ? `https://www.instagram.com/reel/${shortcode}/` : null);
+              if (directUrl) {
+                candidateVideos.push({
+                  url: directUrl,
+                  caption,
+                  thumbnail: node.display_url,
+                  shortcode,
+                  postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
+                  handle: cleanUser,
+                });
+              }
+            }
+            if (candidateVideos.length > 0) {
+              discoveredVideos = candidateVideos.map((v) => ({
+                ...v,
+                isAlreadyImported: importedUrlsSet.has(v.url.toLowerCase()) || (v.postUrl ? importedUrlsSet.has(v.postUrl.toLowerCase()) : false),
+              }));
+              const candidateList = allowDuplicates
+                ? candidateVideos
+                : candidateVideos.filter((v) => !importedUrlsSet.has(v.url.toLowerCase()) && (!v.postUrl || !importedUrlsSet.has(v.postUrl.toLowerCase())));
+              payloadItems = (candidateList.length > 0 ? candidateList : candidateVideos).slice(0, maxVideos);
+            }
+          }
+        } catch (err) {
+          console.warn("Direct browser IG API fetch error:", err);
+        }
+      }
 
+      // 2. Fallback: Query or open profile tab in active Chrome window
+      if (!payloadItems || payloadItems.length === 0) {
         const targetProfileUrl = `https://www.instagram.com/${cleanUser}/reels/`;
         const allTabs = await chrome.tabs.query({});
         let igTab = allTabs.find((t) => t.url && t.url.includes(`instagram.com/${cleanUser}`));
-        let tempCreated = false;
 
         if (!igTab || !igTab.id) {
-          igTab = await chrome.tabs.create({ url: targetProfileUrl, active: false });
-          tempCreated = true;
-          // Wait 3.5s for page to render reels
-          await new Promise((r) => setTimeout(r, 3500));
+          igTab = await chrome.tabs.create({ url: targetProfileUrl, active: true });
+          showResult(`Opened @${cleanUser} profile in Chrome! Harvesting reels from active page...`, "loading");
+          await new Promise((r) => setTimeout(r, 2500));
+        } else {
+          await chrome.tabs.update(igTab.id, { active: true });
         }
 
         try {
           let scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
           if (!scanRes || !scanRes.videos || scanRes.videos.length === 0) {
             await chrome.scripting.executeScript({ target: { tabId: igTab.id }, files: ["content.js"] }).catch(() => null);
+            await new Promise((r) => setTimeout(r, 800));
             scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
           }
 
           if (scanRes && Array.isArray(scanRes.videos) && scanRes.videos.length > 0) {
             discoveredVideos = scanRes.videos;
-            const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+            const candidateList = allowDuplicates ? discoveredVideos : discoveredVideos.filter((v) => !v.isAlreadyImported);
             const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
             payloadItems = toSend.map((v) => ({
               url: v.url,
@@ -597,11 +644,13 @@ scheduleForm.addEventListener("submit", async (e) => {
               handle: cleanUser,
             }));
           }
-        } finally {
-          if (tempCreated && igTab?.id) {
-            chrome.tabs.remove(igTab.id).catch(() => {});
-          }
-        }
+        } catch {}
+      }
+
+      if (!payloadItems || payloadItems.length === 0) {
+        throw new Error(
+          `Could not harvest reels for @${cleanUser}. Please click "Open Profile & Harvest All Reels" to load the profile in your browser first, then click Download!`
+        );
       }
     }
 

@@ -77,7 +77,37 @@ sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-If the VPS uses Nginx or a hosting panel proxy, add an equivalent virtual host for `myyoutube.arionextech.in` that proxies to the same localhost upstream and obtains TLS using the VPS's existing certificate workflow.
+If the VPS uses Nginx, use this configuration block in `/etc/nginx/sites-available/myyoutube.arionextech.in`:
+
+```nginx
+server {
+    server_name myyoutube.arionextech.in;
+    client_max_body_size 500M;
+
+    location / {
+        proxy_pass http://127.0.0.1:5100;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_cache_bypass $http_upgrade;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 300s timeouts prevent 504 Gateway Timeouts during video downloads & FFmpeg transcoding
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+        send_timeout 300s;
+    }
+}
+```
+
+Reload Nginx:
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 ## 5. Verify the live domain
 

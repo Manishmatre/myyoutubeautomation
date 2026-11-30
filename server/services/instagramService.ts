@@ -169,7 +169,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       reject(err);
     });
 
-    request.setTimeout(25_000, () => {
+    request.setTimeout(12_000, () => {
       request.destroy();
       try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(new Error("Video download timed out"));
@@ -177,7 +177,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
   });
 }
 
-async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 3): Promise<number> {
+async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 1): Promise<number> {
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -186,7 +186,7 @@ async function downloadFileWithRetry(url: string, destination: string, maxAttemp
       lastError = err instanceof Error ? err : new Error(String(err));
       console.warn(`[Download] Attempt ${attempt}/${maxAttempts} failed for ${url.slice(0, 80)}: ${lastError.message}`);
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        await new Promise((r) => setTimeout(r, 600 * attempt));
       }
     }
   }
@@ -211,7 +211,13 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
 
     try {
       const proc = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "ignore"] });
+      const timer = setTimeout(() => {
+        try { proc.kill("SIGKILL"); } catch { /* ignore kill error */ }
+        resolve(false);
+      }, 12_000);
+
       proc.on("close", (code) => {
+        clearTimeout(timer);
         if (code === 0 && isValidMp4File(destination)) {
           resolve(true);
         } else {
@@ -219,6 +225,7 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
         }
       });
       proc.on("error", () => {
+        clearTimeout(timer);
         resolve(false);
       });
     } catch {
@@ -466,7 +473,7 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
       headers["Cookie"] = cookie;
     }
 
-    const res = await fetch(profileUrl, { headers });
+    const res = await fetch(profileUrl, { headers, signal: AbortSignal.timeout(5000) });
 
     if (res.ok) {
       const data = (await res.json()) as {
@@ -505,19 +512,14 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
             handle: username,
           });
         } else if (shortcode) {
-          const resolved = await resolveReelFromEmbed(shortcode);
-          if (resolved) {
-            items.push({ ...resolved, handle: username });
-          } else {
-            items.push({
-              url: `https://www.instagram.com/reel/${shortcode}/`,
-              caption,
-              thumbnail: node.display_url,
-              shortcode,
-              postUrl,
-              handle: username,
-            });
-          }
+          items.push({
+            url: `https://www.instagram.com/reel/${shortcode}/`,
+            caption,
+            thumbnail: node.display_url,
+            shortcode,
+            postUrl,
+            handle: username,
+          });
         }
         if (items.length >= maxCount) break;
       }
@@ -527,7 +529,7 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
       // Attempt 2: Alternative ?__a=1&__d=dis endpoint
       try {
         const altUrl = `https://www.instagram.com/${encodeURIComponent(username)}/?__a=1&__d=dis`;
-        const altRes = await fetch(altUrl, { headers });
+        const altRes = await fetch(altUrl, { headers, signal: AbortSignal.timeout(5000) });
         if (altRes.ok) {
           const altData = (await altRes.json()) as {
             graphql?: { user?: { edge_owner_to_timeline_media?: { edges?: Array<{ node?: { is_video?: boolean; video_url?: string; display_url?: string; shortcode?: string; edge_media_to_caption?: { edges?: Array<{ node?: { text?: string } }> } } }> } } };
@@ -548,8 +550,14 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
                 handle: username,
               });
             } else if (shortcode) {
-              const resolved = await resolveReelFromEmbed(shortcode);
-              if (resolved) items.push({ ...resolved, handle: username });
+              items.push({
+                url: `https://www.instagram.com/reel/${shortcode}/`,
+                caption,
+                thumbnail: node.display_url,
+                shortcode,
+                postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
+                handle: username,
+              });
             }
             if (items.length >= maxCount) break;
           }
