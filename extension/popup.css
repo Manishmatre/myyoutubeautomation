@@ -467,6 +467,10 @@ input:focus, select:focus, textarea:focus {
   line-height: 1.4;
 }
 
+.hidden {
+  display: none !important;
+}
+
 .result-box.hidden {
   display: none;
 }

@@ -169,7 +169,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       reject(err);
     });
 
-    request.setTimeout(120_000, () => {
+    request.setTimeout(25_000, () => {
       request.destroy();
       try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(new Error("Video download timed out"));
@@ -305,7 +305,7 @@ export async function resolveReelFromEmbed(shortcode: string, cookie?: string): 
     };
     if (cookie) headers["Cookie"] = cookie;
 
-    const res = await fetch(embedUrl, { headers });
+    const res = await fetch(embedUrl, { headers, signal: AbortSignal.timeout(6000) });
 
     if (res.ok) {
       const html = await res.text();
@@ -363,6 +363,7 @@ export async function resolveReelFromEmbed(shortcode: string, cookie?: string): 
           "X-Requested-With": "XMLHttpRequest",
           Cookie: cookie,
         },
+        signal: AbortSignal.timeout(6000),
       });
       if (res.ok) {
         const data = (await res.json()) as Record<string, unknown>;

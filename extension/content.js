@@ -201,7 +201,65 @@
       }
     });
 
-    // D. Popular Downloader Sites (SnapInsta, SaveInsta, FastDL, etc.)
+    // D. Comprehensive Downloader Sites (FastDL, SaveInsta, SnapInsta, InDown, etc.)
+    const isDownloaderSite =
+      /fastdl|snapinsta|saveinsta|indown|sssinstagram|instagramdownloader|instaviewer|igdownloader/i.test(window.location.hostname) ||
+      Boolean(document.querySelector("input[placeholder*='Instagram'], input[placeholder*='username'], .download-wrapper, .search-form"));
+
+    if (isDownloaderSite) {
+      const cardSelectors = [
+        ".output-item",
+        ".download-item",
+        ".result-item",
+        ".item",
+        ".card",
+        ".media-card",
+        ".download-wrapper .row > div",
+        ".list-unstyled > li",
+        ".download-box",
+        "article",
+      ];
+      const cardNodes = document.querySelectorAll(cardSelectors.join(", "));
+
+      cardNodes.forEach((card, idx) => {
+        const link = card.querySelector(
+          "a.btn-download, a[data-event='download_btn'], a.download-btn, a[download], a[href*='.mp4'], a[href*='fbcdn'], a[href*='cdninstagram'], a.btn-primary, a[href*='download']"
+        );
+        if (!link || !link.href || link.href.startsWith("javascript:")) return;
+
+        const img = card.querySelector("img");
+        const thumbnail = img ? (img.getAttribute("data-src") || img.src) : null;
+
+        const textEl = card.querySelector(".caption, .desc, .text, p, h3, h4, h5, .title, .info, .card-text");
+        let caption = textEl ? textEl.innerText.trim() : "";
+        if (!caption && img) {
+          const alt = img.getAttribute("alt") || "";
+          if (alt && !alt.toLowerCase().includes("thumbnail") && !alt.toLowerCase().includes("download")) {
+            caption = alt.trim();
+          }
+        }
+        if (!caption) {
+          caption = `Reel from ${window.location.hostname} #${idx + 1}`;
+        }
+
+        const cleanedTitle = caption.replace(/^(download|video|reel)\s*/i, "").trim().slice(0, 60) || `Video #${idx + 1}`;
+        const igLink = card.querySelector("a[href*='instagram.com/reel/'], a[href*='instagram.com/p/']");
+        const postUrl = igLink ? igLink.href : null;
+        const shortcode = postUrl ? postUrl.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1] : null;
+
+        addVideo({
+          url: link.href,
+          title: cleanedTitle,
+          caption: caption,
+          thumbnail: thumbnail,
+          shortcode: shortcode,
+          postUrl: postUrl || link.href,
+          duration: null,
+        });
+      });
+    }
+
+    // Generic fallback for popular downloader site buttons
     document
       .querySelectorAll(".download-bottom a, .download-items__btn a, a.btn-download, a[data-event='download_btn'], a.download-btn")
       .forEach((btn) => {
@@ -215,6 +273,61 @@
       });
 
     return found;
+  }
+
+  // Active reel detector on Instagram
+  function getActiveReelInfo() {
+    const isInstagram = window.location.hostname.includes("instagram.com");
+    if (!isInstagram) return null;
+
+    const allVideos = Array.from(document.querySelectorAll("video"));
+    if (allVideos.length === 0) return null;
+
+    let activeVid = allVideos.find((v) => !v.paused && v.currentTime > 0);
+    if (!activeVid) {
+      const centerY = window.innerHeight / 2;
+      activeVid = allVideos.reduce((best, v) => {
+        const rect = v.getBoundingClientRect();
+        const dist = Math.abs(rect.top + rect.height / 2 - centerY);
+        return dist < best.dist ? { vid: v, dist } : best;
+      }, { vid: allVideos[0], dist: Infinity }).vid;
+    }
+
+    if (!activeVid) return null;
+
+    const parent = activeVid.closest("article") || activeVid.closest("[role='dialog']") || activeVid.parentElement?.parentElement;
+
+    let reelUrl = window.location.href;
+    const reelLink = parent?.querySelector("a[href*='/reel/'], a[href*='/p/']");
+    if (reelLink?.href) reelUrl = reelLink.href;
+
+    const shortcode = reelUrl.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1] || null;
+
+    const captionEl = parent?.querySelector("h1, span._ap3a, div._a9zs, [dir='auto']");
+    let caption = captionEl?.innerText?.trim() || "";
+
+    let handle = null;
+    const handleEl = parent?.querySelector("a[role='link'][href^='/']");
+    if (handleEl) {
+      const m = handleEl.getAttribute("href")?.match(/^\/([a-zA-Z0-9._]+)/);
+      if (m && !["explore", "reels", "direct", "stories"].includes(m[1])) {
+        handle = m[1];
+      }
+    }
+
+    const thumbnail = activeVid.poster || parent?.querySelector("img")?.src || null;
+    const directMp4 = activeVid.src || activeVid.currentSrc || null;
+
+    return {
+      url: directMp4 || reelUrl,
+      directMp4,
+      postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : reelUrl,
+      shortcode,
+      handle,
+      caption: caption || `Instagram Reel #${shortcode || "Active"}`,
+      title: (caption || `Instagram Reel #${shortcode || "Active"}`).slice(0, 60),
+      thumbnail,
+    };
   }
 
   // 2. Respond to extension requests
@@ -300,22 +413,53 @@
         sendResponse({ success: false, error: "Could not resolve stream in page" });
       })();
       return true;
+    } else if (request.type === "GET_ACTIVE_REEL") {
+      const active = getActiveReelInfo();
+      sendResponse({ success: Boolean(active), reel: active });
+      return true;
     }
   });
 
-  // 3. Floating Button on Instagram Reels
+  // 3. Floating Button & In-Page Toast on Instagram Reels
+  function showToast(text, isError = false) {
+    let toast = document.getElementById("viralmotion-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "viralmotion-toast";
+      document.body.appendChild(toast);
+    }
+    toast.style.borderColor = isError ? "#f87171" : "#8b5cf6";
+    toast.innerHTML = `<span>${isError ? "⚠️" : "⚡"}</span><span>${text}</span>`;
+    toast.style.display = "flex";
+    setTimeout(() => {
+      toast.style.display = "none";
+    }, 4500);
+  }
+
   function createFloatingButton() {
     if (document.getElementById("viralmotion-float-btn")) return;
 
     const btn = document.createElement("button");
     btn.id = "viralmotion-float-btn";
-    btn.innerHTML = `<span style="font-size:16px;">⚡</span><span>Schedule to YouTube</span>`;
-    btn.title = "Auto-Schedule this Reel to YouTube with 3-Hour Gap";
+    btn.innerHTML = `<span style="font-size:16px;">⚡</span><span>Schedule Reel</span>`;
+    btn.title = "1-Click Auto-Schedule This Active Reel to YouTube (3h Gap)";
 
     btn.addEventListener("click", () => {
+      const active = getActiveReelInfo();
       chrome.runtime.sendMessage({
-        type: "OPEN_VIRALMOTION_POPUP",
-        url: window.location.href,
+        type: "SCHEDULE_ACTIVE_REEL_DIRECT",
+        reel: active,
+      }, (res) => {
+        if (res && res.success) {
+          showToast(`🎉 Scheduled "${(active?.title || 'Reel').slice(0, 30)}..." to YouTube!`, false);
+        } else if (res && res.error) {
+          showToast(res.error, true);
+        } else {
+          chrome.runtime.sendMessage({
+            type: "OPEN_VIRALMOTION_POPUP",
+            url: window.location.href,
+          });
+        }
       });
     });
 
@@ -323,7 +467,11 @@
   }
 
   function checkUrlAndInject() {
-    if (window.location.href.includes("instagram.com/reel/") || window.location.href.includes("instagram.com/p/")) {
+    if (
+      window.location.href.includes("instagram.com/reel/") ||
+      window.location.href.includes("instagram.com/reels/") ||
+      window.location.href.includes("instagram.com/p/")
+    ) {
       createFloatingButton();
     }
   }

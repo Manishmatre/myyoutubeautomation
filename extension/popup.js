@@ -12,6 +12,16 @@ const tabScheduler = document.getElementById("tabScheduler");
 const tabGrabber = document.getElementById("tabGrabber");
 const grabberCountBadge = document.getElementById("grabberCountBadge");
 
+// Active Reel Elements
+const activeReelCard = document.getElementById("activeReelCard");
+const activeReelHandle = document.getElementById("activeReelHandle");
+const activeReelThumb = document.getElementById("activeReelThumb");
+const activeReelTitle = document.getElementById("activeReelTitle");
+const activeReelMeta = document.getElementById("activeReelMeta");
+const scheduleActiveReelBtn = document.getElementById("scheduleActiveReelBtn");
+const downloadActiveReelBtn = document.getElementById("downloadActiveReelBtn");
+let currentActiveReel = null;
+
 // Tab 1 Elements
 const scheduleForm = document.getElementById("scheduleForm");
 const channelSelect = document.getElementById("channelSelect");
@@ -98,7 +108,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Detect Active Tab
+  // Detect Active Tab & Query for Active Reel / Downloader Page
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     activeTab = tab;
@@ -106,13 +116,40 @@ document.addEventListener("DOMContentLoaded", async () => {
       pageTitle.textContent = tab.title || "Webpage";
       pageUrl.textContent = tab.url;
 
-      // Auto-detect Instagram profile or reel
-      if (tab.url.includes("instagram.com/reel/") || tab.url.includes("instagram.com/p/")) {
-        instaInput.value = tab.url;
-      } else if (tab.url.includes("instagram.com/")) {
-        const match = tab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/);
-        if (match && match[1] && !["explore", "direct", "stories", "reels"].includes(match[1])) {
-          instaInput.value = `@${match[1]}`;
+      const isDownloader = /fastdl|snapinsta|saveinsta|indown|sssinstagram|instagramdownloader|instaviewer/i.test(tab.url);
+
+      if (isDownloader) {
+        // Auto-switch to Web Video Grabber for FastDL/SaveInsta tools
+        setTimeout(() => switchTab("grabber"), 200);
+      } else if (tab.url.includes("instagram.com")) {
+        // Ask content script for currently playing/visible reel
+        try {
+          const reelRes = await chrome.tabs.sendMessage(tab.id, { type: "GET_ACTIVE_REEL" });
+          if (reelRes?.success && reelRes.reel) {
+            currentActiveReel = reelRes.reel;
+            if (activeReelCard) {
+              activeReelCard.classList.remove("hidden");
+              if (activeReelHandle) activeReelHandle.textContent = currentActiveReel.handle ? `@${currentActiveReel.handle}` : "Active Reel";
+              if (activeReelTitle) activeReelTitle.textContent = currentActiveReel.title || "Instagram Reel";
+              if (activeReelThumb && currentActiveReel.thumbnail) activeReelThumb.src = currentActiveReel.thumbnail;
+              if (activeReelMeta) activeReelMeta.textContent = `Ready for 1-click schedule (${currentActiveReel.shortcode || "Reel"})`;
+            }
+            if (instaInput) {
+              instaInput.value = currentActiveReel.postUrl || tab.url;
+            }
+          }
+        } catch {
+          // Content script not ready or not on a reel
+        }
+
+        // Auto-detect Instagram profile or reel URL into input
+        if (tab.url.includes("instagram.com/reel/") || tab.url.includes("instagram.com/p/")) {
+          instaInput.value = tab.url;
+        } else if (tab.url.includes("instagram.com/")) {
+          const match = tab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/);
+          if (match && match[1] && !["explore", "direct", "stories", "reels"].includes(match[1])) {
+            instaInput.value = `@${match[1]}`;
+          }
         }
       }
 
@@ -121,6 +158,114 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   } catch (err) {
     console.debug("Error querying active tab:", err);
+  }
+
+  // Active Reel Quick Action Button Listeners
+  if (scheduleActiveReelBtn) {
+    scheduleActiveReelBtn.addEventListener("click", async () => {
+      if (!currentActiveReel) return;
+      const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+      const channelKey = channelSelect.value;
+      const gapHours = Number(gapHoursSelect.value) || 3;
+
+      if (!channelKey) {
+        showResult("Please select a target YouTube channel first.", "error");
+        return;
+      }
+
+      scheduleActiveReelBtn.disabled = true;
+      scheduleActiveReelBtn.textContent = "Scheduling...";
+      showResult(`Scheduling active reel "${currentActiveReel.title.slice(0, 30)}..." to YouTube...`, "loading");
+
+      try {
+        let sessionCookie = null;
+        try {
+          sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
+        } catch {}
+
+        const headers = { "Content-Type": "application/json" };
+        if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
+
+        const payload = {
+          channelKey,
+          items: [{
+            url: currentActiveReel.url,
+            caption: currentActiveReel.caption,
+            thumbnail: currentActiveReel.thumbnail,
+            shortcode: currentActiveReel.shortcode,
+            postUrl: currentActiveReel.postUrl,
+            handle: currentActiveReel.handle,
+          }],
+          intervalMinutes: Math.round(gapHours * 60),
+          startMode: "now",
+          maxVideos: 1,
+        };
+
+        const res = await fetch(`${serverUrl}/api/instagram/import`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+          body: JSON.stringify(payload),
+        });
+
+        const resText = await res.text();
+        let data;
+        try {
+          data = JSON.parse(resText);
+        } catch {
+          const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+          throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
+        }
+
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Failed to schedule reel.");
+        }
+
+        void fetchChannelsAndHistory();
+        showResult(
+          `🎉 <strong>Success!</strong> Active reel scheduled to your channel with a ${gapHours}h gap!<br><br>` +
+          `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio &rarr;</a>`,
+          "success"
+        );
+      } catch (err) {
+        showResult(`⚠️ ${err.message}`, "error");
+      } finally {
+        scheduleActiveReelBtn.disabled = false;
+        scheduleActiveReelBtn.textContent = "⚡ Schedule This Reel Now";
+      }
+    });
+  }
+
+  if (downloadActiveReelBtn) {
+    downloadActiveReelBtn.addEventListener("click", async () => {
+      if (!currentActiveReel) return;
+      downloadActiveReelBtn.disabled = true;
+      downloadActiveReelBtn.textContent = "📥 Resolving...";
+      showResult("Resolving direct MP4 stream for active reel...", "loading");
+
+      try {
+        const directUrl = await resolveDirectVideoDownloadUrl(currentActiveReel);
+        if (!directUrl) {
+          throw new Error("Could not resolve MP4 stream for this reel.");
+        }
+
+        const sanitized = (currentActiveReel.title || "reel").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+        const filename = `ViralMotion_${sanitized}_${Date.now()}.mp4`;
+
+        await chrome.downloads.download({
+          url: directUrl,
+          filename: `ViralMotion_Videos/${filename}`,
+          saveAs: false,
+        });
+
+        showResult(`📥 Downloaded active reel to Downloads/ViralMotion_Videos/${filename}!`, "success");
+      } catch (err) {
+        showResult(`⚠️ ${err.message}`, "error");
+      } finally {
+        downloadActiveReelBtn.disabled = false;
+        downloadActiveReelBtn.textContent = "📥 MP4";
+      }
+    });
   }
 
   // Connect to Studio Server & sync Instagram session
@@ -294,68 +439,98 @@ scheduleForm.addEventListener("submit", async (e) => {
     const headers = { "Content-Type": "application/json" };
     if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
-    // 1. If user is currently looking at this Instagram profile in their active tab,
-    // use client-extracted videos directly (100% success rate, bypasses any Instagram blocks!)
+    // 1. If user entered a direct video/reel URL -> Schedule ONLY this 1 video
     let payloadItems = undefined;
+    let maxVideos = Number(videoCountSelect.value) || 50;
     const isUrl = inputVal.startsWith("http");
-    const cleanUser = inputVal.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").split("/")[0].split("?")[0].trim();
-    const isInstagramProfile = activeTab?.url && (activeTab.url.includes(`instagram.com/${cleanUser}`) || inputVal.startsWith("@"));
 
-    if (isInstagramProfile && discoveredVideos.length > 0) {
-      const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
-      const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
-      if (toSend.length > 0) {
-        payloadItems = toSend.map((v) => ({
-          url: v.url,
-          caption: v.caption,
-          thumbnail: v.thumbnail,
-          shortcode: v.shortcode,
-          postUrl: v.postUrl,
-          handle: v.handle || cleanUser,
-        }));
-      }
-    }
+    if (isUrl) {
+      maxVideos = 1;
+      const targetShortcode = inputVal.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
 
-    // 2. If no videos were scanned yet and user entered an @handle,
-    // harvest reels automatically in the browser background so it NEVER blocks!
-    if (!isUrl && (!payloadItems || payloadItems.length === 0)) {
-      showResult(`Harvesting reels for @${cleanUser} via Chrome...`, "loading");
-
-      const targetProfileUrl = `https://www.instagram.com/${cleanUser}/reels/`;
-      const allTabs = await chrome.tabs.query({});
-      let igTab = allTabs.find((t) => t.url && t.url.includes(`instagram.com/${cleanUser}`));
-      let tempCreated = false;
-
-      if (!igTab || !igTab.id) {
-        igTab = await chrome.tabs.create({ url: targetProfileUrl, active: false });
-        tempCreated = true;
-        // Wait 3.5s for page to render reels
-        await new Promise((r) => setTimeout(r, 3500));
-      }
-
-      try {
-        let scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
-        if (!scanRes || !scanRes.videos || scanRes.videos.length === 0) {
-          await chrome.scripting.executeScript({ target: { tabId: igTab.id }, files: ["content.js"] }).catch(() => null);
-          scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
+      if (currentActiveReel && (currentActiveReel.shortcode === targetShortcode || currentActiveReel.postUrl?.includes(targetShortcode))) {
+        payloadItems = [{
+          url: currentActiveReel.url,
+          caption: currentActiveReel.caption,
+          thumbnail: currentActiveReel.thumbnail,
+          shortcode: currentActiveReel.shortcode,
+          postUrl: currentActiveReel.postUrl,
+          handle: currentActiveReel.handle,
+        }];
+      } else if (discoveredVideos.length > 0 && targetShortcode) {
+        const found = discoveredVideos.find((v) => (v.shortcode === targetShortcode || v.postUrl?.includes(targetShortcode)));
+        if (found) {
+          payloadItems = [{
+            url: found.url,
+            caption: found.caption,
+            thumbnail: found.thumbnail,
+            shortcode: found.shortcode,
+            postUrl: found.postUrl,
+            handle: found.handle,
+          }];
         }
+      }
+    } else {
+      // User entered an @handle: Check if we already scanned this profile in active tab
+      const cleanUser = inputVal.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").split("/")[0].split("?")[0].trim();
+      const isInstagramProfile = activeTab?.url && (activeTab.url.includes(`instagram.com/${cleanUser}`) || inputVal.startsWith("@"));
 
-        if (scanRes && Array.isArray(scanRes.videos) && scanRes.videos.length > 0) {
-          discoveredVideos = scanRes.videos;
-          const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
-          const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
+      if (isInstagramProfile && discoveredVideos.length > 0) {
+        const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+        const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
+        if (toSend.length > 0) {
           payloadItems = toSend.map((v) => ({
             url: v.url,
             caption: v.caption,
             thumbnail: v.thumbnail,
             shortcode: v.shortcode,
             postUrl: v.postUrl,
-            handle: cleanUser,
+            handle: v.handle || cleanUser,
           }));
         }
-      } finally {
-        if (tempCreated && igTab?.id) {
-          chrome.tabs.remove(igTab.id).catch(() => {});
+      }
+
+      // 2. If no videos were scanned yet and user entered an @handle,
+      // harvest reels automatically in the browser background so it NEVER blocks!
+      if (!payloadItems || payloadItems.length === 0) {
+        showResult(`Harvesting reels for @${cleanUser} via Chrome...`, "loading");
+
+        const targetProfileUrl = `https://www.instagram.com/${cleanUser}/reels/`;
+        const allTabs = await chrome.tabs.query({});
+        let igTab = allTabs.find((t) => t.url && t.url.includes(`instagram.com/${cleanUser}`));
+        let tempCreated = false;
+
+        if (!igTab || !igTab.id) {
+          igTab = await chrome.tabs.create({ url: targetProfileUrl, active: false });
+          tempCreated = true;
+          // Wait 3.5s for page to render reels
+          await new Promise((r) => setTimeout(r, 3500));
+        }
+
+        try {
+          let scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
+          if (!scanRes || !scanRes.videos || scanRes.videos.length === 0) {
+            await chrome.scripting.executeScript({ target: { tabId: igTab.id }, files: ["content.js"] }).catch(() => null);
+            scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
+          }
+
+          if (scanRes && Array.isArray(scanRes.videos) && scanRes.videos.length > 0) {
+            discoveredVideos = scanRes.videos;
+            const candidateList = discoveredVideos.filter((v) => !v.isAlreadyImported);
+            const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
+            payloadItems = toSend.map((v) => ({
+              url: v.url,
+              caption: v.caption,
+              thumbnail: v.thumbnail,
+              shortcode: v.shortcode,
+              postUrl: v.postUrl,
+              handle: cleanUser,
+            }));
+          }
+        } finally {
+          if (tempCreated && igTab?.id) {
+            chrome.tabs.remove(igTab.id).catch(() => {});
+          }
         }
       }
     }
@@ -377,7 +552,15 @@ scheduleForm.addEventListener("submit", async (e) => {
       body: JSON.stringify(payload),
     });
 
-    const data = await res.json();
+    const resText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(resText);
+    } catch {
+      const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
+    }
+
     if (!res.ok || !data.success) {
       throw new Error(data.error || "Failed to schedule videos.");
     }
@@ -684,7 +867,15 @@ bulkScheduleBtn.addEventListener("click", async () => {
       }),
     });
 
-    const data = await res.json();
+    const resText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(resText);
+    } catch {
+      const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
+    }
+
     if (!res.ok || !data.success) {
       throw new Error(data.error || "Failed to schedule selected videos.");
     }

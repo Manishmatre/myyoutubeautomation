@@ -57,6 +57,29 @@
           <div class="field-hint" id="channelHint">Fetching channels from your Studio...</div>
         </div>
 
+        <!-- Active Reel Quick Action Card (shown when watching/scrolling an Instagram reel) -->
+        <div id="activeReelCard" class="active-reel-card hidden" style="background:linear-gradient(135deg, rgba(139,92,246,0.18), rgba(236,72,153,0.18)); border:1px solid rgba(167,139,250,0.35); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+          <div style="font-size:11px; font-weight:700; color:#a78bfa; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+            <span>⚡ Active Reel on Screen</span>
+            <span id="activeReelHandle" style="color:#f472b6; font-size:11px; font-weight:600;">--</span>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <img id="activeReelThumb" src="" alt="Thumbnail" style="width:48px; height:58px; object-fit:cover; border-radius:6px; background:#1e2442;" />
+            <div style="flex:1; min-width:0;">
+              <div id="activeReelTitle" style="font-size:12px; font-weight:600; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Reel Title</div>
+              <div id="activeReelMeta" style="font-size:11px; color:#94a3b8; margin-top:3px;">1-click direct schedule without entering username</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:8px;">
+            <button type="button" id="scheduleActiveReelBtn" class="btn primary" style="flex:1; padding:6px 10px; font-size:12px;">
+              ⚡ Schedule This Reel Now
+            </button>
+            <button type="button" id="downloadActiveReelBtn" class="btn secondary" style="padding:6px 10px; font-size:12px;" title="Download MP4 to PC">
+              📥 MP4
+            </button>
+          </div>
+        </div>
+
         <!-- Instagram Handle or URL -->
         <div class="form-group">
           <label for="instaInput">Instagram Handle or Video URL</label>
