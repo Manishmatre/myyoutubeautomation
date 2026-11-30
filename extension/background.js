@@ -74,12 +74,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           body: JSON.stringify(payload),
         });
 
-        const resText = await res.text();
+        const contentType = String(res.headers.get("content-type") || "");
         let data;
-        try {
-          data = JSON.parse(resText);
-        } catch {
-          sendResponse({ success: false, error: "Studio server returned timeout / non-JSON." });
+        if (contentType.includes("application/json")) {
+          data = await res.json();
+        } else {
+          const resText = await res.text();
+          const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+          sendResponse({ success: false, error: `Studio server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Server took too long to download video."}` });
           return;
         }
 

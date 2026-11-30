@@ -363,27 +363,49 @@
       }
 
       (async () => {
-        // 1. Try in-page fetch of reel JSON (runs same-origin with active cookies)
-        try {
-          const res = await fetch(`/p/${shortcode}/?__a=1&__d=dis`, {
-            headers: {
-              "X-IG-App-ID": "936619743392459",
-              "X-Requested-With": "XMLHttpRequest",
-              "Accept": "*/*",
-            },
-            credentials: "include",
-          });
-          if (res.ok) {
-            const data = await res.json();
-            const media = data?.graphql?.shortcode_media || data?.items?.[0];
-            const direct = media?.video_url || media?.video_versions?.[0]?.url;
-            if (direct && (direct.includes(".mp4") || direct.includes("cdninstagram") || direct.includes("fbcdn"))) {
-              sendResponse({ success: true, directUrl: direct });
-              return;
+        let foundCaption = null;
+        let foundThumb = null;
+        let foundHandle = null;
+
+        // 1. Try in-page fetch of reel JSON via /reel/ and /p/ endpoints (inherits active user session)
+        const endpoints = [
+          `/reel/${shortcode}/?__a=1&__d=dis`,
+          `/p/${shortcode}/?__a=1&__d=dis`,
+          `/api/v1/media/${shortcode}/info/`,
+        ];
+
+        for (const ep of endpoints) {
+          try {
+            const res = await fetch(ep, {
+              headers: {
+                "X-IG-App-ID": "936619743392459",
+                "X-Requested-With": "XMLHttpRequest",
+                "Accept": "*/*",
+              },
+              credentials: "include",
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const media = data?.graphql?.shortcode_media || data?.items?.[0];
+              const direct = media?.video_url || media?.video_versions?.[0]?.url;
+              foundCaption = media?.edge_media_to_caption?.edges?.[0]?.node?.text || media?.caption?.text || foundCaption;
+              foundThumb = media?.display_url || media?.image_versions2?.candidates?.[0]?.url || foundThumb;
+              foundHandle = media?.owner?.username || media?.user?.username || foundHandle;
+
+              if (direct && (direct.includes(".mp4") || direct.includes("cdninstagram") || direct.includes("fbcdn"))) {
+                sendResponse({
+                  success: true,
+                  directUrl: direct,
+                  caption: foundCaption,
+                  thumbnail: foundThumb,
+                  handle: foundHandle,
+                });
+                return;
+              }
             }
+          } catch (err) {
+            console.debug("[ViralMotion] Reel JSON fetch notice:", err);
           }
-        } catch (err) {
-          console.debug("[ViralMotion] Reel JSON fetch notice:", err);
         }
 
         // 2. Try in-page GraphQL query
@@ -393,9 +415,20 @@
           });
           if (gRes.ok) {
             const gData = await gRes.json();
-            const direct = gData?.data?.shortcode_media?.video_url;
+            const media = gData?.data?.shortcode_media;
+            const direct = media?.video_url;
+            foundCaption = media?.edge_media_to_caption?.edges?.[0]?.node?.text || foundCaption;
+            foundThumb = media?.display_url || foundThumb;
+            foundHandle = media?.owner?.username || foundHandle;
+
             if (direct) {
-              sendResponse({ success: true, directUrl: direct });
+              sendResponse({
+                success: true,
+                directUrl: direct,
+                caption: foundCaption,
+                thumbnail: foundThumb,
+                handle: foundHandle,
+              });
               return;
             }
           }
@@ -403,10 +436,35 @@
           console.debug("[ViralMotion] GraphQL notice:", err);
         }
 
-        // 3. Inspect in-page mounted video elements or meta tags matching this reel
+        // 3. Inspect in-page mounted video elements
+        const allVids = Array.from(document.querySelectorAll("video"));
+        for (const v of allVids) {
+          const src = v.src || v.currentSrc;
+          if (src && (src.includes(".mp4") || src.includes("cdninstagram") || src.includes("fbcdn")) && !src.startsWith("blob:")) {
+            const parent = v.closest("article") || v.closest("[role='dialog']") || v.parentElement?.parentElement;
+            const caption = parent?.querySelector("h1, span._ap3a, div._a9zs")?.innerText?.trim() || "";
+            const thumb = v.poster || parent?.querySelector("img")?.src || null;
+            sendResponse({
+              success: true,
+              directUrl: src,
+              caption: caption || foundCaption,
+              thumbnail: thumb || foundThumb,
+              handle: foundHandle,
+            });
+            return;
+          }
+        }
+
+        // 4. Inspect meta tags
         const metaVid = document.querySelector('meta[property="og:video"]')?.getAttribute("content");
         if (metaVid && (metaVid.includes(".mp4") || metaVid.includes("cdninstagram") || metaVid.includes("fbcdn"))) {
-          sendResponse({ success: true, directUrl: metaVid });
+          sendResponse({
+            success: true,
+            directUrl: metaVid,
+            caption: document.querySelector('meta[property="og:title"]')?.getAttribute("content") || foundCaption,
+            thumbnail: document.querySelector('meta[property="og:image"]')?.getAttribute("content") || foundThumb,
+            handle: foundHandle,
+          });
           return;
         }
 

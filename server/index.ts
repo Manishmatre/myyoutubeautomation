@@ -75,6 +75,7 @@ import {
   resolveReelFromEmbed,
   saveInstagramCookie,
 } from "./services/instagramService";
+import { generateSmartYouTubeTitle } from "./services/titleGeneratorService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
 import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDoc, WorkspaceDoc } from "./types/automation";
 
@@ -1517,7 +1518,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
   let updatedProject = null;
   updateDb((db) => {
     const idx = db.video_projects.findIndex(
-      (p) => p._id === id && p.workspaceId === req.workspaceId,
+      (p) => p._id === id && (p.workspaceId === req.workspaceId || p.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !p.workspaceId),
     );
     if (idx >= 0) {
       db.video_projects[idx] = {
@@ -1533,7 +1534,8 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
     }
 
     db.publishing_jobs = db.publishing_jobs.map((job) => {
-      if (job.workspaceId !== req.workspaceId || job.projectId !== id || !["scheduled", "ready", "failed"].includes(job.status)) return job;
+      if (job.projectId !== id || !["scheduled", "ready", "failed"].includes(job.status)) return job;
+      if (job.workspaceId !== req.workspaceId && job.workspaceId !== "ws_founder" && req.workspaceId !== "ws_founder") return job;
       return {
         ...job,
         ...(targetChannelKey ? { channelKey: targetChannelKey } : {}),
@@ -1568,6 +1570,145 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
   res.json(updatedProject);
 });
 
+app.post("/api/projects/:id/generate-title", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const id = String(req.params.id);
+    const db = readDb();
+    const project = db.video_projects.find((p) => p._id === id && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+    if (!project) {
+      res.status(404).json({ error: "Project not found." });
+      return;
+    }
+
+    const channel = db.youtube_channels.find((c) => c.channelKey === project.channelKey);
+    const importDoc = db.instagram_imports?.find((imp) => imp.projectId === id);
+
+    const newTitle = await generateSmartYouTubeTitle({
+      caption: importDoc?.caption || project.script || project.hook || project.seo.description,
+      existingTitle: project.title,
+      topic: project.topic,
+      niche: project.niche || channel?.niche,
+      channelTitle: channel?.channelTitle,
+      format: project.format,
+    });
+
+    let updatedProject = project;
+    updateDb((draft) => {
+      const idx = draft.video_projects.findIndex((p) => p._id === id && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+      if (idx >= 0) {
+        draft.video_projects[idx] = {
+          ...draft.video_projects[idx],
+          title: newTitle,
+          seo: {
+            ...draft.video_projects[idx].seo,
+            title: newTitle,
+          },
+        };
+        updatedProject = draft.video_projects[idx];
+      }
+
+      draft.publishing_jobs = draft.publishing_jobs.map((job) => {
+        if ((job.workspaceId !== wsId && job.workspaceId !== "ws_founder") || job.projectId !== id) return job;
+        return {
+          ...job,
+          metadata: {
+            ...job.metadata,
+            title: newTitle,
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      });
+
+      if (draft.instagram_imports) {
+        const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === id && (imp.workspaceId === wsId || imp.workspaceId === "ws_founder"));
+        if (impIdx >= 0) {
+          draft.instagram_imports[impIdx] = {
+            ...draft.instagram_imports[impIdx],
+            title: newTitle,
+          };
+        }
+      }
+    });
+
+    res.json({ success: true, title: newTitle, project: updatedProject });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to generate video title." });
+  }
+});
+
+app.post("/api/projects/bulk-generate-titles", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const { projectIds } = req.body as { projectIds?: string[] };
+    if (!Array.isArray(projectIds) || projectIds.length === 0) {
+      res.status(400).json({ error: "No projects selected for title generation." });
+      return;
+    }
+
+    const db = readDb();
+    const updatedTitles: Record<string, string> = {};
+
+    for (const pid of projectIds) {
+      const project = db.video_projects.find((p) => p._id === pid && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+      if (!project) continue;
+      const channel = db.youtube_channels.find((c) => c.channelKey === project.channelKey);
+      const importDoc = db.instagram_imports?.find((imp) => imp.projectId === pid);
+
+      const newTitle = await generateSmartYouTubeTitle({
+        caption: importDoc?.caption || project.script || project.hook || project.seo.description,
+        existingTitle: project.title,
+        topic: project.topic,
+        niche: project.niche || channel?.niche,
+        channelTitle: channel?.channelTitle,
+        format: project.format,
+      });
+
+      updatedTitles[pid] = newTitle;
+    }
+
+    updateDb((draft) => {
+      for (const [pid, newTitle] of Object.entries(updatedTitles)) {
+        const idx = draft.video_projects.findIndex((p) => p._id === pid && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+        if (idx >= 0) {
+          draft.video_projects[idx] = {
+            ...draft.video_projects[idx],
+            title: newTitle,
+            seo: {
+              ...draft.video_projects[idx].seo,
+              title: newTitle,
+            },
+          };
+        }
+        draft.publishing_jobs = draft.publishing_jobs.map((job) => {
+          if ((job.workspaceId !== wsId && job.workspaceId !== "ws_founder") || job.projectId !== pid) return job;
+          return {
+            ...job,
+            metadata: {
+              ...job.metadata,
+              title: newTitle,
+            },
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        if (draft.instagram_imports) {
+          const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === pid && (imp.workspaceId === wsId || imp.workspaceId === "ws_founder"));
+          if (impIdx >= 0) {
+            draft.instagram_imports[impIdx] = {
+              ...draft.instagram_imports[impIdx],
+              title: newTitle,
+            };
+          }
+        }
+      }
+    });
+
+    res.json({ success: true, updatedCount: Object.keys(updatedTitles).length, titles: updatedTitles });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to bulk generate titles." });
+  }
+});
+
 app.patch("/api/projects/:id/script", requireAuth, (req: AuthenticatedRequest, res) => {
   const script = (req.body as { script?: unknown }).script;
   if (typeof script !== "string" || script.trim().length < 20 || script.length > 6000) {
@@ -1592,9 +1733,9 @@ app.patch("/api/projects/:id/script", requireAuth, (req: AuthenticatedRequest, r
 app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
   const projectId = String(req.params.id);
   const db = readDb();
-  const project = db.video_projects.find((item) => item._id === projectId && item.workspaceId === req.workspaceId);
+  const project = db.video_projects.find((item) => item._id === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId));
   if (!project) { res.status(404).json({ error: "Video not found." }); return; }
-  const projectJobs = db.publishing_jobs.filter((job) => job.workspaceId === req.workspaceId && job.projectId === projectId);
+  const projectJobs = db.publishing_jobs.filter((job) => (job.workspaceId === req.workspaceId || job.workspaceId === "ws_founder" || req.workspaceId === "ws_founder") && job.projectId === projectId);
   if (projectJobs.some((job) => job.status === "uploading")) { res.status(409).json({ error: "This video is currently uploading. Wait for it to finish before removing it." }); return; }
   try {
     for (const job of projectJobs.filter((item) => item.status === "scheduled" && item.youtubeVideoId)) {
@@ -1603,7 +1744,7 @@ app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, r
   } catch (error) {
     console.warn(`[Project Delete] Could not cancel on YouTube for project ${projectId}, proceeding with local deletion:`, error);
   }
-  const video = db.rendered_videos.find((item) => item.workspaceId === req.workspaceId && item.projectId === projectId);
+  const video = db.rendered_videos.find((item) => (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder") && item.projectId === projectId);
   for (const filePath of [video?.mp4Path, video?.thumbnailPath]) {
     if (!filePath) continue;
     try {
@@ -1613,9 +1754,9 @@ app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, r
     }
   }
   updateDb((draft) => {
-    draft.video_projects = draft.video_projects.filter((item) => !(item.workspaceId === req.workspaceId && item._id === projectId));
-    draft.rendered_videos = draft.rendered_videos.filter((item) => !(item.workspaceId === req.workspaceId && item.projectId === projectId));
-    draft.publishing_jobs = draft.publishing_jobs.filter((item) => !(item.workspaceId === req.workspaceId && item.projectId === projectId));
+    draft.video_projects = draft.video_projects.filter((item) => !(item._id === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
+    draft.rendered_videos = draft.rendered_videos.filter((item) => !(item.projectId === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
+    draft.publishing_jobs = draft.publishing_jobs.filter((item) => !(item.projectId === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
   });
   res.json({ ok: true });
 });
@@ -1688,44 +1829,55 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
 });
 
 app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
+  res.setHeader("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
+
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+
   const db = readDb();
-  const projectId = req.params.projectId;
+  const projectId = String(req.params.projectId);
   const wsId = req.workspaceId;
 
   const video =
     db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
     db.rendered_videos.find((item) => item.projectId === projectId);
 
-  if (!video) {
-    res.status(404).json({ error: "Video record not found." });
-    return;
-  }
+  const project = db.video_projects.find((p) => p._id === projectId);
 
   // Multi-candidate file path resolution to withstand docker mounts, path separators, or migrations
-  let filePath = video.mp4Path || "";
+  let filePath = video?.mp4Path || "";
   if (!filePath || !fs.existsSync(filePath)) {
     const candidatePaths = [
-      path.resolve(process.cwd(), "data", "uploads", video.workspaceId || wsId || "ws_founder", `${projectId}.mp4`),
+      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", `${projectId}.mp4`),
       path.resolve(process.cwd(), "data", "uploads", `${projectId}.mp4`),
       path.resolve(process.cwd(), "out", `${projectId}.mp4`),
-      filePath ? path.resolve(process.cwd(), "data", "uploads", video.workspaceId || wsId || "", path.basename(filePath)) : "",
+      filePath ? path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "", path.basename(filePath)) : "",
       filePath ? path.resolve(process.cwd(), "out", path.basename(filePath)) : "",
     ].filter(Boolean);
 
     for (const cand of candidatePaths) {
       if (fs.existsSync(cand)) {
         filePath = cand;
-        // Self-heal DB record
-        updateDb((draft) => {
-          const idx = draft.rendered_videos.findIndex((v) => v.projectId === projectId);
-          if (idx >= 0) {
-            draft.rendered_videos[idx] = {
-              ...draft.rendered_videos[idx],
-              mp4Path: cand,
-            };
-          }
-        });
         break;
+      }
+    }
+  }
+
+  // Also check glob in out/ for projectId
+  if (!filePath || !fs.existsSync(filePath)) {
+    const outDir = path.resolve(process.cwd(), "out");
+    if (fs.existsSync(outDir)) {
+      try {
+        const files = fs.readdirSync(outDir);
+        const match = files.find((f) => f.includes(projectId) && f.endsWith(".mp4"));
+        if (match) filePath = path.join(outDir, match);
+      } catch {
+        // ignore out dir scan error
       }
     }
   }
@@ -1742,25 +1894,14 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
             if (entry.isDirectory()) {
               const found = findInDir(full);
               if (found) return found;
-            } else if (entry.name === `${projectId}.mp4` || (video.mp4Path && entry.name === path.basename(video.mp4Path))) {
+            } else if (entry.name === `${projectId}.mp4` || (video?.mp4Path && entry.name === path.basename(video.mp4Path))) {
               return full;
             }
           }
           return null;
         };
         const discovered = findInDir(uploadsDir);
-        if (discovered) {
-          filePath = discovered;
-          updateDb((draft) => {
-            const idx = draft.rendered_videos.findIndex((v) => v.projectId === projectId);
-            if (idx >= 0) {
-              draft.rendered_videos[idx] = {
-                ...draft.rendered_videos[idx],
-                mp4Path: discovered,
-              };
-            }
-          });
-        }
+        if (discovered) filePath = discovered;
       } catch {
         /* ignore directory search error */
       }
@@ -1771,6 +1912,37 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
     res.status(404).json({ error: "Video file not found on disk." });
     return;
   }
+
+  // Self-heal rendered_videos if record was missing or path was outdated
+  updateDb((draft) => {
+    const idx = draft.rendered_videos.findIndex((v) => v.projectId === projectId);
+    if (idx >= 0) {
+      if (draft.rendered_videos[idx].mp4Path !== filePath) {
+        draft.rendered_videos[idx] = {
+          ...draft.rendered_videos[idx],
+          mp4Path: filePath,
+        };
+      }
+    } else {
+      const stat = fs.statSync(filePath);
+      draft.rendered_videos.unshift({
+        _id: `vid_${crypto.randomUUID().slice(0, 8)}`,
+        workspaceId: project?.workspaceId || wsId || "ws_founder",
+        projectId,
+        compositionId: "UploadedVideo",
+        format: project?.format || "short",
+        mp4Path: filePath,
+        mp4Url: `/api/auto-publisher/media/${projectId}`,
+        thumbnailPath: null,
+        thumbnailUrl: `/api/auto-publisher/thumbnail/${projectId}`,
+        fileSizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
+        durationSec: 30,
+        resolution: project?.format === "short" ? "1080x1920" : "1920x1080",
+        fps: 30,
+        renderedAt: new Date().toISOString(),
+      });
+    }
+  });
 
   const stat = fs.statSync(filePath);
   const fileSize = stat.size;
@@ -1811,8 +1983,16 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
 });
 
 app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+
   const db = readDb();
-  const projectId = req.params.projectId;
+  const projectId = String(req.params.projectId);
   const wsId = req.workspaceId;
 
   const video =
@@ -1821,15 +2001,30 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
 
   let thumbPath = video?.thumbnailPath || "";
   if (!thumbPath || !fs.existsSync(thumbPath)) {
-    const candidateThumb = path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}.jpg`);
-    if (fs.existsSync(candidateThumb)) {
-      thumbPath = candidateThumb;
+    const candidateThumbs = [
+      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}.jpg`),
+      path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || wsId || "ws_founder", `${projectId}-thumbnail.jpg`),
+      path.resolve(process.cwd(), "data", "uploads", `${projectId}.jpg`),
+      path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.jpg`),
+      path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.png`),
+    ];
+    for (const cand of candidateThumbs) {
+      if (fs.existsSync(cand)) {
+        thumbPath = cand;
+        break;
+      }
     }
   }
 
   if (!thumbPath || !fs.existsSync(thumbPath)) {
     if (video?.thumbnailUrl && video.thumbnailUrl.startsWith("http")) {
       res.redirect(video.thumbnailUrl);
+      return;
+    }
+    const defaultThumb = path.resolve(process.cwd(), "out", "thumbnails", "RichestCompanies-16x9.png");
+    if (fs.existsSync(defaultThumb)) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.sendFile(defaultThumb);
       return;
     }
     res.status(404).json({ error: "Video thumbnail is not available." });
@@ -2147,7 +2342,8 @@ app.get("/api/instagram/history", optionalAuth, (req: AuthenticatedRequest, res:
 app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
   const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
-  const set = getImportedUrlsSet(wsId);
+  const channelKey = typeof req.query.channelKey === "string" && req.query.channelKey ? req.query.channelKey : undefined;
+  const set = getImportedUrlsSet(wsId, channelKey);
   res.json(Array.from(set));
 });
 

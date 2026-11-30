@@ -609,21 +609,47 @@ export function getInstagramImportHistory(workspaceId: string): {
 
 /**
  * Returns a Set of imported URLs, shortcodes, and links to avoid duplicates.
+ * Scoped strictly per-channel when channelKey is provided so the same video
+ * can be scheduled to different channels without collision.
  */
-export function getImportedUrlsSet(workspaceId: string): Set<string> {
+export function getImportedUrlsSet(workspaceId: string, channelKey?: string): Set<string> {
   const db = readDb();
   const set = new Set<string>();
 
   for (const r of db.instagram_imports ?? []) {
     if (r.workspaceId !== workspaceId) continue;
-    if (r.postUrl) set.add(r.postUrl.toLowerCase().trim());
-    if (r.shortcode) set.add(r.shortcode.toLowerCase().trim());
+    // Strictly isolate duplicate checking per channel
+    if (channelKey && r.channelKey !== channelKey) continue;
+    if (r.postUrl) {
+      const clean = r.postUrl.toLowerCase().trim();
+      set.add(clean);
+      set.add(clean.replace(/\/$/, ""));
+      try {
+        const u = new URL(clean);
+        set.add(u.origin + u.pathname.replace(/\/$/, ""));
+      } catch {
+        /* ignore URL parse error */
+      }
+    }
+    if (r.shortcode) {
+      set.add(r.shortcode.toLowerCase().trim());
+    }
   }
 
   for (const p of db.video_projects) {
     if (p.workspaceId !== workspaceId) continue;
-    if (p.hook) set.add(p.hook.toLowerCase().trim());
-    if (p.topic) set.add(p.topic.toLowerCase().trim());
+    // Strictly isolate duplicate checking per channel
+    if (channelKey && p.channelKey !== channelKey) continue;
+    if (p.hook && (p.hook.startsWith("http") || p.hook.includes("instagram.com"))) {
+      const clean = p.hook.toLowerCase().trim();
+      set.add(clean);
+      set.add(clean.replace(/\/$/, ""));
+    }
+    if (p.topic && (p.topic.startsWith("http") || p.topic.includes("instagram.com"))) {
+      const clean = p.topic.toLowerCase().trim();
+      set.add(clean);
+      set.add(clean.replace(/\/$/, ""));
+    }
   }
 
   return set;
@@ -655,7 +681,8 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     throw new Error("Connect the selected YouTube channel before importing and scheduling videos.");
   }
 
-  const importedSet = getImportedUrlsSet(workspaceId);
+  // Deduplication is scoped to this target channel so the same video can be uploaded to other channels
+  const importedSet = allowDuplicates ? new Set<string>() : getImportedUrlsSet(workspaceId, channelKey);
 
   // 1. Gather all candidates
   const candidates: InstagramImportItem[] = [];
@@ -723,7 +750,7 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
       importedCount: 0,
       skippedCount,
       projects: [],
-      error: `All ${skippedCount} videos from this source were already imported in your Studio! To schedule them again, check "Allow Re-importing Existing Videos".`,
+      error: `All ${skippedCount} videos from this source were already scheduled for ${channel.channelTitle} (${channelKey})! You can select a different YouTube channel to upload them there, or check "Allow Re-importing Existing Videos".`,
     };
   }
 

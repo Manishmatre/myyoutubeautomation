@@ -323,6 +323,8 @@ export const App: React.FC = () => {
   const [publishedChannelFilter, setPublishedChannelFilter] = useState<string>("all");
   const [publishedSortOrder, setPublishedSortOrder] = useState<"desc" | "asc">("desc");
   const [syncingChannels, setSyncingChannels] = useState<boolean>(false);
+  const [generatingTitleProjectId, setGeneratingTitleProjectId] = useState<string | null>(null);
+  const [bulkGeneratingTitles, setBulkGeneratingTitles] = useState<boolean>(false);
 
   const extractYouTubeVideoId = useCallback((urlOrId: string | null | undefined): string | null => {
     if (!urlOrId) return null;
@@ -1291,6 +1293,76 @@ export const App: React.FC = () => {
       }
     : null;
 
+  const handleGenerateTitle = async (projectId: string) => {
+    setGeneratingTitleProjectId(projectId);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/generate-title`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = (await res.json()) as { success?: boolean; title?: string; error?: string };
+      if (!res.ok || !data.title) {
+        throw new Error(data.error || "Failed to generate video title.");
+      }
+      const newTitle = data.title;
+      setProjectSeoDrafts((prev) => ({
+        ...prev,
+        [projectId]: {
+          ...(prev[projectId] || { description: "", tags: "", privacyStatus: "private", publishAt: "" }),
+          title: newTitle,
+        },
+      }));
+      await refresh();
+      setSocialNotice(`✨ 1-Click AI Title updated: "${newTitle}"`);
+      setTimeout(() => setSocialNotice(null), 4000);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to generate title.");
+    } finally {
+      setGeneratingTitleProjectId(null);
+    }
+  };
+
+  const handleBulkGenerateTitles = async (targetIds?: string[]) => {
+    const targets = targetIds && targetIds.length > 0
+      ? targetIds
+      : filteredLibraryProjects.map((p) => p._id);
+    if (targets.length === 0) return;
+    setBulkGeneratingTitles(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch("/api/projects/bulk-generate-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ projectIds: targets }),
+      });
+      const data = (await res.json()) as { success?: boolean; updatedCount?: number; titles?: Record<string, string>; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to bulk generate titles.");
+      }
+      if (data.titles) {
+        setProjectSeoDrafts((prev) => {
+          const next = { ...prev };
+          for (const [pid, t] of Object.entries(data.titles!)) {
+            next[pid] = {
+              ...(next[pid] || { description: "", tags: "", privacyStatus: "private", publishAt: "" }),
+              title: t,
+            };
+          }
+          return next;
+        });
+      }
+      await refresh();
+      setSocialNotice(`✨ Successfully generated AI titles for ${data.updatedCount ?? targets.length} videos!`);
+      setTimeout(() => setSocialNotice(null), 4500);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to bulk generate titles.");
+    } finally {
+      setBulkGeneratingTitles(false);
+    }
+  };
+
   return (
     <div className="layout">
       <div
@@ -1870,6 +1942,29 @@ export const App: React.FC = () => {
                   onChange={(e) => setLibrarySearch(e.target.value)}
                 />
               </div>
+
+              <button
+                type="button"
+                className="btn secondary sm"
+                style={{
+                  background: "linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(236, 72, 153, 0.2))",
+                  border: "1px solid rgba(167, 139, 250, 0.4)",
+                  color: "#f8fafc",
+                  fontWeight: 600,
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  borderRadius: 6,
+                }}
+                disabled={bulkGeneratingTitles || filteredLibraryProjects.length === 0}
+                onClick={() => void handleBulkGenerateTitles()}
+                title="1-Click AI Title Optimizer for all visible videos"
+              >
+                <Sparkles size={13} style={{ color: "#ec4899" }} />
+                <span>{bulkGeneratingTitles ? "Optimizing Titles..." : "✨ 1-Click AI Titles (All)"}</span>
+              </button>
             </div>
 
             {libraryProjects.length === 0 ? (
@@ -1948,13 +2043,40 @@ export const App: React.FC = () => {
                               </div>
 
                               <div className="yt-studio-video-info">
-                                <span
-                                  className="yt-studio-video-title"
-                                  onClick={() => setEditingLibraryProjectId(p._id)}
-                                  title="Edit details"
-                                >
-                                  {draft.title}
-                                </span>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <span
+                                    className="yt-studio-video-title"
+                                    onClick={() => setEditingLibraryProjectId(p._id)}
+                                    title="Edit details"
+                                  >
+                                    {draft.title}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    style={{
+                                      padding: "2px 6px",
+                                      fontSize: 10,
+                                      background: "rgba(139, 92, 246, 0.15)",
+                                      border: "1px solid rgba(167, 139, 250, 0.3)",
+                                      color: "#c4b5fd",
+                                      borderRadius: 4,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                      cursor: "pointer",
+                                    }}
+                                    disabled={generatingTitleProjectId === p._id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleGenerateTitle(p._id);
+                                    }}
+                                    title="1-Click AI Title Optimizer for this video"
+                                  >
+                                    <Sparkles size={10} style={{ color: "#ec4899" }} />
+                                    <span>{generatingTitleProjectId === p._id ? "..." : "AI Title"}</span>
+                                  </button>
+                                </div>
                                 <div className="row" style={{ gap: 6, margin: "2px 0" }}>
                                   <span className="pill cyan" style={{ padding: "1px 6px", fontSize: 10 }}>
                                     {p.format === "short" ? "Shorts" : "Long-form"}
@@ -2134,6 +2256,16 @@ export const App: React.FC = () => {
                               <button
                                 type="button"
                                 className="icon-btn"
+                                style={{ color: "#c4b5fd" }}
+                                title="1-Click AI Title Optimizer"
+                                disabled={generatingTitleProjectId === p._id}
+                                onClick={() => void handleGenerateTitle(p._id)}
+                              >
+                                <Sparkles size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
                                 title="Edit details & thumbnail"
                                 onClick={() => setEditingLibraryProjectId(p._id)}
                               >
@@ -2190,8 +2322,23 @@ export const App: React.FC = () => {
                         <button type="button" className="btn sm" onClick={() => setEditingLibraryProjectId(p._id)}>
                           Edit details
                         </button>
+                        <button
+                          type="button"
+                          className="btn secondary sm"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                          disabled={generatingTitleProjectId === p._id}
+                          onClick={() => void handleGenerateTitle(p._id)}
+                          title="1-Click AI Title Optimizer"
+                        >
+                          <Sparkles size={12} style={{ color: "#ec4899" }} />
+                          <span>{generatingTitleProjectId === p._id ? "..." : "AI Title"}</span>
+                        </button>
                         {video ? (
-                          <button type="button" className="btn secondary sm" onClick={() => setPreviewVideoUrl(video.mp4Url)}>
+                          <button
+                            type="button"
+                            className="btn secondary sm"
+                            onClick={() => openVideoPreview({ url: video.mp4Url, title: draft.title || p.title, mp4Url: video.mp4Url })}
+                          >
                             Preview
                           </button>
                         ) : null}
@@ -3554,10 +3701,11 @@ export const App: React.FC = () => {
 
         {/* Dual-Engine Video Preview Player Modal */}
         {(previewVideoUrl || previewVideoMeta) ? (() => {
-          const ytId = previewVideoMeta?.youtubeId || extractYouTubeVideoId(previewVideoUrl);
+          const ytId = previewVideoMeta?.youtubeId || extractYouTubeVideoId(previewVideoUrl) || (previewVideoMeta?.url ? extractYouTubeVideoId(previewVideoMeta.url) : null);
+          const effectiveMp4Url = previewVideoMeta?.mp4Url || (previewVideoUrl && !extractYouTubeVideoId(previewVideoUrl) && (previewVideoUrl.includes(".mp4") || previewVideoUrl.startsWith("/api/auto-publisher/media/") || previewVideoUrl.startsWith("/media/")) ? previewVideoUrl : null);
           const activeSrc = previewVideoMeta?.activeSource || (ytId ? "youtube" : "mp4");
           const title = previewVideoMeta?.title || "Video Preview Player";
-          const hasBoth = Boolean(ytId && (previewVideoMeta?.mp4Url || (previewVideoUrl && (previewVideoUrl.includes(".mp4") || previewVideoUrl.startsWith("/api/auto-publisher/media/")))));
+          const hasBoth = Boolean(ytId && effectiveMp4Url);
 
           return (
             <div className="video-modal-backdrop" onClick={closeVideoPreview}>
@@ -3611,12 +3759,12 @@ export const App: React.FC = () => {
                       style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: 0 }}
                     />
                   </div>
-                ) : previewVideoError ? (
+                ) : previewVideoError || (!effectiveMp4Url && !ytId) ? (
                   <div style={{ padding: "40px 24px", textAlign: "center", background: "#0c0f1d", color: "#f8fafc" }}>
-                    <div style={{ fontSize: 32, marginBottom: 8 }}>⚠️</div>
-                    <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream could not be loaded directly</div>
+                    <div style={{ fontSize: 32, marginBottom: 8 }}>🎬</div>
+                    <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream not ready or available</div>
                     <p style={{ fontSize: 13, color: "#94a3b8", maxWidth: 440, margin: "8px auto 20px", lineHeight: 1.5 }}>
-                      The video may be an external stream, undergoing processing, or your browser is blocking direct autoplay.
+                      This video may be a draft that has not been rendered yet, an external reel still downloading, or undergoing YouTube ingestion.
                     </p>
                     <div className="row" style={{ justifyContent: "center", gap: 10 }}>
                       {ytId ? (
@@ -3624,22 +3772,29 @@ export const App: React.FC = () => {
                           <ExternalLink size={14} /> Open on YouTube
                         </a>
                       ) : null}
-                      <a href={previewVideoMeta?.mp4Url || previewVideoUrl || "#"} target="_blank" rel="noreferrer" download className="btn secondary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
-                        <Download size={14} /> Download MP4
-                      </a>
+                      {effectiveMp4Url ? (
+                        <a href={effectiveMp4Url} target="_blank" rel="noreferrer" download className="btn secondary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
+                          <Download size={14} /> Download MP4
+                        </a>
+                      ) : null}
                     </div>
                   </div>
                 ) : (
-                  <video
-                    key={previewVideoMeta?.mp4Url || previewVideoUrl || ""}
-                    src={previewVideoMeta?.mp4Url || previewVideoUrl || ""}
-                    controls
-                    autoPlay
-                    playsInline
-                    preload="metadata"
-                    onError={() => setPreviewVideoError(true)}
-                    style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
-                  />
+                  <div style={{ position: "relative", width: "100%", background: "#000", display: "flex", justifyContent: "center", alignItems: "center", minHeight: 280 }}>
+                    <video
+                      key={effectiveMp4Url ?? "empty"}
+                      controls
+                      autoPlay
+                      playsInline
+                      preload="auto"
+                      crossOrigin="anonymous"
+                      onError={() => setPreviewVideoError(true)}
+                      style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
+                    >
+                      {effectiveMp4Url ? <source src={effectiveMp4Url} type="video/mp4" /> : null}
+                      Your browser does not support the video tag.
+                    </video>
+                  </div>
                 )}
 
                 {/* Footer Bar */}
@@ -3744,7 +3899,7 @@ export const App: React.FC = () => {
                       type="button"
                       className="btn secondary sm"
                       style={{ fontSize: 12, padding: "5px 10px" }}
-                      onClick={() => setPreviewVideoUrl(video.mp4Url)}
+                      onClick={() => openVideoPreview({ url: video.mp4Url, title: draft.title || p.title, mp4Url: video.mp4Url })}
                     >
                       ▶ Preview
                     </button>
@@ -3773,8 +3928,32 @@ export const App: React.FC = () => {
 
                   {/* Title */}
                   <div>
-                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                      <label className="muted" style={{ fontSize: 12 }}>YouTube Title</label>
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <label className="muted" style={{ fontSize: 12 }}>YouTube Title</label>
+                        <button
+                          type="button"
+                          className="btn secondary sm"
+                          style={{
+                            padding: "2px 8px",
+                            fontSize: 11,
+                            borderRadius: 4,
+                            background: "rgba(139, 92, 246, 0.2)",
+                            border: "1px solid rgba(167, 139, 250, 0.4)",
+                            color: "#e2e8f0",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            cursor: "pointer",
+                          }}
+                          disabled={generatingTitleProjectId === p._id}
+                          onClick={() => void handleGenerateTitle(p._id)}
+                          title="Generate high-CTR viral title from video content"
+                        >
+                          <Sparkles size={11} style={{ color: "#ec4899" }} />
+                          <span>{generatingTitleProjectId === p._id ? "Generating..." : "✨ 1-Click AI Title"}</span>
+                        </button>
+                      </div>
                       <span style={{ fontSize: 11, color: draft.title.length > 90 ? "#f87171" : "#94a3b8" }}>{draft.title.length}/100</span>
                     </div>
                     <input

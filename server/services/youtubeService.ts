@@ -686,7 +686,7 @@ export async function uploadVideoToYouTube(
       },
       media: {
         mimeType: "video/mp4",
-        body: fs.createReadStream(mp4Path),
+        body: fs.createReadStream(mp4Path, { highWaterMark: 1024 * 1024 }),
       },
     },
     {

@@ -357,16 +357,20 @@ async function fetchChannelsAndHistory() {
     const channels = await chanRes.json();
     const list = Array.isArray(channels) ? channels : [];
 
-    // Deduplication URLs
-    try {
-      const importedRes = await fetch(`${serverUrl}/api/instagram/imported-urls`, { method: "GET", headers, credentials: "include" });
-      if (importedRes && importedRes.ok) {
-        const arr = await importedRes.json();
-        if (Array.isArray(arr)) {
-          importedUrlsSet = new Set(arr.map((u) => String(u).toLowerCase().trim()));
+    const fetchChannelHistory = async (targetKey) => {
+      try {
+        const query = targetKey ? `?channelKey=${encodeURIComponent(targetKey)}` : "";
+        const importedRes = await fetch(`${serverUrl}/api/instagram/imported-urls${query}`, { method: "GET", headers, credentials: "include" });
+        if (importedRes && importedRes.ok) {
+          const arr = await importedRes.json();
+          if (Array.isArray(arr)) {
+            importedUrlsSet = new Set(arr.map((u) => String(u).toLowerCase().trim()));
+            channelHint.textContent = `Connected to Studio (${importedUrlsSet.size} videos tracked for selected channel)`;
+            if (discoveredVideos.length > 0) renderVideoList();
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    };
 
     if (list.length === 0) {
       statusBadge.textContent = "Online (No Channels)";
@@ -380,7 +384,6 @@ async function fetchChannelsAndHistory() {
     statusBadge.textContent = "Online";
     statusBadge.className = "status-badge connected";
     channelCountPill.textContent = `${list.length} channel${list.length > 1 ? "s" : ""}`;
-    channelHint.textContent = `Connected to Studio (${importedUrlsSet.size} videos tracked in history)`;
 
     const avatarEl = document.getElementById("channelAvatarPreview");
     channelSelect.innerHTML = list
@@ -391,7 +394,7 @@ async function fetchChannelsAndHistory() {
       })
       .join("");
 
-    const updateChannelAvatar = () => {
+    const updateChannelSelection = () => {
       const selectedOption = channelSelect.options[channelSelect.selectedIndex];
       const avatarUrl = selectedOption?.getAttribute("data-avatar");
       if (avatarEl) {
@@ -402,15 +405,22 @@ async function fetchChannelsAndHistory() {
           avatarEl.classList.add("hidden");
         }
       }
+      if (channelSelect.value) {
+        chrome.storage.local.set({ lastChannelKey: channelSelect.value });
+        void fetchChannelHistory(channelSelect.value);
+      }
     };
-    channelSelect.removeEventListener("change", updateChannelAvatar);
-    channelSelect.addEventListener("change", updateChannelAvatar);
+    channelSelect.removeEventListener("change", updateChannelSelection);
+    channelSelect.addEventListener("change", updateChannelSelection);
 
     const stored = await chrome.storage.local.get("lastChannelKey");
     if (stored.lastChannelKey && list.some((c) => c.channelKey === stored.lastChannelKey)) {
       channelSelect.value = stored.lastChannelKey;
     }
-    updateChannelAvatar();
+    updateChannelSelection();
+
+    // Initial fetch for selected channel
+    await fetchChannelHistory(channelSelect.value);
 
     // If videos were already scanned, re-render to reflect deduplication status
     if (discoveredVideos.length > 0) renderVideoList();
@@ -432,16 +442,33 @@ scheduleForm.addEventListener("submit", async (e) => {
 
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
   const channelKey = channelSelect.value;
-  const inputVal = instaInput.value.trim();
+  let inputVal = instaInput.value.trim();
   const maxVideos = Number(videoCountSelect.value) || 50;
   const gapHours = Number(gapHoursSelect.value) || 3;
+
+  // Auto-detect from currently playing reel or active tab URL if input was left blank
+  if (!inputVal) {
+    if (currentActiveReel?.postUrl || currentActiveReel?.url) {
+      inputVal = currentActiveReel.postUrl || currentActiveReel.url;
+      instaInput.value = inputVal;
+    } else if (activeTab?.url && (activeTab.url.includes("instagram.com/reel/") || activeTab.url.includes("instagram.com/p/"))) {
+      inputVal = activeTab.url;
+      instaInput.value = inputVal;
+    } else if (activeTab?.url && activeTab.url.includes("instagram.com/")) {
+      const match = activeTab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/);
+      if (match && match[1] && !["explore", "direct", "stories", "reels"].includes(match[1])) {
+        inputVal = `@${match[1]}`;
+        instaInput.value = inputVal;
+      }
+    }
+  }
 
   if (!channelKey) {
     showResult("Please select a target YouTube channel.", "error");
     return;
   }
   if (!inputVal) {
-    showResult("Please enter an Instagram handle or Reel URL.", "error");
+    showResult("Please open an Instagram Reel, profile, or enter a handle/URL.", "error");
     return;
   }
 
@@ -462,16 +489,14 @@ scheduleForm.addEventListener("submit", async (e) => {
 
     // 1. If user entered a direct video/reel URL -> Schedule ONLY this 1 video
     let payloadItems = undefined;
-    let maxVideos = Number(videoCountSelect.value) || 50;
     const isUrl = inputVal.startsWith("http");
 
     if (isUrl) {
-      maxVideos = 1;
       const targetShortcode = inputVal.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
 
       if (currentActiveReel && (currentActiveReel.shortcode === targetShortcode || currentActiveReel.postUrl?.includes(targetShortcode))) {
         payloadItems = [{
-          url: currentActiveReel.url,
+          url: currentActiveReel.directMp4 || currentActiveReel.url,
           caption: currentActiveReel.caption,
           thumbnail: currentActiveReel.thumbnail,
           shortcode: currentActiveReel.shortcode,
@@ -489,6 +514,30 @@ scheduleForm.addEventListener("submit", async (e) => {
             postUrl: found.postUrl,
             handle: found.handle,
           }];
+        }
+      }
+
+      // If not yet resolved from memory, query active tab in-page resolver (runs with browser session)
+      if (!payloadItems || payloadItems.length === 0) {
+        if (activeTab?.id && targetShortcode) {
+          showResult("Resolving reel video stream from browser...", "loading");
+          try {
+            const pageRes = await chrome.tabs.sendMessage(activeTab.id, {
+              type: "RESOLVE_REEL_MP4",
+              shortcode: targetShortcode,
+              postUrl: inputVal,
+            });
+            if (pageRes?.success && pageRes.directUrl) {
+              payloadItems = [{
+                url: pageRes.directUrl,
+                caption: pageRes.caption || currentActiveReel?.caption || `Instagram Reel #${targetShortcode}`,
+                thumbnail: pageRes.thumbnail || currentActiveReel?.thumbnail,
+                shortcode: targetShortcode,
+                postUrl: inputVal,
+                handle: pageRes.handle || currentActiveReel?.handle,
+              }];
+            }
+          } catch {}
         }
       }
     } else {
@@ -556,6 +605,8 @@ scheduleForm.addEventListener("submit", async (e) => {
       }
     }
 
+    const allowDuplicates = Boolean(document.getElementById("allowDuplicates")?.checked);
+
     const payload = {
       channelKey,
       handle: isUrl ? undefined : inputVal,
@@ -564,6 +615,7 @@ scheduleForm.addEventListener("submit", async (e) => {
       intervalMinutes: Math.round(gapHours * 60),
       startMode: "now",
       maxVideos,
+      allowDuplicates,
     };
 
     const res = await fetch(`${serverUrl}/api/instagram/import`, {
@@ -573,13 +625,14 @@ scheduleForm.addEventListener("submit", async (e) => {
       body: JSON.stringify(payload),
     });
 
-    const resText = await res.text();
+    const contentType = String(res.headers.get("content-type") || "");
     let data;
-    try {
-      data = JSON.parse(resText);
-    } catch {
+    if (contentType.includes("application/json")) {
+      data = await res.json();
+    } else {
+      const resText = await res.text();
       const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
+      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Server busy. Please try again or use Web Video Grabber."}`);
     }
 
     if (!res.ok || !data.success) {
@@ -874,6 +927,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
       credentials: "include",
       body: JSON.stringify({
         channelKey,
+        allowDuplicates: true,
         items: selected.map((v) => ({
           url: v.url,
           caption: v.caption,

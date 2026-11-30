@@ -153,19 +153,21 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
           tempNormalized
         );
       } else {
-        // Standard video with audio
+        // Standard video with audio: Use optional audio mapping 0:a:0? with fallback to silent audio
         args.push(
           "-c:v", "libx264",
           "-pix_fmt", "yuv420p",
           "-preset", "fast",
           "-crf", "18",
           "-r", "30",
+          "-vsync", "cfr",
           "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
           "-map", "0:v:0",
-          "-map", "0:a:0",
+          "-map", "0:a:0?",
           "-c:a", "aac",
           "-b:a", "128k",
           "-ar", "44100",
+          "-ac", "2",
           "-movflags", "+faststart",
           tempNormalized
         );
@@ -173,19 +175,42 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
 
       await runFfmpeg(ffmpegBin, args);
     } catch (pass1Error) {
-      console.warn("[FFmpeg] Full transcode warning, attempting stream copy with faststart:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
-      // Pass 2: Stream-copy remux with AAC audio and +faststart as safety fallback
-      await runFfmpeg(ffmpegBin, [
-        "-y",
-        "-i", filePath,
-        "-c:v", "copy",
-        "-map", "0:v:0",
-        "-map", "0:a?",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-movflags", "+faststart",
-        tempNormalized,
-      ]);
+      console.warn("[FFmpeg] Full transcode attempt 1 notice, falling back to transcode with synthetic audio fallback:", pass1Error instanceof Error ? pass1Error.message : String(pass1Error));
+      // Pass 2: Transcode with synthetic silent audio fallback (fixes videos with corrupt or missing audio)
+      try {
+        await runFfmpeg(ffmpegBin, [
+          "-y",
+          "-i", filePath,
+          "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+          "-c:v", "libx264",
+          "-pix_fmt", "yuv420p",
+          "-preset", "fast",
+          "-crf", "20",
+          "-r", "30",
+          "-vsync", "cfr",
+          "-vf", "scale='trunc(iw/2)*2:trunc(ih/2)*2'",
+          "-c:a", "aac",
+          "-b:a", "128k",
+          "-ar", "44100",
+          "-shortest",
+          "-movflags", "+faststart",
+          tempNormalized,
+        ]);
+      } catch (pass2Error) {
+        console.warn("[FFmpeg] Synthetic transcode warning, attempting stream copy remux with faststart:", pass2Error instanceof Error ? pass2Error.message : String(pass2Error));
+        // Pass 3: Stream copy remux with +faststart
+        await runFfmpeg(ffmpegBin, [
+          "-y",
+          "-i", filePath,
+          "-c:v", "copy",
+          "-map", "0:v:0",
+          "-map", "0:a?",
+          "-c:a", "aac",
+          "-b:a", "128k",
+          "-movflags", "+faststart",
+          tempNormalized,
+        ]);
+      }
     }
 
     if (fs.existsSync(tempNormalized) && fs.statSync(tempNormalized).size > 1024) {
