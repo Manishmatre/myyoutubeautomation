@@ -55,6 +55,8 @@ import {
   getYouTubeChannelSettings,
   updateYouTubeChannelSettings,
   updateScheduledYouTubeVideo,
+  syncYouTubeChannel,
+  syncAllWorkspaceChannels,
 } from "./services/youtubeService";
 import { getMongoStatus } from "./db/mongoClient";
 import { hydrateFromMongo, syncDbToMongo } from "./db/mongoSync";
@@ -1038,6 +1040,10 @@ app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response
     _id: c._id,
     channelKey: c.channelKey,
     channelTitle: c.channelTitle,
+    channelId: c.channelId ?? null,
+    profilePicture: c.profilePicture ?? null,
+    customUrl: c.customUrl ?? null,
+    subscriberCount: c.subscriberCount ?? null,
     niche: c.niche,
     connected: c.connected,
     hasToken: tokens.some((t) => t.channelKey === c.channelKey),
@@ -1045,6 +1051,32 @@ app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response
     color: c.brandingColor,
   }));
   res.json(result);
+});
+
+app.post("/api/channels/sync", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const result = await syncAllWorkspaceChannels(wsId);
+    res.json({
+      success: true,
+      synced: result.synced,
+      channels: result.channels,
+      errors: result.errors,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to sync YouTube channels." });
+  }
+});
+
+app.post("/api/channels/:channelKey/sync", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const channelKey = Array.isArray(req.params.channelKey) ? req.params.channelKey[0] : req.params.channelKey;
+    const channel = await syncYouTubeChannel(wsId, channelKey);
+    res.json({ success: true, channel });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to sync YouTube channel." });
+  }
 });
 
 app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {

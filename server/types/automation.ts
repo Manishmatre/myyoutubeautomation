@@ -132,6 +132,9 @@ export type YoutubeChannelDoc = {
   readonly channelKey: string;
   readonly channelId: string | null;
   readonly channelTitle: string;
+  readonly profilePicture?: string | null;
+  readonly customUrl?: string | null;
+  readonly subscriberCount?: string | number | null;
   readonly niche: string;
   readonly language: string;
   readonly defaultFormat: VideoFormat;

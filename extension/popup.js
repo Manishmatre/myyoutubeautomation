@@ -382,14 +382,35 @@ async function fetchChannelsAndHistory() {
     channelCountPill.textContent = `${list.length} channel${list.length > 1 ? "s" : ""}`;
     channelHint.textContent = `Connected to Studio (${importedUrlsSet.size} videos tracked in history)`;
 
+    const avatarEl = document.getElementById("channelAvatarPreview");
     channelSelect.innerHTML = list
-      .map((c) => `<option value="${c.channelKey}">${c.channelTitle} (${c.connected ? "Authorized" : "Configured"})</option>`)
+      .map((c) => {
+        const handle = c.customUrl ? ` (${c.customUrl})` : "";
+        const auth = c.connected ? "Authorized" : "Configured";
+        return `<option value="${c.channelKey}" data-avatar="${c.profilePicture || ''}">${c.channelTitle}${handle} [${auth}]</option>`;
+      })
       .join("");
+
+    const updateChannelAvatar = () => {
+      const selectedOption = channelSelect.options[channelSelect.selectedIndex];
+      const avatarUrl = selectedOption?.getAttribute("data-avatar");
+      if (avatarEl) {
+        if (avatarUrl) {
+          avatarEl.src = avatarUrl;
+          avatarEl.classList.remove("hidden");
+        } else {
+          avatarEl.classList.add("hidden");
+        }
+      }
+    };
+    channelSelect.removeEventListener("change", updateChannelAvatar);
+    channelSelect.addEventListener("change", updateChannelAvatar);
 
     const stored = await chrome.storage.local.get("lastChannelKey");
     if (stored.lastChannelKey && list.some((c) => c.channelKey === stored.lastChannelKey)) {
       channelSelect.value = stored.lastChannelKey;
     }
+    updateChannelAvatar();
 
     // If videos were already scanned, re-render to reflect deduplication status
     if (discoveredVideos.length > 0) renderVideoList();

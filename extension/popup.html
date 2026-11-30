@@ -51,9 +51,12 @@
             <label for="channelSelect">Target YouTube Channel</label>
             <span class="pill-mini" id="channelCountPill">--</span>
           </div>
-          <select id="channelSelect" required>
-            <option value="" disabled selected>Loading connected channels...</option>
-          </select>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <img id="channelAvatarPreview" src="" alt="Avatar" class="channel-avatar-circle hidden" style="width:26px; height:26px; border-radius:50%; object-fit:cover; border:1.5px solid #8247ff; flex-shrink:0;" />
+            <select id="channelSelect" required style="flex:1;">
+              <option value="" disabled selected>Loading connected channels...</option>
+            </select>
+          </div>
           <div class="field-hint" id="channelHint">Fetching channels from your Studio...</div>
         </div>
 

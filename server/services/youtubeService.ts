@@ -14,6 +14,7 @@ import type {
   PublishingJobDoc,
   UserDoc,
   WorkspaceDoc,
+  YoutubeChannelDoc,
 } from "../types/automation";
 
 const YOUTUBE_SCOPES = [
@@ -237,7 +238,18 @@ export async function handleYouTubeOAuthCallback(
   oauth2Client.setCredentials(tokens);
 
   const youtube = google.youtube({ version: "v3", auth: oauth2Client });
-  const discoveredChannels: Array<{ id?: string | null; snippet?: { title?: string | null } | null }> = [];
+  const discoveredChannels: Array<{
+    id?: string | null;
+    snippet?: {
+      title?: string | null;
+      customUrl?: string | null;
+      thumbnails?: {
+        default?: { url?: string | null };
+        medium?: { url?: string | null };
+        high?: { url?: string | null };
+      } | null;
+    } | null;
+  }> = [];
   let pageToken: string | undefined;
   let pages = 0;
   do {
@@ -290,10 +302,21 @@ export async function handleYouTubeOAuthCallback(
     for (const discovered of discoveredChannels) {
       const id = discovered.id;
       if (!id) continue;
+      const profilePic = discovered.snippet?.thumbnails?.high?.url || discovered.snippet?.thumbnails?.medium?.url || discovered.snippet?.thumbnails?.default?.url || null;
+      const customUrl = discovered.snippet?.customUrl || null;
       let channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelId === id);
       let shouldUpdateAuthorization = false;
       if (!channel && canUsePendingSlot) {
-        channel = { ...pendingSlot, channelId: id, channelTitle: discovered.snippet?.title ?? "YouTube channel", connected: true, oauthEmail, updatedAt: nowIso };
+        channel = {
+          ...pendingSlot,
+          channelId: id,
+          channelTitle: discovered.snippet?.title ?? "YouTube channel",
+          profilePicture: profilePic,
+          customUrl,
+          connected: true,
+          oauthEmail,
+          updatedAt: nowIso,
+        };
         const slotIndex = db.youtube_channels.findIndex((item) => item._id === pendingSlot._id);
         db.youtube_channels[slotIndex] = channel;
         canUsePendingSlot = false;
@@ -308,6 +331,8 @@ export async function handleYouTubeOAuthCallback(
           channelKey: newChannelKey,
           channelId: id,
           channelTitle: discovered.snippet?.title ?? "YouTube channel",
+          profilePicture: profilePic,
+          customUrl,
           niche: pendingSlot.niche || "YouTube channel",
           language: "en",
           defaultFormat: pendingSlot.defaultFormat,
@@ -336,7 +361,15 @@ export async function handleYouTubeOAuthCallback(
         shouldUpdateAuthorization = (channel.channelKey === pendingSlot.channelKey && pendingSlot.channelId === id) || Boolean(oauthEmail && channel.oauthEmail?.toLowerCase() === oauthEmail.toLowerCase());
         if (shouldUpdateAuthorization) {
           const channelIndex = db.youtube_channels.findIndex((item) => item._id === channel!._id);
-          channel = { ...channel, channelTitle: discovered.snippet?.title ?? channel.channelTitle, connected: true, oauthEmail, updatedAt: nowIso };
+          channel = {
+            ...channel,
+            channelTitle: discovered.snippet?.title ?? channel.channelTitle,
+            profilePicture: profilePic ?? channel.profilePicture ?? null,
+            customUrl: customUrl ?? channel.customUrl ?? null,
+            connected: true,
+            oauthEmail,
+            updatedAt: nowIso,
+          };
           db.youtube_channels[channelIndex] = channel;
         }
       }
@@ -386,6 +419,75 @@ async function getFullChannelResource(workspaceId: string, channelKey: string) {
   const resource = response.data.items?.[0];
   if (!resource) throw new Error("YouTube did not return this channel. Reconnect the correct Google account.");
   return { ...client, resource };
+}
+
+export async function syncYouTubeChannel(
+  workspaceId: string,
+  channelKey: string,
+): Promise<YoutubeChannelDoc> {
+  const { channel, resource } = await getFullChannelResource(workspaceId, channelKey);
+  const nowIso = new Date().toISOString();
+  const latestTitle = resource.snippet?.title ?? channel.channelTitle;
+  const latestCustomUrl = resource.snippet?.customUrl ?? channel.customUrl ?? null;
+  const latestThumb =
+    resource.snippet?.thumbnails?.high?.url ??
+    resource.snippet?.thumbnails?.medium?.url ??
+    resource.snippet?.thumbnails?.default?.url ??
+    channel.profilePicture ??
+    null;
+  const subscriberCount = resource.statistics?.hiddenSubscriberCount
+    ? null
+    : Number(resource.statistics?.subscriberCount ?? 0);
+
+  let updatedChannel: YoutubeChannelDoc = channel;
+  updateDb((db) => {
+    const idx = db.youtube_channels.findIndex(
+      (item) => item.workspaceId === workspaceId && item.channelKey === channelKey,
+    );
+    if (idx >= 0) {
+      db.youtube_channels[idx] = {
+        ...db.youtube_channels[idx],
+        channelTitle: latestTitle,
+        customUrl: latestCustomUrl,
+        profilePicture: latestThumb,
+        subscriberCount,
+        updatedAt: nowIso,
+      };
+      updatedChannel = db.youtube_channels[idx];
+    }
+  });
+
+  return updatedChannel;
+}
+
+export async function syncAllWorkspaceChannels(
+  workspaceId: string,
+): Promise<{
+  readonly synced: number;
+  readonly channels: YoutubeChannelDoc[];
+  readonly errors: Array<{ channelKey: string; error: string }>;
+}> {
+  const db = readDb();
+  const connectedChannels = db.youtube_channels.filter(
+    (c) => c.workspaceId === workspaceId && c.connected && c.channelId,
+  );
+
+  const errors: Array<{ channelKey: string; error: string }> = [];
+  let synced = 0;
+
+  for (const ch of connectedChannels) {
+    try {
+      await syncYouTubeChannel(workspaceId, ch.channelKey);
+      synced++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push({ channelKey: ch.channelKey, error: msg });
+    }
+  }
+
+  const freshDb = readDb();
+  const updatedChannels = freshDb.youtube_channels.filter((c) => c.workspaceId === workspaceId);
+  return { synced, channels: updatedChannels, errors };
 }
 
 export async function getYouTubeChannelSettings(workspaceId: string, channelKey: string) {

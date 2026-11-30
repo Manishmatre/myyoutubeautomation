@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  RefreshCw,
   Share2,
   Search,
   Sparkles,
@@ -44,6 +46,12 @@ import { PublishingCalendar } from "./components/PublishingCalendar";
 import { YoutubeAnalyticsDashboard } from "./components/YoutubeAnalyticsDashboard";
 import { YouTubeChannelSettings } from "./components/YouTubeChannelSettings";
 import type { AuthMeResponse, StudioState } from "./types/saas";
+
+const YouTubeIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = ({ size = 18, style }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" style={style}>
+    <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.5 12 3.5 12 3.5s-7.505 0-9.377.55a3.016 3.016 0 0 0-2.122 2.136C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.55 9.376.55 9.376.55s7.505 0 9.377-.55a3.016 3.016 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+  </svg>
+);
 
 type TabKey =
   | "overview"
@@ -203,6 +211,8 @@ function getChannelDisplay(
   color: string;
   connected: boolean;
   niche: string;
+  profilePicture: string | null;
+  customUrl: string | null;
 } {
   const ch = channels.find((c) => c.channelKey === channelKey);
   if (!ch) {
@@ -212,6 +222,8 @@ function getChannelDisplay(
       color: "#8247FF",
       connected: false,
       niche: "Business stories",
+      profilePicture: null,
+      customUrl: null,
     };
   }
   return {
@@ -220,6 +232,8 @@ function getChannelDisplay(
     color: ch.brandingColor || "#8247FF",
     connected: ch.connected,
     niche: ch.niche,
+    profilePicture: ch.profilePicture ?? null,
+    customUrl: ch.customUrl ?? null,
   };
 }
 
@@ -295,7 +309,98 @@ export const App: React.FC = () => {
   const [librarySearch, setLibrarySearch] = useState<string>("");
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState<boolean>(false);
+  const [previewVideoMeta, setPreviewVideoMeta] = useState<{
+    url: string;
+    title?: string;
+    youtubeId?: string | null;
+    mp4Url?: string | null;
+    activeSource: "youtube" | "mp4";
+  } | null>(null);
   const [editingLibraryProjectId, setEditingLibraryProjectId] = useState<string | null>(null);
+
+  // Published Videos list & filter state
+  const [publishedSearch, setPublishedSearch] = useState<string>("");
+  const [publishedChannelFilter, setPublishedChannelFilter] = useState<string>("all");
+  const [publishedSortOrder, setPublishedSortOrder] = useState<"desc" | "asc">("desc");
+  const [syncingChannels, setSyncingChannels] = useState<boolean>(false);
+
+  const extractYouTubeVideoId = useCallback((urlOrId: string | null | undefined): string | null => {
+    if (!urlOrId) return null;
+    const str = urlOrId.trim();
+    if (/^[a-zA-Z0-9_-]{11}$/.test(str)) return str;
+    const matchShort = str.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
+    if (matchShort) return matchShort[1];
+    const matchFull = str.match(/[?&]v=([a-zA-Z0-9_-]{11})|youtube\.com\/(?:embed|shorts)\/([a-zA-Z0-9_-]{11})/);
+    if (matchFull) return matchFull[1] || matchFull[2];
+    return null;
+  }, []);
+
+  const formatPublishDate = useCallback((isoDate: string | null | undefined): string => {
+    if (!isoDate) return "—";
+    try {
+      const d = new Date(isoDate);
+      if (isNaN(d.getTime())) return isoDate;
+      return d.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      });
+    } catch {
+      return isoDate;
+    }
+  }, []);
+
+  const openVideoPreview = useCallback((opts: {
+    url: string;
+    title?: string;
+    youtubeId?: string | null;
+    mp4Url?: string | null;
+  }) => {
+    const ytId = opts.youtubeId || extractYouTubeVideoId(opts.url);
+    const hasMp4 = Boolean(opts.mp4Url || (opts.url && (opts.url.includes(".mp4") || opts.url.startsWith("/api/auto-publisher/media/"))));
+    const activeSource: "youtube" | "mp4" = ytId ? "youtube" : "mp4";
+    setPreviewVideoMeta({
+      url: opts.url,
+      title: opts.title || "Video Preview",
+      youtubeId: ytId,
+      mp4Url: opts.mp4Url || (ytId ? (hasMp4 ? opts.url : null) : opts.url),
+      activeSource,
+    });
+    setPreviewVideoUrl(opts.url);
+    setPreviewVideoError(false);
+  }, [extractYouTubeVideoId]);
+
+  const closeVideoPreview = useCallback(() => {
+    setPreviewVideoMeta(null);
+    setPreviewVideoUrl(null);
+    setPreviewVideoError(false);
+  }, []);
+
+  const copyToClipboard = useCallback(async (text: string, label = "Link") => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.left = "-9999px";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      setSocialNotice(`📋 ${label} copied to clipboard!`);
+      setTimeout(() => setSocialNotice(null), 3500);
+    } catch {
+      setSocialNotice(`⚠️ Could not copy to clipboard.`);
+      setTimeout(() => setSocialNotice(null), 3000);
+    }
+  }, []);
 
   // Instagram Auto-Import state
   const [uploadSourceTab, setUploadSourceTab] = useState<"upload" | "instagram">("upload");
@@ -495,6 +600,29 @@ export const App: React.FC = () => {
       return;
     }
     window.location.assign(data.authUrl);
+  }
+
+  async function handleSyncChannels(chKey?: string) {
+    setSyncingChannels(true);
+    setErrorBanner(null);
+    try {
+      const endpoint = chKey ? `/api/channels/${encodeURIComponent(chKey)}/sync` : "/api/channels/sync";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = (await res.json()) as { success?: boolean; synced?: number; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to sync YouTube channel information.");
+      }
+      await refresh();
+      setSocialNotice(`✅ Synced with YouTube: latest channel names, profile pictures & handles updated!`);
+      setTimeout(() => setSocialNotice(null), 4500);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to sync YouTube channels.");
+    } finally {
+      setSyncingChannels(false);
+    }
   }
 
   async function handleConnectMeta() {
@@ -1223,13 +1351,51 @@ export const App: React.FC = () => {
             >
               <Menu size={18} />
             </button>
-            <div>
-              <strong style={{ fontSize: 15 }}>My YouTube Studio</strong>
-              <div className="workspace-subtitle"><span className={connectedChannelCount > 0 ? "workspace-status-dot connected" : "workspace-status-dot"} />{connectedChannelCount} linked YouTube channel{connectedChannelCount === 1 ? "" : "s"}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {(() => {
+                const activeCh = state.channels.find((c) => c.channelKey === channelKey && c.connected);
+                if (activeCh?.profilePicture) {
+                  return (
+                    <img
+                      src={activeCh.profilePicture}
+                      alt={activeCh.channelTitle}
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: "50%",
+                        objectFit: "cover",
+                        border: `2px solid ${activeCh.brandingColor || "#8247FF"}`,
+                        flexShrink: 0
+                      }}
+                      title={`${activeCh.channelTitle} (${activeCh.customUrl || "Connected"})`}
+                    />
+                  );
+                }
+                return null;
+              })()}
+              <div>
+                <strong style={{ fontSize: 15 }}>My YouTube Studio</strong>
+                <div className="workspace-subtitle">
+                  <span className={connectedChannelCount > 0 ? "workspace-status-dot connected" : "workspace-status-dot"} />
+                  {connectedChannelCount} linked YouTube channel{connectedChannelCount === 1 ? "" : "s"}
+                </div>
+              </div>
             </div>
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn secondary sm"
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
+              onClick={() => void handleSyncChannels()}
+              disabled={syncingChannels}
+              title="Refresh channel names and profile pictures directly from YouTube"
+            >
+              <RefreshCw size={13} className={syncingChannels ? "vms-spin" : ""} />
+              <span className="hide-on-mobile">{syncingChannels ? "Syncing..." : "Sync Channels"}</span>
+            </button>
+
             <button
               type="button"
               className="btn sm"
@@ -1330,31 +1496,85 @@ export const App: React.FC = () => {
                 <h2 style={{ margin: 0 }}>YouTube Channels &amp; Customization</h2>
                 <span className="muted">Configure niches, upload formats, branding colors, and Google authorizations for your channels.</span>
               </div>
-              <button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}>
-                <Plus size={18} /> Add Channel Slot
-              </button>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button
+                  className="btn secondary"
+                  type="button"
+                  onClick={() => void handleSyncChannels()}
+                  disabled={syncingChannels || busyMsg !== null}
+                  title="Sync all connected channel names and avatars from YouTube"
+                >
+                  <RefreshCw size={15} className={syncingChannels ? "vms-spin" : ""} />
+                  <span>{syncingChannels ? "Syncing..." : "🔄 Sync All Channels"}</span>
+                </button>
+                <button className="btn channels-add-button" type="button" onClick={() => void handleAddChannel()} disabled={busyMsg !== null}>
+                  <Plus size={18} /> Add Channel Slot
+                </button>
+              </div>
             </div>
             <div className="channels-card-grid">
               {state.channels.map((ch) => (
                 <article key={ch._id} className="card connected-channel-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <div className="channel-badge">
-                      <span
-                        className="channel-avatar"
-                        style={{ background: ch.brandingColor || "#8247FF", width: 28, height: 28, fontSize: 13 }}
-                      >
-                        {ch.channelTitle.trim().charAt(0).toUpperCase() || "Y"}
-                      </span>
-                      <strong style={{ color: ch.brandingColor || "#a78bfa", fontSize: 15 }}>{ch.channelTitle}</strong>
+                    <div className="channel-badge" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      {ch.profilePicture ? (
+                        <img
+                          src={ch.profilePicture}
+                          alt={ch.channelTitle}
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: "50%",
+                            objectFit: "cover",
+                            border: `2px solid ${ch.brandingColor || "#8247FF"}`,
+                            boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+                            flexShrink: 0
+                          }}
+                        />
+                      ) : (
+                        <span
+                          className="channel-avatar"
+                          style={{ background: ch.brandingColor || "#8247FF", width: 38, height: 38, fontSize: 15, flexShrink: 0 }}
+                        >
+                          {ch.channelTitle.trim().charAt(0).toUpperCase() || "Y"}
+                        </span>
+                      )}
+                      <div>
+                        <strong style={{ color: ch.brandingColor || "#a78bfa", fontSize: 15, display: "block" }}>
+                          {ch.channelTitle}
+                        </strong>
+                        {ch.customUrl ? (
+                          <span style={{ fontSize: 11, color: "#94a3b8", display: "block" }}>
+                            {ch.customUrl}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                    <span className={ch.connected ? "pill green" : "pill slate"}>
-                      <span className={ch.connected ? "status-dot rendered" : "status-dot"} />
-                      {ch.connected ? <><CheckCircle2 size={12} /><span>Connected</span></> : <span>Needs Authorization</span>}
-                    </span>
+                    <div className="row" style={{ gap: 6 }}>
+                      {ch.connected ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28, padding: 0, borderRadius: 6, color: "#a78bfa" }}
+                          onClick={() => void handleSyncChannels(ch.channelKey)}
+                          disabled={syncingChannels}
+                          title="Refresh this channel name and profile picture from YouTube"
+                        >
+                          <RefreshCw size={13} className={syncingChannels ? "vms-spin" : ""} />
+                        </button>
+                      ) : null}
+                      <span className={ch.connected ? "pill green" : "pill slate"}>
+                        <span className={ch.connected ? "status-dot rendered" : "status-dot"} />
+                        {ch.connected ? <><CheckCircle2 size={12} /><span>Connected</span></> : <span>Needs Authorization</span>}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="muted" style={{ fontSize: 13 }}>
-                    Connected Account: <strong>{ch.oauthEmail ?? "Not authorized yet"}</strong> · Niche: <strong>{ch.niche}</strong>
+                    Connected Account: <strong>{ch.oauthEmail ?? "Not authorized yet"}</strong>
+                    {ch.subscriberCount ? <> · Subscribers: <strong>{Number(ch.subscriberCount).toLocaleString()}</strong></> : null}
+                    {ch.customUrl ? <> · Handle: <strong style={{ color: "#38bdf8" }}>{ch.customUrl}</strong></> : null}
+                    {" "}· Niche: <strong>{ch.niche}</strong>
                   </div>
 
                   {/* Channel Customization Panel */}
@@ -1698,7 +1918,16 @@ export const App: React.FC = () => {
                             <div className="yt-studio-cell-video">
                               <div
                                 className="yt-studio-thumb-box"
-                                onClick={() => video?.mp4Url && setPreviewVideoUrl(video.mp4Url)}
+                                onClick={() => {
+                                  const hist = state.history.find((h) => state.jobs.some((j) => j._id === h.jobId && j.projectId === p._id));
+                                  const ytId = hist?.youtubeVideoId || job?.youtubeVideoId || (hist?.youtubeUrl ? extractYouTubeVideoId(hist.youtubeUrl) : null);
+                                  openVideoPreview({
+                                    url: video?.mp4Url || hist?.youtubeUrl || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : ""),
+                                    title: draft.title || p.title,
+                                    youtubeId: ytId,
+                                    mp4Url: video?.mp4Url,
+                                  });
+                                }}
                                 title="Click to play video preview"
                               >
                                 {video?.thumbnailUrl ? (
@@ -1840,10 +2069,25 @@ export const App: React.FC = () => {
                           </td>
 
                           <td>
-                            <div className="channel-badge">
-                              <span className="channel-avatar" style={{ background: chInfo.color, width: 22, height: 22, fontSize: 11 }}>
-                                {chInfo.initial}
-                              </span>
+                            <div className="channel-badge" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              {chInfo.profilePicture ? (
+                                <img
+                                  src={chInfo.profilePicture}
+                                  alt={chInfo.title}
+                                  style={{
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: "50%",
+                                    objectFit: "cover",
+                                    border: `1.5px solid ${chInfo.color}`,
+                                    flexShrink: 0
+                                  }}
+                                />
+                              ) : (
+                                <span className="channel-avatar" style={{ background: chInfo.color, width: 24, height: 24, fontSize: 11, flexShrink: 0 }}>
+                                  {chInfo.initial}
+                                </span>
+                              )}
                               <strong style={{ fontSize: 12.5 }}>{chInfo.title}</strong>
                             </div>
                           </td>
@@ -1858,6 +2102,24 @@ export const App: React.FC = () => {
 
                           <td style={{ textAlign: "right" }}>
                             <div className="yt-studio-actions-row" style={{ justifyContent: "flex-end" }}>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Play video preview"
+                                style={{ color: "#a78bfa" }}
+                                onClick={() => {
+                                  const hist = state.history.find((h) => state.jobs.some((j) => j._id === h.jobId && j.projectId === p._id));
+                                  const ytId = hist?.youtubeVideoId || job?.youtubeVideoId || (hist?.youtubeUrl ? extractYouTubeVideoId(hist.youtubeUrl) : null);
+                                  openVideoPreview({
+                                    url: video?.mp4Url || hist?.youtubeUrl || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : ""),
+                                    title: draft.title || p.title,
+                                    youtubeId: ytId,
+                                    mp4Url: video?.mp4Url,
+                                  });
+                                }}
+                              >
+                                <Play size={13} fill="#a78bfa" />
+                              </button>
                               {job && (isScheduled || job.status === "failed" || job.status === "ready") ? (
                                 <button
                                   type="button"
@@ -2351,7 +2613,7 @@ export const App: React.FC = () => {
                     >
                       {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => (
                         <option key={channel._id} value={channel.channelKey}>
-                          {channel.channelTitle} · {channel.oauthEmail ?? "Google account"}
+                          {channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}
                         </option>
                       ))}
                     </select>
@@ -2468,7 +2730,7 @@ export const App: React.FC = () => {
                 <div>
                   <label className="muted" htmlFor="auto-upload-channel">Select YouTube Channel</label>
                   <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
-                    {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} · {channel.oauthEmail ?? "Google account"}</option>)}
+                    {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}</option>)}
                   </select>
                   {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <span className="channel-scope-notice" style={{ marginTop: 4 }}>⚠️ Connect a YouTube channel before publishing.</span> : null}
                 </div>
@@ -2913,81 +3175,502 @@ export const App: React.FC = () => {
         ) : null}
 
         {tab === "history" ? (
-          <div className="card">
-            <h2 style={{ margin: 0 }}>Published on YouTube</h2>
-            {state.history.filter((item) => !item.simulated).length === 0 ? (
-              <span className="muted">
-                No confirmed YouTube uploads yet. Videos appear here after YouTube accepts them.
-              </span>
-            ) : (
-              <div className="grid">
-                {state.history.filter((item) => !item.simulated).map((item) => (
-                  <div key={item._id} className="card" style={{ background: "rgba(16, 19, 41, 0.72)" }}>
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong>{item.channelTitle}</strong>
-                      <span className="pill green"><span className="status-dot rendered" /><span>Uploaded to YouTube</span></span>
-                    </div>
-                    <div>{item.title}</div>
-                    <div className="muted">
-                      Video ID: {item.youtubeVideoId} · Privacy: {item.privacyStatus}
-                    </div>
-                    <a
-                      href={item.youtubeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ color: "var(--vms-cyan)", fontSize: 13 }}
-                    >
-                      {item.youtubeUrl}
-                    </a>
+          <div className="yt-published-page" style={{ display: "grid", gap: 18 }}>
+            {/* Page Header */}
+            <div className="yt-published-heading" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ width: 34, height: 34, borderRadius: 8, background: "rgba(239, 68, 68, 0.16)", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <YouTubeIcon size={22} />
                   </div>
-                ))}
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>Published Videos</h2>
+                    <span className="muted" style={{ fontSize: 13, marginTop: 2, display: "block" }}>
+                      All confirmed uploads live on YouTube. Click thumbnail or title to play preview, view analytics, or open on YouTube.
+                    </span>
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
-        ) : null}
-
-
-        {previewVideoUrl ? (
-          <div className="video-modal-backdrop" onClick={() => { setPreviewVideoUrl(null); setPreviewVideoError(false); }}>
-            <div className="video-modal-content" onClick={(e) => e.stopPropagation()}>
-              <div className="row" style={{ justifyContent: "space-between", padding: "12px 18px", borderBottom: "1px solid rgba(167, 139, 250, 0.2)" }}>
-                <strong style={{ fontSize: 14 }}>Video Preview Player</strong>
-                <button className="icon-btn" type="button" onClick={() => { setPreviewVideoUrl(null); setPreviewVideoError(false); }}>
-                  <X size={18} />
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn secondary sm"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                  onClick={() => void handleSyncChannels()}
+                  disabled={syncingChannels}
+                  title="Refresh latest channel names & avatars from YouTube"
+                >
+                  <RefreshCw size={14} className={syncingChannels ? "vms-spin" : ""} />
+                  <span>{syncingChannels ? "Syncing..." : "Sync YouTube Channels"}</span>
                 </button>
               </div>
-              {previewVideoError ? (
-                <div style={{ padding: "40px 24px", textAlign: "center", background: "#0c0f1d", color: "#f8fafc" }}>
-                  <div style={{ fontSize: 32, marginBottom: 8 }}>⚠️</div>
-                  <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream could not be loaded directly</div>
-                  <p style={{ fontSize: 13, color: "#94a3b8", maxWidth: 440, margin: "8px auto 20px", lineHeight: 1.5 }}>
-                    The video may be an external stream, undergoing processing, or your browser is blocking autoplay. You can download or view it directly:
-                  </p>
-                  <a href={previewVideoUrl} target="_blank" rel="noreferrer" download className="btn primary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
-                    📥 Download / Open Direct Video File
-                  </a>
+            </div>
+
+            {/* Quick Stats Summary Bar */}
+            <div className="yt-published-stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
+              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
+                <span className="muted" style={{ fontSize: 12 }}>Total Published</span>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#f8fafc", marginTop: 4 }}>
+                  {state.history.filter((i) => !i.simulated).length}
                 </div>
-              ) : (
-                <video
-                  key={previewVideoUrl}
-                  src={previewVideoUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  preload="metadata"
-                  onError={() => setPreviewVideoError(true)}
-                  style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
-                />
-              )}
-              <div className="row" style={{ justifyContent: "space-between", padding: "8px 16px", background: "#0e1124", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 12 }}>
-                <a href={previewVideoUrl} target="_blank" rel="noreferrer" download style={{ color: "#a78bfa", textDecoration: "underline" }}>
-                  Direct MP4 Link / Download
-                </a>
-                <span style={{ color: "#64748b" }}>Click outside or ✕ to close</span>
+              </div>
+              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
+                <span className="muted" style={{ fontSize: 12 }}>Shorts (9:16)</span>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#10b981", marginTop: 4 }}>
+                  {state.history.filter((i) => !i.simulated && i.format === "short").length}
+                </div>
+              </div>
+              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
+                <span className="muted" style={{ fontSize: 12 }}>Long-form (16:9)</span>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#38bdf8", marginTop: 4 }}>
+                  {state.history.filter((i) => !i.simulated && i.format === "long-form").length}
+                </div>
+              </div>
+              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
+                <span className="muted" style={{ fontSize: 12 }}>Active Channels</span>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#a78bfa", marginTop: 4 }}>
+                  {new Set(state.history.filter((i) => !i.simulated).map((i) => i.channelKey)).size}
+                </div>
               </div>
             </div>
+
+            {/* Filter and Search Toolbar */}
+            <div className="yt-studio-toolbar card" style={{ padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div className="row" style={{ gap: 10, flexWrap: "wrap", flex: 1 }}>
+                <div className="yt-studio-search-wrap" style={{ flex: 1, minWidth: 200, maxWidth: 360 }}>
+                  <Search size={15} style={{ color: "#64748b" }} />
+                  <input
+                    type="search"
+                    placeholder="Search by title, channel or ID..."
+                    value={publishedSearch}
+                    onChange={(e) => setPublishedSearch(e.target.value)}
+                  />
+                  {publishedSearch ? (
+                    <button type="button" className="icon-btn" onClick={() => setPublishedSearch("")} style={{ padding: 0, width: 20, height: 20 }}>
+                      <X size={13} />
+                    </button>
+                  ) : null}
+                </div>
+                <select
+                  value={publishedChannelFilter}
+                  onChange={(e) => setPublishedChannelFilter(e.target.value)}
+                  style={{ background: "#0e1226", color: "#f8fafc", border: "1px solid rgba(167, 139, 250, 0.2)", borderRadius: 8, padding: "6px 12px", fontSize: 13 }}
+                >
+                  <option value="all">All Channels ({state.history.filter((i) => !i.simulated).length})</option>
+                  {state.channels.map((ch) => (
+                    <option key={ch.channelKey} value={ch.channelKey}>
+                      {ch.channelTitle} {ch.customUrl ? `(${ch.customUrl})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={publishedSortOrder}
+                  onChange={(e) => setPublishedSortOrder(e.target.value as "desc" | "asc")}
+                  style={{ background: "#0e1226", color: "#f8fafc", border: "1px solid rgba(167, 139, 250, 0.2)", borderRadius: 8, padding: "6px 12px", fontSize: 13 }}
+                >
+                  <option value="desc">Newest First</option>
+                  <option value="asc">Oldest First</option>
+                </select>
+              </div>
+              <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                Showing <strong>{state.history.filter((item) => !item.simulated).filter((item) => {
+                  if (publishedChannelFilter !== "all" && item.channelKey !== publishedChannelFilter) return false;
+                  if (!publishedSearch.trim()) return true;
+                  const q = publishedSearch.toLowerCase();
+                  return (
+                    item.title.toLowerCase().includes(q) ||
+                    item.channelTitle.toLowerCase().includes(q) ||
+                    item.youtubeVideoId.toLowerCase().includes(q)
+                  );
+                }).length}</strong> videos
+              </div>
+            </div>
+
+            {/* Perfect List Table */}
+            {(() => {
+              const filteredList = state.history
+                .filter((item) => !item.simulated)
+                .filter((item) => {
+                  if (publishedChannelFilter !== "all" && item.channelKey !== publishedChannelFilter) return false;
+                  if (!publishedSearch.trim()) return true;
+                  const q = publishedSearch.toLowerCase();
+                  return (
+                    item.title.toLowerCase().includes(q) ||
+                    item.channelTitle.toLowerCase().includes(q) ||
+                    item.youtubeVideoId.toLowerCase().includes(q)
+                  );
+                })
+                .sort((a, b) => {
+                  const dateA = new Date(a.publishedAt || a.publishAt || 0).getTime();
+                  const dateB = new Date(b.publishedAt || b.publishAt || 0).getTime();
+                  return publishedSortOrder === "desc" ? dateB - dateA : dateA - dateB;
+                });
+
+              if (filteredList.length === 0) {
+                return (
+                  <div className="card" style={{ padding: 40, textAlign: "center", background: "rgba(14, 18, 38, 0.6)" }}>
+                    <Film size={36} style={{ color: "#64748b", margin: "0 auto 12px" }} />
+                    <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>No published videos found</h3>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      {state.history.filter((i) => !i.simulated).length === 0
+                        ? "Videos will appear here after they are uploaded and confirmed on YouTube."
+                        : "No published videos matched your search or channel filter."}
+                    </span>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="yt-published-table-wrap card" style={{ padding: 0, overflowX: "auto" }}>
+                  <table className="yt-studio-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr>
+                        <th style={{ width: "42%", textAlign: "left", padding: "12px 16px" }}>Video</th>
+                        <th style={{ width: "20%", textAlign: "left", padding: "12px 14px" }}>Channel</th>
+                        <th style={{ width: "12%", textAlign: "left", padding: "12px 14px" }}>Visibility</th>
+                        <th style={{ width: "14%", textAlign: "left", padding: "12px 14px" }}>Published Date</th>
+                        <th style={{ width: "12%", textAlign: "right", padding: "12px 16px" }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredList.map((item) => {
+                        const ch = state.channels.find((c) => c.channelKey === item.channelKey);
+                        const job = state.jobs.find((j) => j._id === item.jobId);
+                        const project = state.projects.find((p) => p._id === job?.projectId);
+                        const video = project ? state.renderedVideos.find((v) => v.projectId === project._id) : null;
+                        const thumbUrl = video?.thumbnailUrl || `https://i.ytimg.com/vi/${item.youtubeVideoId}/mqdefault.jpg`;
+                        const isShort = item.format === "short";
+                        const ytLink = item.youtubeUrl || `https://www.youtube.com/watch?v=${item.youtubeVideoId}`;
+
+                        return (
+                          <tr key={item._id} className="yt-published-row">
+                            {/* Video Info & Thumbnail */}
+                            <td style={{ padding: "12px 16px" }}>
+                              <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+                                <div
+                                  className="yt-studio-thumb-box"
+                                  style={{
+                                    width: isShort ? 72 : 110,
+                                    height: isShort ? 96 : 64,
+                                    borderRadius: 8,
+                                    overflow: "hidden",
+                                    position: "relative",
+                                    flexShrink: 0,
+                                    cursor: "pointer",
+                                    background: "#080a18",
+                                    boxShadow: "0 2px 8px rgba(0,0,0,0.4)"
+                                  }}
+                                  onClick={() => openVideoPreview({
+                                    url: ytLink,
+                                    title: item.title,
+                                    youtubeId: item.youtubeVideoId,
+                                    mp4Url: video?.mp4Url,
+                                  })}
+                                  title="Click to Play Video Preview"
+                                >
+                                  <img
+                                    src={thumbUrl}
+                                    alt={item.title}
+                                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                    onError={(e) => {
+                                      (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${item.youtubeVideoId}/hqdefault.jpg`;
+                                    }}
+                                  />
+                                  <div className="yt-studio-thumb-overlay">
+                                    <Play size={18} fill="white" />
+                                  </div>
+                                  {isShort ? (
+                                    <span className="yt-studio-duration" style={{ background: "#ef4444", color: "#fff", fontWeight: 700 }}>
+                                      ⚡ Shorts
+                                    </span>
+                                  ) : (
+                                    <span className="yt-studio-duration">YouTube</span>
+                                  )}
+                                </div>
+                                <div style={{ display: "grid", gap: 4, minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      fontSize: 14,
+                                      fontWeight: 600,
+                                      color: "#f8fafc",
+                                      cursor: "pointer",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      display: "-webkit-box",
+                                      WebkitLineClamp: 2,
+                                      WebkitBoxOrient: "vertical",
+                                      lineHeight: 1.35
+                                    }}
+                                    onClick={() => openVideoPreview({
+                                      url: ytLink,
+                                      title: item.title,
+                                      youtubeId: item.youtubeVideoId,
+                                      mp4Url: video?.mp4Url,
+                                    })}
+                                    title={item.title}
+                                  >
+                                    {item.title}
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: "#94a3b8" }}>
+                                    <span style={{ fontFamily: "monospace", background: "rgba(255,255,255,0.06)", padding: "1px 5px", borderRadius: 4 }}>
+                                      ID: {item.youtubeVideoId}
+                                    </span>
+                                    <a
+                                      href={ytLink}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{ color: "#38bdf8", display: "inline-flex", alignItems: "center", gap: 3, textDecoration: "none" }}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <span>Watch on YouTube</span>
+                                      <ExternalLink size={11} />
+                                    </a>
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Channel Column */}
+                            <td style={{ padding: "12px 14px" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                {ch?.profilePicture ? (
+                                  <img
+                                    src={ch.profilePicture}
+                                    alt={ch.channelTitle}
+                                    style={{
+                                      width: 28,
+                                      height: 28,
+                                      borderRadius: "50%",
+                                      objectFit: "cover",
+                                      border: `1.5px solid ${ch.brandingColor || "#8247FF"}`,
+                                      flexShrink: 0
+                                    }}
+                                  />
+                                ) : (
+                                  <span
+                                    className="channel-avatar"
+                                    style={{
+                                      width: 28,
+                                      height: 28,
+                                      fontSize: 12,
+                                      background: ch?.brandingColor || "#8247FF",
+                                      flexShrink: 0
+                                    }}
+                                  >
+                                    {(item.channelTitle || "Y").charAt(0).toUpperCase()}
+                                  </span>
+                                )}
+                                <div style={{ minWidth: 0 }}>
+                                  <strong style={{ fontSize: 13, color: ch?.brandingColor || "#f8fafc", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                    {item.channelTitle}
+                                  </strong>
+                                  {ch?.customUrl ? (
+                                    <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                                      {ch.customUrl}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Visibility Column */}
+                            <td style={{ padding: "12px 14px" }}>
+                              <span className={item.privacyStatus === "public" ? "pill green" : item.privacyStatus === "unlisted" ? "pill cyan" : "pill slate"}>
+                                <span className="status-dot rendered" />
+                                <span style={{ textTransform: "capitalize" }}>{item.privacyStatus || "Public"}</span>
+                              </span>
+                            </td>
+
+                            {/* Published Date */}
+                            <td style={{ padding: "12px 14px", fontSize: 12, color: "#94a3b8" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                <Clock size={12} style={{ color: "#64748b" }} />
+                                <span>{formatPublishDate(item.publishedAt || item.publishAt)}</span>
+                              </div>
+                            </td>
+
+                            {/* Actions Column */}
+                            <td style={{ padding: "12px 16px", textAlign: "right" }}>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn primary sm"
+                                  style={{ padding: "5px 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
+                                  onClick={() => openVideoPreview({
+                                    url: ytLink,
+                                    title: item.title,
+                                    youtubeId: item.youtubeVideoId,
+                                    mp4Url: video?.mp4Url,
+                                  })}
+                                  title="Play Video Preview"
+                                >
+                                  <Play size={12} fill="white" />
+                                  <span>Play</span>
+                                </button>
+                                <a
+                                  href={ytLink}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="icon-btn"
+                                  style={{ width: 30, height: 30, color: "#ef4444", textDecoration: "none", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                  title="Open on YouTube"
+                                >
+                                  <ExternalLink size={15} />
+                                </a>
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  style={{ width: 30, height: 30, color: "#94a3b8" }}
+                                  onClick={() => void copyToClipboard(ytLink, "YouTube Video Link")}
+                                  title="Copy YouTube Link"
+                                >
+                                  <Copy size={14} />
+                                </button>
+                                {video?.mp4Url ? (
+                                  <a
+                                    href={video.mp4Url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    download
+                                    className="icon-btn"
+                                    style={{ width: 30, height: 30, color: "#a78bfa", textDecoration: "none", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                    title="Download Original MP4"
+                                  >
+                                    <Download size={14} />
+                                  </a>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         ) : null}
+
+        {/* Dual-Engine Video Preview Player Modal */}
+        {(previewVideoUrl || previewVideoMeta) ? (() => {
+          const ytId = previewVideoMeta?.youtubeId || extractYouTubeVideoId(previewVideoUrl);
+          const activeSrc = previewVideoMeta?.activeSource || (ytId ? "youtube" : "mp4");
+          const title = previewVideoMeta?.title || "Video Preview Player";
+          const hasBoth = Boolean(ytId && (previewVideoMeta?.mp4Url || (previewVideoUrl && (previewVideoUrl.includes(".mp4") || previewVideoUrl.startsWith("/api/auto-publisher/media/")))));
+
+          return (
+            <div className="video-modal-backdrop" onClick={closeVideoPreview}>
+              <div className="video-modal-content" onClick={(e) => e.stopPropagation()}>
+                {/* Header */}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", padding: "12px 18px", borderBottom: "1px solid rgba(167, 139, 250, 0.2)", background: "#0c0f20" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+                    <div style={{ width: 28, height: 28, borderRadius: 6, background: ytId ? "rgba(239,68,68,0.2)" : "rgba(130,71,255,0.2)", color: ytId ? "#ef4444" : "#a78bfa", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      {ytId ? <YouTubeIcon size={16} /> : <Film size={16} />}
+                    </div>
+                    <strong style={{ fontSize: 14, color: "#f8fafc", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {title}
+                    </strong>
+                  </div>
+
+                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    {hasBoth ? (
+                      <div className="source-switcher" style={{ display: "inline-flex", background: "rgba(255,255,255,0.06)", borderRadius: 6, padding: 2 }}>
+                        <button
+                          type="button"
+                          className={activeSrc === "youtube" ? "btn primary sm" : "btn secondary sm"}
+                          style={{ padding: "3px 8px", fontSize: 11, borderRadius: 4 }}
+                          onClick={() => setPreviewVideoMeta((prev) => prev ? { ...prev, activeSource: "youtube" } : null)}
+                        >
+                          YouTube Stream
+                        </button>
+                        <button
+                          type="button"
+                          className={activeSrc === "mp4" ? "btn primary sm" : "btn secondary sm"}
+                          style={{ padding: "3px 8px", fontSize: 11, borderRadius: 4 }}
+                          onClick={() => setPreviewVideoMeta((prev) => prev ? { ...prev, activeSource: "mp4" } : null)}
+                        >
+                          Source MP4
+                        </button>
+                      </div>
+                    ) : null}
+                    <button className="icon-btn" type="button" onClick={closeVideoPreview}>
+                      <X size={18} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Player Area */}
+                {activeSrc === "youtube" && ytId ? (
+                  <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#000" }}>
+                    <iframe
+                      src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1`}
+                      title={title}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                      style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: 0 }}
+                    />
+                  </div>
+                ) : previewVideoError ? (
+                  <div style={{ padding: "40px 24px", textAlign: "center", background: "#0c0f1d", color: "#f8fafc" }}>
+                    <div style={{ fontSize: 32, marginBottom: 8 }}>⚠️</div>
+                    <div style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>Video preview stream could not be loaded directly</div>
+                    <p style={{ fontSize: 13, color: "#94a3b8", maxWidth: 440, margin: "8px auto 20px", lineHeight: 1.5 }}>
+                      The video may be an external stream, undergoing processing, or your browser is blocking direct autoplay.
+                    </p>
+                    <div className="row" style={{ justifyContent: "center", gap: 10 }}>
+                      {ytId ? (
+                        <a href={`https://www.youtube.com/watch?v=${ytId}`} target="_blank" rel="noreferrer" className="btn primary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
+                          <ExternalLink size={14} /> Open on YouTube
+                        </a>
+                      ) : null}
+                      <a href={previewVideoMeta?.mp4Url || previewVideoUrl || "#"} target="_blank" rel="noreferrer" download className="btn secondary sm" style={{ textDecoration: "none", display: "inline-flex", gap: 6 }}>
+                        <Download size={14} /> Download MP4
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <video
+                    key={previewVideoMeta?.mp4Url || previewVideoUrl || ""}
+                    src={previewVideoMeta?.mp4Url || previewVideoUrl || ""}
+                    controls
+                    autoPlay
+                    playsInline
+                    preload="metadata"
+                    onError={() => setPreviewVideoError(true)}
+                    style={{ width: "100%", maxHeight: "72vh", display: "block", background: "#000" }}
+                  />
+                )}
+
+                {/* Footer Bar */}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", padding: "8px 16px", background: "#0e1124", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 12, flexWrap: "wrap", gap: 8 }}>
+                  <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+                    {ytId ? (
+                      <a href={`https://www.youtube.com/watch?v=${ytId}`} target="_blank" rel="noreferrer" style={{ color: "#38bdf8", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <ExternalLink size={12} /> Watch on YouTube
+                      </a>
+                    ) : null}
+                    {(previewVideoMeta?.mp4Url || (previewVideoUrl && (previewVideoUrl.includes(".mp4") || previewVideoUrl.startsWith("/api/auto-publisher/media/")))) ? (
+                      <a href={previewVideoMeta?.mp4Url || previewVideoUrl || "#"} target="_blank" rel="noreferrer" download style={{ color: "#a78bfa", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Download size={12} /> Direct MP4 Download
+                      </a>
+                    ) : null}
+                    {ytId ? (
+                      <button
+                        type="button"
+                        style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4, padding: 0 }}
+                        onClick={() => void copyToClipboard(`https://youtu.be/${ytId}`, "YouTube URL")}
+                      >
+                        <Copy size={12} /> Copy Link
+                      </button>
+                    ) : null}
+                  </div>
+                  <span style={{ color: "#64748b" }}>Click outside or ✕ to close</span>
+                </div>
+              </div>
+            </div>
+          );
+        })() : null}
 
         {/* Global Root-Level Video Edit & Schedule Modal */}
         {editingLibraryProjectId && state ? (() => {
@@ -3082,7 +3765,7 @@ export const App: React.FC = () => {
                     >
                       {state.channels.map((ch) => (
                         <option key={ch.channelKey} value={ch.channelKey}>
-                          {ch.channelTitle} ({ch.connected ? "Authorized" : "Configured"})
+                          {ch.channelTitle} {ch.customUrl ? `(${ch.customUrl})` : ""} ({ch.connected ? "Authorized" : "Configured"})
                         </option>
                       ))}
                     </select>
