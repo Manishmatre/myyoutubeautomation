@@ -83,9 +83,14 @@ function runFfmpeg(ffmpegBin: string, args: string[]): Promise<string> {
 }
 
 /**
- * Probes media file using FFmpeg to detect audio tracks and streams.
+ * Probes media file using FFmpeg to detect audio tracks and video/audio codecs.
  */
-export async function probeMedia(ffmpegBin: string, filePath: string): Promise<{ hasVideo: boolean; hasAudio: boolean }> {
+export async function probeMedia(ffmpegBin: string, filePath: string): Promise<{
+  hasVideo: boolean;
+  hasAudio: boolean;
+  isH264: boolean;
+  isAac: boolean;
+}> {
   return new Promise((resolve) => {
     const proc = spawn(ffmpegBin, ["-i", filePath], { stdio: ["ignore", "ignore", "pipe"] });
     let output = "";
@@ -95,10 +100,12 @@ export async function probeMedia(ffmpegBin: string, filePath: string): Promise<{
     proc.on("close", () => {
       const hasVideo = /Stream #.*Video:/i.test(output);
       const hasAudio = /Stream #.*Audio:/i.test(output);
-      resolve({ hasVideo, hasAudio });
+      const isH264 = /Stream #.*Video:.*h264/i.test(output);
+      const isAac = /Stream #.*Audio:.*aac/i.test(output);
+      resolve({ hasVideo, hasAudio, isH264, isAac });
     });
     proc.on("error", () => {
-      resolve({ hasVideo: true, hasAudio: true });
+      resolve({ hasVideo: true, hasAudio: true, isH264: true, isAac: true });
     });
   });
 }
@@ -131,7 +138,18 @@ export async function normalizeVideoFile(filePath: string): Promise<boolean> {
   try {
     const probe = await probeMedia(ffmpegBin, filePath);
 
-    if (probe.hasAudio) {
+    if (probe.hasAudio && probe.isH264 && probe.isAac) {
+      // Video is already standard H.264 + AAC: ultra-fast zero-quality-loss faststart remux (< 0.1s)
+      await runFfmpeg(ffmpegBin, [
+        "-y",
+        "-i", filePath,
+        "-map", "0:v:0",
+        "-map", "0:a:0",
+        "-c", "copy",
+        "-movflags", "+faststart",
+        tempNormalized,
+      ]);
+    } else if (probe.hasAudio) {
       // The video HAS audio track: 100% preserve original audio, NEVER inject silence!
       try {
         // Attempt 1: Transcode video to CFR 30fps H.264, even dimensions, and cleanly encode audio to standard 192k AAC stereo

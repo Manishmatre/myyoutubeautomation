@@ -294,10 +294,29 @@ export const App: React.FC = () => {
     return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
   });
   const [autoUploadTime, setAutoUploadTime] = useState("18:00");
-  const [autoUploadStartMode, setAutoUploadStartMode] = useState<"now" | "custom">("now");
+  const [autoUploadStartMode, setAutoUploadStartMode] = useState<"after_last" | "now" | "custom">("after_last");
   const [autoUploadGapHours, setAutoUploadGapHours] = useState<number>(3); // 3-hour gap default
   const [autoUploadGapUnit, setAutoUploadGapUnit] = useState<"hours" | "minutes">("hours");
   const [customVideoTimes, setCustomVideoTimes] = useState<Record<number, string>>({});
+
+  const lastScheduledTimestampMs = React.useMemo(() => {
+    if (!state || !autoUploadChannel) return 0;
+    const now = Date.now();
+    let maxMs = 0;
+    for (const job of state.jobs) {
+      if (job.channelKey !== autoUploadChannel) continue;
+      if (job.status === "failed" || job.status === "published") continue;
+      const t = Date.parse(job.publishAt);
+      if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+    }
+    for (const proj of state.projects) {
+      if (proj.channelKey !== autoUploadChannel) continue;
+      if (proj.status === "published" || !proj.seo?.publishAtIso) continue;
+      const t = Date.parse(proj.seo.publishAtIso);
+      if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+    }
+    return maxMs;
+  }, [state, autoUploadChannel]);
 
   const getComputedPublishTime = useCallback((index: number): Date => {
     const custom = customVideoTimes[index];
@@ -305,20 +324,27 @@ export const App: React.FC = () => {
       const d = new Date(custom);
       if (!Number.isNaN(d.getTime())) return d;
     }
+    const gapMs = (autoUploadGapUnit === "minutes" ? autoUploadGapHours : autoUploadGapHours * 60) * 60_000;
     let baseTime: Date;
-    if (autoUploadStartMode === "now") {
+    if (autoUploadStartMode === "after_last") {
+      if (lastScheduledTimestampMs > Date.now()) {
+        baseTime = new Date(lastScheduledTimestampMs + gapMs);
+      } else {
+        baseTime = new Date(Date.now() + 15 * 60_000);
+      }
+    } else if (autoUploadStartMode === "now") {
       baseTime = new Date(Date.now() + 15 * 60_000);
     } else {
       const [year, month, day] = autoUploadStartDate.split("-").map(Number);
       const [hour, minute] = autoUploadTime.split(":").map(Number);
       baseTime = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
     }
-    const gapMs = (autoUploadGapUnit === "minutes" ? autoUploadGapHours : autoUploadGapHours * 60) * 60_000;
     return new Date(baseTime.getTime() + index * gapMs);
-  }, [customVideoTimes, autoUploadStartMode, autoUploadStartDate, autoUploadTime, autoUploadGapHours, autoUploadGapUnit]);
+  }, [customVideoTimes, autoUploadStartMode, autoUploadStartDate, autoUploadTime, autoUploadGapHours, autoUploadGapUnit, lastScheduledTimestampMs]);
   const [uploadedBatchIds, setUploadedBatchIds] = useState<string[]>([]);
   const [libraryLayout, setLibraryLayout] = useState<"grid" | "list">("list");
   const [libraryFilter, setLibraryFilter] = useState<"all" | "scheduled" | "published" | "draft">("all");
+  const [libraryChannelFilter, setLibraryChannelFilter] = useState<string>("all");
   const [librarySearch, setLibrarySearch] = useState<string>("");
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState<boolean>(false);
@@ -923,8 +949,8 @@ export const App: React.FC = () => {
       setErrorBanner("Select a connected YouTube channel.");
       return;
     }
-    setInstaImportBusy(true);
-    setInstaImportStatus("Connecting to Instagram and downloading videos server-to-server...");
+      setInstaImportBusy(true);
+    setInstaImportStatus("Starting fast background import & staggered scheduler...");
     setErrorBanner(null);
     try {
       const rawInput = instaHandleOrUrl.trim();
@@ -952,16 +978,60 @@ export const App: React.FC = () => {
         }),
       });
 
-      const body = await res.json() as { success?: boolean; importedCount?: number; error?: string };
+      const body = await res.json() as {
+        success?: boolean;
+        async?: boolean;
+        importJobId?: string;
+        importedCount?: number;
+        totalRequested?: number;
+        currentMessage?: string;
+        error?: string;
+      };
       if (!res.ok || !body.success) {
         setErrorBanner(body.error || "Failed to import Instagram reels.");
+        setInstaImportStatus(null);
         return;
       }
-      setInstaImportStatus(`Success! Imported and scheduled ${body.importedCount} videos with a ${autoUploadGapHours}h gap!`);
-      setInstaHandleOrUrl("");
-      await refresh();
+
+      if (body.async && body.importJobId) {
+        setInstaImportStatus(body.currentMessage || `Background import started for ${body.totalRequested ?? ""} video(s)...`);
+        setInstaHandleOrUrl("");
+        const jobId = body.importJobId;
+        let finished = false;
+        while (!finished) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const statusRes = await fetch(`/api/instagram/import-status/${encodeURIComponent(jobId)}`, { credentials: "include" });
+          if (!statusRes.ok) break;
+          const job = await statusRes.json() as {
+            status: "fetching" | "downloading" | "completed" | "failed";
+            importedCount: number;
+            totalRequested: number;
+            skippedCount: number;
+            currentMessage: string;
+            error?: string;
+          };
+          setInstaImportStatus(job.currentMessage);
+          if (job.importedCount > 0) {
+            void refresh();
+          }
+          if (job.status === "completed") {
+            finished = true;
+            setInstaImportStatus(`Completed! Scheduled ${job.importedCount} video(s) with a ${autoUploadGapHours} ${autoUploadGapUnit} gap.${job.skippedCount > 0 ? ` (${job.skippedCount} duplicates skipped)` : ""}`);
+            await refresh();
+          } else if (job.status === "failed") {
+            finished = true;
+            setErrorBanner(job.error || job.currentMessage || "Import failed.");
+            setInstaImportStatus(null);
+          }
+        }
+      } else {
+        setInstaImportStatus(`Success! Imported and scheduled ${body.importedCount} videos with a ${autoUploadGapHours}h gap!`);
+        setInstaHandleOrUrl("");
+        await refresh();
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : "Instagram import failed.");
+      setInstaImportStatus(null);
     } finally {
       setInstaImportBusy(false);
     }
@@ -1279,7 +1349,10 @@ export const App: React.FC = () => {
   const userInitial = (state.user.name || state.user.email || "C").charAt(0).toUpperCase();
   const connectedChannelCount = state.channels.filter((channel) => channel.connected && channel.hasToken).length;
   const libraryProjects = state.projects.filter((project) => project.compositionId === "UploadedVideo");
-  const filteredLibraryProjects = libraryProjects.filter((project) => {
+  const channelLibraryProjects = libraryChannelFilter === "all"
+    ? libraryProjects
+    : libraryProjects.filter((project) => project.channelKey === libraryChannelFilter);
+  const filteredLibraryProjects = channelLibraryProjects.filter((project) => {
     if (librarySearch.trim()) {
       const q = librarySearch.toLowerCase().trim();
       const titleMatch = project.title.toLowerCase().includes(q) || project.seo.title.toLowerCase().includes(q);
@@ -2079,7 +2152,7 @@ export const App: React.FC = () => {
                 className={`yt-underline-tab ${libraryFilter === "all" ? "active" : ""}`}
                 onClick={() => setLibraryFilter("all")}
               >
-                Videos <span className="yt-tab-count">{libraryProjects.length}</span>
+                Videos <span className="yt-tab-count">{channelLibraryProjects.length}</span>
               </button>
               <button
                 type="button"
@@ -2088,7 +2161,7 @@ export const App: React.FC = () => {
                 className={`yt-underline-tab ${libraryFilter === "scheduled" ? "active" : ""}`}
                 onClick={() => setLibraryFilter("scheduled")}
               >
-                Scheduled <span className="yt-tab-count">{libraryProjects.filter((p) => state.jobs.some((j) => j.projectId === p._id && j.status === "scheduled")).length}</span>
+                Scheduled <span className="yt-tab-count">{channelLibraryProjects.filter((p) => state.jobs.some((j) => j.projectId === p._id && j.status === "scheduled")).length}</span>
               </button>
               <button
                 type="button"
@@ -2097,25 +2170,44 @@ export const App: React.FC = () => {
                 className={`yt-underline-tab ${libraryFilter === "published" ? "active" : ""}`}
                 onClick={() => setLibraryFilter("published")}
               >
-                Published <span className="yt-tab-count">{libraryProjects.filter((p) => p.status === "published" || state.jobs.some((j) => j.projectId === p._id && j.status === "published")).length}</span>
+                Published <span className="yt-tab-count">{channelLibraryProjects.filter((p) => p.status === "published" || state.jobs.some((j) => j.projectId === p._id && j.status === "published")).length}</span>
               </button>
             </div>
 
             {/* YouTube Studio Filter Toolbar */}
             <div className="yt-studio-toolbar">
-              <div className="yt-studio-search-wrap">
-                <Search size={14} style={{ color: "#94a3b8", flexShrink: 0 }} />
-                <input
-                  type="text"
-                  placeholder="Filter by title or tag..."
-                  value={librarySearch}
-                  onChange={(e) => setLibrarySearch(e.target.value)}
-                />
-                {librarySearch ? (
-                  <button type="button" className="icon-btn xs" onClick={() => setLibrarySearch("")} aria-label="Clear filter">
-                    <X size={13} />
-                  </button>
-                ) : null}
+              <div className="yt-published-filter-row">
+                <div className="yt-studio-search-wrap">
+                  <Search size={14} style={{ color: "#94a3b8", flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    placeholder="Filter by title or tag..."
+                    value={librarySearch}
+                    onChange={(e) => setLibrarySearch(e.target.value)}
+                  />
+                  {librarySearch ? (
+                    <button type="button" className="icon-btn xs" onClick={() => setLibrarySearch("")} aria-label="Clear filter">
+                      <X size={13} />
+                    </button>
+                  ) : null}
+                </div>
+
+                <select
+                  className="yt-toolbar-select"
+                  value={libraryChannelFilter}
+                  onChange={(e) => setLibraryChannelFilter(e.target.value)}
+                  aria-label="Filter library by YouTube channel"
+                >
+                  <option value="all">All Channels ({libraryProjects.length})</option>
+                  {state.channels.map((ch) => {
+                    const count = libraryProjects.filter((p) => p.channelKey === ch.channelKey).length;
+                    return (
+                      <option key={ch.channelKey} value={ch.channelKey}>
+                        {ch.channelTitle} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
 
               <button
@@ -2434,7 +2526,7 @@ export const App: React.FC = () => {
 
             {libraryLayout === "grid" ? (
             <div className={`video-library-grid ${libraryLayout}`}>
-              {libraryProjects.map((p) => {
+              {filteredLibraryProjects.map((p) => {
                 const video = state.renderedVideos.find((v) => v.projectId === p._id);
                 const chInfo = getChannelDisplay(state.channels, p.channelKey);
                 const draft = projectSeoDrafts[p._id] ?? {
@@ -2918,7 +3010,8 @@ export const App: React.FC = () => {
                       <option value={10}>10 latest videos</option>
                       <option value={20}>20 latest videos</option>
                       <option value={50}>50 latest videos</option>
-                      <option value={100}>100 latest videos (Max)</option>
+                      <option value={100}>100 latest videos</option>
+                      <option value={250}>250 latest videos (Max)</option>
                     </select>
                   </div>
                 </div>
@@ -2969,6 +3062,70 @@ export const App: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                <div className="auto-stagger-controls">
+                  <div className="gap-config-card">
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                      <label className="muted" style={{ fontWeight: 600 }}>Start Schedule From</label>
+                      <span className="pill purple">
+                        {lastScheduledTimestampMs > Date.now()
+                          ? `Last scheduled: ${new Date(lastScheduledTimestampMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} IST`
+                          : "No pending queue"}
+                      </span>
+                    </div>
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className={`gap-preset-btn ${autoUploadStartMode === "after_last" ? "active" : ""}`}
+                        onClick={() => setAutoUploadStartMode("after_last")}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
+                        <Clock size={13} /> After Last Scheduled Video (+ Gap)
+                      </button>
+                      <button
+                        type="button"
+                        className={`gap-preset-btn ${autoUploadStartMode === "now" ? "active" : ""}`}
+                        onClick={() => setAutoUploadStartMode("now")}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
+                        <Zap size={13} /> Next 15 Mins
+                      </button>
+                      <button
+                        type="button"
+                        className={`gap-preset-btn ${autoUploadStartMode === "custom" ? "active" : ""}`}
+                        onClick={() => setAutoUploadStartMode("custom")}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
+                        <Calendar size={13} /> Specific Date &amp; Time
+                      </button>
+                    </div>
+                    {autoUploadStartMode === "custom" ? (
+                      <div className="grid auto-schedule-options" style={{ marginTop: 8 }}>
+                        <div>
+                          <label className="muted" htmlFor="insta-upload-date">Starting publish date</label>
+                          <input
+                            id="insta-upload-date"
+                            type="date"
+                            min={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}
+                            value={autoUploadStartDate}
+                            onChange={(event) => setAutoUploadStartDate(event.target.value)}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="muted" htmlFor="insta-upload-time">Starting time · IST</label>
+                          <input
+                            id="insta-upload-time"
+                            type="time"
+                            value={autoUploadTime}
+                            onChange={(event) => setAutoUploadTime(event.target.value)}
+                            required
+                          />
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
@@ -3089,14 +3246,27 @@ export const App: React.FC = () => {
                   <div className="grid auto-schedule-options" style={{ marginTop: 14 }}>
                     <div>
                       <label className="muted">First Video Start Time</label>
-                      <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                      <div className="row" style={{ gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className={`gap-preset-btn ${autoUploadStartMode === "after_last" ? "active" : ""}`}
+                          onClick={() => setAutoUploadStartMode("after_last")}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                        >
+                          <Clock size={13} />
+                          <span>
+                            {lastScheduledTimestampMs > Date.now()
+                              ? `After Last Scheduled (${new Date(lastScheduledTimestampMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} IST)`
+                              : "After Last Scheduled (Starts in 15m)"}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           className={`gap-preset-btn ${autoUploadStartMode === "now" ? "active" : ""}`}
                           onClick={() => setAutoUploadStartMode("now")}
                           style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                         >
-                          <Zap size={13} /> Start Soonest (~15 min buffer)
+                          <Zap size={13} /> Next 15 Mins
                         </button>
                         <button
                           type="button"

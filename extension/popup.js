@@ -186,6 +186,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const headers = { "Content-Type": "application/json" };
         if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
+        const startMode = document.getElementById("startModeSelect")?.value || "after_last";
         const payload = {
           channelKey,
           items: [{
@@ -197,41 +198,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             handle: currentActiveReel.handle,
           }],
           intervalMinutes: Math.round(gapHours * 60),
-          startMode: "now",
+          startMode,
           maxVideos: 1,
         };
 
-        const res = await fetch(`${serverUrl}/api/instagram/import`, {
-          method: "POST",
-          headers,
-          credentials: "include",
-          body: JSON.stringify(payload),
-        });
-
-        const resText = await res.text();
-        let data;
-        try {
-          data = JSON.parse(resText);
-        } catch {
-          const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-          throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
-        }
-
-        if (!res.ok || !data.success) {
-          throw new Error(data.error || "Failed to schedule reel.");
-        }
-
-        void fetchChannelsAndHistory();
-        showResult(
-          `🎉 <strong>Success!</strong> Active reel scheduled to your channel with a ${gapHours}h gap!<br><br>` +
-          `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio &rarr;</a>`,
-          "success"
-        );
+        await submitImportAndPoll(serverUrl, headers, payload, gapHours);
       } catch (err) {
-        showResult(`⚠️ ${err.message}`, "error");
+        showResult(err.message, "error");
       } finally {
         scheduleActiveReelBtn.disabled = false;
-        scheduleActiveReelBtn.textContent = "⚡ Schedule This Reel Now";
+        scheduleActiveReelBtn.textContent = "Schedule This Reel Now";
       }
     });
   }
@@ -655,6 +631,7 @@ scheduleForm.addEventListener("submit", async (e) => {
     }
 
     const allowDuplicates = Boolean(document.getElementById("allowDuplicates")?.checked);
+    const startMode = document.getElementById("startModeSelect")?.value || "after_last";
 
     const payload = {
       channelKey,
@@ -662,43 +639,14 @@ scheduleForm.addEventListener("submit", async (e) => {
       urls: isUrl ? [inputVal] : undefined,
       items: payloadItems,
       intervalMinutes: Math.round(gapHours * 60),
-      startMode: "now",
-      maxVideos,
+      startMode,
+      maxVideos: Math.min(500, maxVideos),
       allowDuplicates,
     };
 
-    const res = await fetch(`${serverUrl}/api/instagram/import`, {
-      method: "POST",
-      headers,
-      credentials: "include",
-      body: JSON.stringify(payload),
-    });
-
-    const contentType = String(res.headers.get("content-type") || "");
-    let data;
-    if (contentType.includes("application/json")) {
-      data = await res.json();
-    } else {
-      const resText = await res.text();
-      const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Server busy. Please try again or use Web Video Grabber."}`);
-    }
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || "Failed to schedule videos.");
-    }
-
-    // Refresh history
-    void fetchChannelsAndHistory();
-
-    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
-    showResult(
-      `🎉 <strong>Success!</strong> ${data.importedCount} new video(s) scheduled to your channel with a ${gapHours}h gap!${skippedMsg}<br><br>` +
-      `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
-      "success"
-    );
+    await submitImportAndPoll(serverUrl, headers, payload, gapHours);
   } catch (err) {
-    showResult(`⚠️ ${err.message}`, "error");
+    showResult(err.message, "error");
   } finally {
     submitBtn.disabled = false;
     submitBtnText.textContent = `Download & Auto-Schedule (${gapHours}h Gap)`;
@@ -786,10 +734,10 @@ function renderVideoList() {
 
     const thumbHtml = vid.thumbnail
       ? `<img src="${vid.thumbnail}" class="video-card-thumb" alt="Thumbnail" />`
-      : `<div class="video-card-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:16px;">🎬</div>`;
+      : `<div class="video-card-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:12px;">MP4</div>`;
 
     const statusPill = vid.isAlreadyImported
-      ? `<span style="font-size:10px; color:#10b981; background:rgba(16,185,129,0.15); padding:1px 6px; border-radius:6px; font-weight:600; border:1px solid rgba(16,185,129,0.3);">✅ Already Scheduled</span>`
+      ? `<span style="font-size:10px; color:#10b981; background:rgba(16,185,129,0.15); padding:1px 6px; border-radius:6px; font-weight:600; border:1px solid rgba(16,185,129,0.3);">Scheduled</span>`
       : `<span style="font-size:10px; color:#a78bfa; background:rgba(167,139,250,0.12); padding:1px 6px; border-radius:6px; font-weight:500;">New Reel</span>`;
 
     card.innerHTML = `
@@ -799,7 +747,7 @@ function renderVideoList() {
         <div class="video-card-title" title="${vid.caption || vid.title}">${vid.title}</div>
         <div class="video-card-meta">
           ${statusPill}
-          <span>${vid.duration ? `⏱️ ${vid.duration}` : "Video"}</span>
+          <span>${vid.duration ? `${vid.duration}` : "Video"}</span>
           <a href="${vid.postUrl || vid.url}" target="_blank" class="video-card-link">View ↗</a>
         </div>
       </div>
@@ -936,12 +884,93 @@ bulkDownloadBtn.addEventListener("click", async () => {
   }
 
   if (successCount > 0) {
-    showResult(`📥 Downloaded ${successCount} MP4 video(s) directly to your PC (Downloads/ViralMotion_Videos)!${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
+    showResult(`Downloaded ${successCount} MP4 video(s) directly to your PC (Downloads/ViralMotion_Videos).${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
   } else {
-    showResult(`⚠️ Could not resolve MP4 video stream for ${selected.length} video(s). Please try clicking "Bulk Auto-Schedule to Studio" to schedule directly!`, "error");
+    showResult(`Could not resolve MP4 video stream for ${selected.length} video(s). Please use "Send Selected to YouTube" for direct server-side import.`, "error");
   }
   bulkDownloadBtn.disabled = false;
 });
+
+// Shared background import submit & live progress tracker (zero 504 timeouts for 100+ videos)
+async function submitImportAndPoll(serverUrl, headers, payload, gapHours) {
+  const res = await fetch(`${serverUrl}/api/instagram/import`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+
+  const contentType = String(res.headers.get("content-type") || "");
+  let data;
+  if (contentType.includes("application/json")) {
+    data = await res.json();
+  } else {
+    const resText = await res.text();
+    const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Unexpected response"}`);
+  }
+
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || "Failed to start import.");
+  }
+
+  if (data.async && data.importJobId) {
+    showResult(
+      `<strong>Background Import Started!</strong> (${data.totalRequested || payload.items?.length || ""} video(s))<br>` +
+      `<span style="font-size:11px; color:#cbd5e1;">${data.currentMessage || "Downloading & scheduling in background..."}</span>`,
+      "loading"
+    );
+
+    const jobId = data.importJobId;
+    while (true) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const statusRes = await fetch(`${serverUrl}/api/instagram/import-status/${encodeURIComponent(jobId)}`, {
+        method: "GET",
+        headers,
+        credentials: "include",
+      });
+      if (!statusRes.ok) break;
+      const job = await statusRes.json();
+
+      if (job.status === "completed") {
+        void fetchChannelsAndHistory();
+        const skippedMsg = job.skippedCount > 0 ? ` (${job.skippedCount} duplicates skipped)` : "";
+        showResult(
+          `<strong>Success!</strong> ${job.importedCount} video(s) scheduled with a ${gapHours}h gap!${skippedMsg}<br><br>` +
+          `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
+          "success"
+        );
+        return;
+      }
+
+      if (job.status === "failed") {
+        throw new Error(job.error || job.currentMessage || "Background import failed.");
+      }
+
+      showResult(
+        `<strong>Importing in Background (${job.importedCount}/${job.totalRequested})...</strong><br>` +
+        `<span style="font-size:11px; color:#cbd5e1;">${job.currentMessage || "Processing videos..."} You can keep using your browser safely.</span>`,
+        "loading"
+      );
+    }
+  } else {
+    void fetchChannelsAndHistory();
+    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
+    showResult(
+      `<strong>Success!</strong> ${data.importedCount} video(s) scheduled with a ${gapHours}h gap!${skippedMsg}<br><br>` +
+      `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
+      "success"
+    );
+  }
+}
+
+// Keep Start Schedule From selectors synced across tabs
+const startModeSelectEl = document.getElementById("startModeSelect");
+const grabberStartModeEl = document.getElementById("grabberStartMode");
+if (startModeSelectEl && grabberStartModeEl) {
+  startModeSelectEl.addEventListener("change", () => { grabberStartModeEl.value = startModeSelectEl.value; });
+  grabberStartModeEl.addEventListener("change", () => { startModeSelectEl.value = grabberStartModeEl.value; });
+}
 
 // B. Send Selected to YouTube Studio (3h Gap)
 bulkScheduleBtn.addEventListener("click", async () => {
@@ -951,6 +980,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
   const channelKey = channelSelect.value;
   const gapHours = Number(gapHoursSelect.value) || 3;
+  const startMode = grabberStartModeEl?.value || startModeSelectEl?.value || "after_last";
 
   if (!channelKey) {
     showResult("Please select a target YouTube channel first (in Auto-Scheduler tab).", "error");
@@ -959,7 +989,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
   }
 
   bulkScheduleBtn.disabled = true;
-  showResult(`Sending ${selected.length} video(s) with captions to Studio for 3-hour staggered scheduling...`, "loading");
+  showResult(`Sending ${selected.length} video(s) to Studio background scheduler (${startMode === "after_last" ? "after last scheduled video" : "starting in 15 mins"})...`, "loading");
 
   try {
     let sessionCookie = null;
@@ -970,50 +1000,25 @@ bulkScheduleBtn.addEventListener("click", async () => {
     const headers = { "Content-Type": "application/json" };
     if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
-    const res = await fetch(`${serverUrl}/api/instagram/import`, {
-      method: "POST",
-      headers,
-      credentials: "include",
-      body: JSON.stringify({
-        channelKey,
-        allowDuplicates: true,
-        items: selected.map((v) => ({
-          url: v.url,
-          caption: v.caption,
-          thumbnail: v.thumbnail,
-          shortcode: v.shortcode,
-          postUrl: v.postUrl,
-          handle: v.handle,
-        })),
-        intervalMinutes: Math.round(gapHours * 60),
-        startMode: "now",
-        maxVideos: selected.length,
-      }),
-    });
+    const payload = {
+      channelKey,
+      allowDuplicates: true,
+      items: selected.map((v) => ({
+        url: v.url,
+        caption: v.caption,
+        thumbnail: v.thumbnail,
+        shortcode: v.shortcode,
+        postUrl: v.postUrl,
+        handle: v.handle,
+      })),
+      intervalMinutes: Math.round(gapHours * 60),
+      startMode,
+      maxVideos: Math.min(500, selected.length),
+    };
 
-    const resText = await res.text();
-    let data;
-    try {
-      data = JSON.parse(resText);
-    } catch {
-      const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Gateway Timeout / Non-JSON response"}`);
-    }
-
-    if (!res.ok || !data.success) {
-      throw new Error(data.error || "Failed to schedule selected videos.");
-    }
-
-    void fetchChannelsAndHistory();
-
-    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
-    showResult(
-      `🎉 <strong>Success!</strong> ${data.importedCount} video(s) scheduled to YouTube with a ${gapHours}h gap!${skippedMsg}<br><br>` +
-      `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
-      "success"
-    );
+    await submitImportAndPoll(serverUrl, headers, payload, gapHours);
   } catch (err) {
-    showResult(`⚠️ ${err.message}`, "error");
+    showResult(err.message, "error");
   } finally {
     bulkScheduleBtn.disabled = false;
   }

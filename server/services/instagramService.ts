@@ -6,7 +6,7 @@ import https from "node:https";
 import { spawn } from "node:child_process";
 import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
-import { enqueuePublishingJob, processPublishingJob } from "./queueService";
+import { enqueuePublishingJob, processPublishingJob, resolveBatchFirstPublishAt } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
 import { normalizeVideoFile } from "./videoNormalization";
 
@@ -26,7 +26,7 @@ export interface InstagramImportInput {
   readonly urls?: readonly string[];
   readonly items?: readonly InstagramImportItem[];
   readonly intervalMinutes?: number;
-  readonly startMode?: "now" | "custom";
+  readonly startMode?: "after_last" | "now" | "custom";
   readonly startDate?: string;
   readonly timeIst?: string;
   readonly maxVideos?: number;
@@ -39,6 +39,23 @@ export interface InstagramImportResult {
   readonly skippedCount: number;
   readonly projects: readonly VideoProjectDoc[];
   readonly error?: string;
+}
+
+export interface AsyncImportJobState {
+  readonly importJobId: string;
+  readonly workspaceId: string;
+  readonly channelKey: string;
+  status: "fetching" | "downloading" | "completed" | "failed";
+  totalRequested: number;
+  processedCount: number;
+  importedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  currentMessage: string;
+  error?: string;
+  firstPublishAtIso?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export function cleanHandle(input: string): string {
@@ -663,45 +680,38 @@ export function getImportedUrlsSet(workspaceId: string, channelKey?: string): Se
   return set;
 }
 
-/**
- * Main import controller: downloads videos, deduplicates, enhances metadata, schedules with 3h gap, and sends to YouTube.
- */
-export async function importInstagramVideos(input: InstagramImportInput): Promise<InstagramImportResult> {
-  const {
-    workspaceId,
-    channelKey,
-    handle,
-    urls = [],
-    items = [],
-    intervalMinutes = 180, // default 3 hours!
-    startMode = "now",
-    startDate,
-    timeIst = "18:00",
-    maxVideos = 50,
-    allowDuplicates = false,
-  } = input;
+const asyncImportJobs = new Map<string, AsyncImportJobState>();
 
-  const db = readDb();
-  const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
-  const tokenExists = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === channelKey);
-
-  if (!channel?.connected || !tokenExists) {
-    throw new Error("Connect the selected YouTube channel before importing and scheduling videos.");
+function pruneOldImportJobs(): void {
+  const cutoff = Date.now() - 6 * 60 * 60_000;
+  for (const [id, job] of asyncImportJobs.entries()) {
+    if ((job.status === "completed" || job.status === "failed") && Date.parse(job.updatedAt) < cutoff) {
+      asyncImportJobs.delete(id);
+    }
   }
+}
 
-  // Deduplication is scoped to this target channel so the same video can be uploaded to other channels
-  const importedSet = allowDuplicates ? new Set<string>() : getImportedUrlsSet(workspaceId, channelKey);
+export function getInstagramImportJob(importJobId: string, workspaceId?: string): AsyncImportJobState | null {
+  const job = asyncImportJobs.get(importJobId);
+  if (!job) return null;
+  if (workspaceId && job.workspaceId !== workspaceId) return null;
+  return job;
+}
 
-  // 1. Gather all candidates
+export function getWorkspaceImportJobs(workspaceId: string): AsyncImportJobState[] {
+  pruneOldImportJobs();
+  return Array.from(asyncImportJobs.values())
+    .filter((j) => j.workspaceId === workspaceId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 20);
+}
+
+function collectInitialCandidates(input: InstagramImportInput): InstagramImportItem[] {
   const candidates: InstagramImportItem[] = [];
-
-  // Items passed from extension or client
-  for (const it of items) {
+  for (const it of input.items ?? []) {
     candidates.push(it);
   }
-
-  // Direct URLs provided
-  for (const rawUrl of urls) {
+  for (const rawUrl of input.urls ?? []) {
     const trimmed = rawUrl.trim();
     if (!trimmed) continue;
     const shortcode = extractShortcode(trimmed);
@@ -712,26 +722,16 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
       postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : trimmed,
     });
   }
+  return candidates;
+}
 
-  // If handle provided, resolve reels
-  if (handle && handle.trim()) {
-    const fetched = await resolveInstagramReels(handle.trim(), maxVideos, workspaceId);
-    for (const item of fetched) {
-      if (!candidates.some((c) => c.url === item.url || (c.shortcode && c.shortcode === item.shortcode))) {
-        candidates.push(item);
-      }
-    }
-  }
-
-  if (candidates.length === 0) {
-    throw new Error(
-      handle
-        ? `No public videos found for Instagram handle @${cleanHandle(handle)}. Use our Chrome Extension on the Instagram profile to 1-click import all reels with 100% success rate!`
-        : "Provide an Instagram handle, paste Reel links, or use the Chrome Extension to select videos."
-    );
-  }
-
-  // 2. Filter out already-imported videos (Deduplication!)
+function filterCandidatesByChannel(
+  candidates: readonly InstagramImportItem[],
+  workspaceId: string,
+  channelKey: string,
+  allowDuplicates: boolean,
+): { unimportedCandidates: InstagramImportItem[]; skippedCount: number } {
+  const importedSet = allowDuplicates ? new Set<string>() : getImportedUrlsSet(workspaceId, channelKey);
   const unimportedCandidates: InstagramImportItem[] = [];
   let skippedCount = 0;
 
@@ -751,234 +751,114 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
       unimportedCandidates.push(cand);
     }
   }
+  return { unimportedCandidates, skippedCount };
+}
 
-  if (unimportedCandidates.length === 0) {
-    return {
-      success: false,
-      importedCount: 0,
-      skippedCount,
-      projects: [],
-      error: `All ${skippedCount} videos from this source were already scheduled for ${channel.channelTitle} (${channelKey})! You can select a different YouTube channel to upload them there, or check "Allow Re-importing Existing Videos".`,
-    };
+async function runImportWorker(
+  input: InstagramImportInput,
+  initialUnimported: InstagramImportItem[] | null,
+  initialSkippedCount: number,
+  jobState?: AsyncImportJobState,
+): Promise<InstagramImportResult> {
+  const {
+    workspaceId,
+    channelKey,
+    handle,
+    intervalMinutes = 180,
+    startMode = "after_last",
+    startDate,
+    timeIst = "18:00",
+    maxVideos = 500,
+    allowDuplicates = false,
+  } = input;
+
+  const db = readDb();
+  const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
+  const tokenExists = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === channelKey);
+  if (!channel?.connected || !tokenExists) {
+    throw new Error("Connect the selected YouTube channel before importing and scheduling videos.");
+  }
+
+  let unimportedCandidates: InstagramImportItem[];
+  let skippedCount = initialSkippedCount;
+
+  if (initialUnimported) {
+    unimportedCandidates = initialUnimported;
+  } else {
+    const candidates = collectInitialCandidates(input);
+    if (handle && handle.trim()) {
+      if (jobState) {
+        jobState.status = "fetching";
+        jobState.currentMessage = `Fetching reels from @${cleanHandle(handle)}...`;
+        jobState.updatedAt = new Date().toISOString();
+      }
+      const fetched = await resolveInstagramReels(handle.trim(), maxVideos, workspaceId);
+      for (const item of fetched) {
+        if (!candidates.some((c) => c.url === item.url || (c.shortcode && c.shortcode === item.shortcode))) {
+          candidates.push(item);
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      throw new Error(
+        handle
+          ? `No public videos found for Instagram handle @${cleanHandle(handle)}. Use our Chrome Extension on the Instagram profile to 1-click import all reels with 100% success rate!`
+          : "Provide an Instagram handle, paste Reel links, or use the Chrome Extension to select videos.",
+      );
+    }
+
+    const filtered = filterCandidatesByChannel(candidates, workspaceId, channelKey, allowDuplicates);
+    unimportedCandidates = filtered.unimportedCandidates;
+    skippedCount = filtered.skippedCount;
+
+    if (unimportedCandidates.length === 0) {
+      const msg = `All ${skippedCount} videos from this source were already scheduled for ${channel.channelTitle} (${channelKey})! Select a different channel or enable "Allow Re-importing".`;
+      if (jobState) {
+        jobState.status = "failed";
+        jobState.skippedCount = skippedCount;
+        jobState.error = msg;
+        jobState.currentMessage = msg;
+        jobState.updatedAt = new Date().toISOString();
+      }
+      return {
+        success: false,
+        importedCount: 0,
+        skippedCount,
+        projects: [],
+        error: msg,
+      };
+    }
+  }
+
+  const batchItems = unimportedCandidates.slice(0, maxVideos);
+  const firstPublishAt = resolveBatchFirstPublishAt({
+    workspaceId,
+    channelKey,
+    intervalMinutes,
+    startMode,
+    startDate,
+    timeIst,
+  });
+
+  if (jobState) {
+    jobState.status = "downloading";
+    jobState.totalRequested = batchItems.length;
+    jobState.skippedCount = skippedCount;
+    jobState.firstPublishAtIso = firstPublishAt.toISOString();
+    jobState.currentMessage = `Downloading & scheduling 0 / ${batchItems.length} videos...`;
+    jobState.updatedAt = new Date().toISOString();
   }
 
   const uploadRoot = path.resolve(process.cwd(), "data", "uploads", workspaceId);
   fs.mkdirSync(uploadRoot, { recursive: true });
 
   const createdProjects: VideoProjectDoc[] = [];
-  const createdVideos: Array<{ projectId: string; videoId: string }> = [];
-  const createdRecords: InstagramImportDoc[] = [];
+  let slotCounter = 0;
+  let nextItemIndex = 0;
+  const CONCURRENCY = Math.min(4, Math.max(1, batchItems.length));
 
-  // Determine starting publish time
-  let firstPublishAt: Date;
-  if (startMode === "now" || !startDate) {
-    firstPublishAt = new Date(Date.now() + 15 * 60_000); // 15 min buffer
-  } else {
-    const [year, month, day] = startDate.split("-").map(Number);
-    const [hour, minute] = timeIst.split(":").map(Number);
-    firstPublishAt = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
-  }
-
-  for (const [index, item] of unimportedCandidates.slice(0, maxVideos).entries()) {
-    let downloadUrl = item.url;
-    let itemCaption = item.caption;
-    let itemThumbnail = item.thumbnail;
-    const effectiveShortcode = item.shortcode || extractShortcode(downloadUrl) || extractShortcode(item.postUrl || "");
-
-    // If candidate URL is a reel link rather than direct video stream, resolve via embed first
-    if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && !downloadUrl.includes("fbcdn") && effectiveShortcode) {
-      const cookie = getInstagramCookie(workspaceId);
-      const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
-      if (resolved?.url) {
-        downloadUrl = resolved.url;
-        if (resolved.caption) itemCaption = resolved.caption;
-        if (resolved.thumbnail) itemThumbnail = resolved.thumbnail;
-      }
-    }
-
-    const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
-    const videoId = `vid_${crypto.randomUUID().slice(0, 8)}`;
-    const storedPath = path.join(uploadRoot, `${projectId}.mp4`);
-
-    try {
-      let downloaded = false;
-      try {
-        await downloadFileWithRetry(downloadUrl, storedPath);
-        if (isValidMp4File(storedPath)) downloaded = true;
-      } catch {
-        // Fall back to universal downloader
-      }
-
-      if (!downloaded) {
-        const cookie = getInstagramCookie(workspaceId);
-        downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie);
-      }
-
-      if (!downloaded || !isValidMp4File(storedPath)) {
-        try {
-          fs.unlinkSync(storedPath);
-        } catch {
-          // Ignore unlink error
-        }
-        console.warn(`[Instagram] Skipping item ${index + 1}: downloaded stream is not a valid MP4.`);
-        continue;
-      }
-
-      // Normalize video with FFmpeg (+faststart, standard AAC audio) to guarantee YouTube acceptance
-      try {
-        await normalizeVideoFile(storedPath);
-      } catch (normErr) {
-        console.warn(`[Instagram] Skipping item ${index + 1}: video normalization failed (shortened or corrupted file):`, normErr);
-        try { fs.unlinkSync(storedPath); } catch { /* Ignore unlink */ }
-        continue;
-      }
-      const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
-
-      // Download thumbnail locally for offline preservation
-      let storedThumbnailPath: string | null = null;
-      let thumbnailUrl: string | null = itemThumbnail || null;
-      if (itemThumbnail && itemThumbnail.startsWith("http")) {
-        const thumbDest = path.join(uploadRoot, `${projectId}.jpg`);
-        try {
-          await downloadFileToDisk(itemThumbnail, thumbDest);
-          if (fs.existsSync(thumbDest) && fs.statSync(thumbDest).size > 500) {
-            storedThumbnailPath = thumbDest;
-            thumbnailUrl = `/api/auto-publisher/thumbnail/${projectId}`;
-          }
-        } catch {
-          // Keep remote thumbnail URL fallback
-        }
-      }
-
-      // --- HIGH-CTR TITLE & DESCRIPTION GENERATION ---
-      const rawCaption = (itemCaption || "").trim();
-
-      // Clean title: Remove hashtags and mentions, keep all Unicode letters (Hindi, English, etc.)
-      let cleanTitle = rawCaption
-        .replace(/#[^\s#]+/gu, "")
-        .replace(/@[^\s@]+/gu, "")
-        .replace(/[\r\n]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      // Extract first punchy hook sentence (max 80 chars)
-      const firstSentence = cleanTitle.split(/[.!?|]/)[0]?.trim() || cleanTitle;
-      cleanTitle = (firstSentence.slice(0, 80) || `Viral Reel #${index + 1}`).trim();
-      const fullTitle = `${cleanTitle} #Shorts`.slice(0, 100);
-
-      // Extract SEO Tags from caption hashtags (supports Unicode)
-      const hashtagMatches = (rawCaption.match(/#([^\s#,.]+)/gu) || [])
-        .map((t) => t.replace(/^#/, "").trim())
-        .filter((t) => t.length > 1 && t.length < 30);
-      const tags = [...new Set([...hashtagMatches, "Shorts", "Viral", "Trending", "Reels"])].slice(0, 15);
-
-      // Formatted YouTube Description
-      const sourceHandle = cleanHandle(item.handle || handle || "Instagram");
-      const description = [
-        cleanTitle,
-        "",
-        rawCaption ? `📝 ${rawCaption}` : "",
-        "",
-        "----------------------------------------",
-        `Original Video Credit: @${sourceHandle}`,
-        item.postUrl ? `Watch original: ${item.postUrl}` : "",
-        "",
-        tags.map((t) => `#${t}`).join(" "),
-      ]
-        .filter((line) => line !== null && line !== undefined)
-        .join("\n")
-        .slice(0, 5000);
-
-      const nowIso = new Date().toISOString();
-      const scheduledPublishAt = new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000).toISOString();
-
-      const project: VideoProjectDoc = {
-        _id: projectId,
-        workspaceId,
-        title: fullTitle,
-        topic: cleanTitle,
-        niche: "entertainment",
-        format: "short",
-        compositionId: "UploadedVideo",
-        channelKey,
-        hook: cleanTitle,
-        script: rawCaption,
-        scenes: [],
-        seo: {
-          title: fullTitle,
-          description,
-          tags,
-          categoryId: "24", // Entertainment
-          privacyStatus: "private",
-          publishAtIso: scheduledPublishAt,
-        },
-        status: "queued",
-        createdAt: nowIso,
-      };
-
-      const video: RenderedVideoDoc = {
-        _id: videoId,
-        workspaceId,
-        projectId,
-        compositionId: "UploadedVideo",
-        format: "short",
-        mp4Path: storedPath,
-        mp4Url: `/api/auto-publisher/media/${projectId}`,
-        thumbnailPath: storedThumbnailPath,
-        thumbnailUrl: thumbnailUrl || `/api/auto-publisher/thumbnail/${projectId}`,
-        fileSizeMb,
-        durationSec: 45,
-        resolution: "1080x1920",
-        fps: 30,
-        renderedAt: nowIso,
-      };
-
-      const record: InstagramImportDoc = {
-        _id: `rec_${crypto.randomUUID().slice(0, 10)}`,
-        workspaceId,
-        handle: sourceHandle,
-        postUrl: item.postUrl || item.url,
-        shortcode: item.shortcode,
-        title: fullTitle,
-        caption: rawCaption,
-        projectId,
-        channelKey,
-        scheduledPublishAt,
-        importedAt: nowIso,
-      };
-
-      createdProjects.push(project);
-      createdVideos.push({ projectId, videoId });
-      createdRecords.push(record);
-
-      updateDb((draft) => {
-        draft.video_projects.unshift(project);
-        draft.rendered_videos.unshift(video);
-        draft.instagram_imports = draft.instagram_imports || [];
-        draft.instagram_imports.unshift(record);
-      });
-
-      // Background thumbnail rendering
-      void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
-    } catch (downloadErr) {
-      console.warn(`[Instagram] Failed to import ${item.url}:`, downloadErr instanceof Error ? downloadErr.message : downloadErr);
-      if (fs.existsSync(storedPath)) {
-        try {
-          fs.unlinkSync(storedPath);
-        } catch {
-          // ignore cleanup errors
-        }
-      }
-    }
-  }
-
-  if (createdProjects.length === 0) {
-    throw new Error(
-      `Could not download videos from the provided source. ${skippedCount > 0 ? `${skippedCount} videos were already imported previously.` : ""}`
-    );
-  }
-
-  // Activate fully automatic scheduler
+  // Activate scheduler immediately so JIT queue picks up incoming items
   updateDb((draft) => {
     const idx = draft.automation_settings.findIndex((s) => s.workspaceId === workspaceId);
     if (idx >= 0) {
@@ -991,34 +871,244 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     }
   });
 
-  // Enqueue publishing jobs with staggered schedule
-  const createdJobs = createdVideos.map((item, index) => {
-    const publishAt = new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000).toISOString();
-    return enqueuePublishingJob({
-      workspaceId,
-      channelKey,
-      projectId: item.projectId,
-      videoId: item.videoId,
-      publishAt,
-    });
-  });
+  const processNext = async (): Promise<void> => {
+    while (true) {
+      const index = nextItemIndex++;
+      if (index >= batchItems.length) break;
 
-  // Just-In-Time Background YouTube upload:
-  // Only upload jobs scheduled within the next 60 minutes (or due now).
-  // Future videos wait safely in the Studio Waiting List and drip to YouTube 1h before release!
-  void (async () => {
-    const now = Date.now();
-    for (const job of createdJobs) {
-      const jobTime = Date.parse(job.publishAt);
-      if (Number.isFinite(jobTime) && jobTime <= now + 60 * 60_000) {
+      const item = batchItems[index];
+      let downloadUrl = item.url;
+      let itemCaption = item.caption;
+      let itemThumbnail = item.thumbnail;
+      const effectiveShortcode = item.shortcode || extractShortcode(downloadUrl) || extractShortcode(item.postUrl || "");
+
+      const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
+      const videoId = `vid_${crypto.randomUUID().slice(0, 8)}`;
+      const storedPath = path.join(uploadRoot, `${projectId}.mp4`);
+
+      try {
+        if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && !downloadUrl.includes("fbcdn") && effectiveShortcode) {
+          const cookie = getInstagramCookie(workspaceId);
+          const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
+          if (resolved?.url) {
+            downloadUrl = resolved.url;
+            if (resolved.caption) itemCaption = resolved.caption;
+            if (resolved.thumbnail) itemThumbnail = resolved.thumbnail;
+          }
+        }
+
+        let downloaded = false;
         try {
-          await processPublishingJob(job._id, workspaceId);
-        } catch (err) {
-          console.warn(`[Instagram] Initial YouTube upload notice for job ${job._id}:`, err instanceof Error ? err.message : err);
+          await downloadFileWithRetry(downloadUrl, storedPath);
+          if (isValidMp4File(storedPath)) downloaded = true;
+        } catch {
+          // Fall back to universal downloader
+        }
+
+        if (!downloaded) {
+          const cookie = getInstagramCookie(workspaceId);
+          downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie);
+        }
+
+        if (!downloaded || !isValidMp4File(storedPath)) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          if (jobState) {
+            jobState.failedCount++;
+            jobState.processedCount++;
+            jobState.currentMessage = `Processed ${jobState.processedCount} / ${batchItems.length} (${jobState.importedCount} scheduled)...`;
+            jobState.updatedAt = new Date().toISOString();
+          }
+          continue;
+        }
+
+        try {
+          await normalizeVideoFile(storedPath);
+        } catch (normErr) {
+          console.warn(`[Instagram] Skipping item ${index + 1}: video normalization failed:`, normErr);
+          try { fs.unlinkSync(storedPath); } catch { /* Ignore unlink */ }
+          if (jobState) {
+            jobState.failedCount++;
+            jobState.processedCount++;
+            jobState.currentMessage = `Processed ${jobState.processedCount} / ${batchItems.length} (${jobState.importedCount} scheduled)...`;
+            jobState.updatedAt = new Date().toISOString();
+          }
+          continue;
+        }
+
+        const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
+
+        let storedThumbnailPath: string | null = null;
+        let thumbnailUrl: string | null = itemThumbnail || null;
+        if (itemThumbnail && itemThumbnail.startsWith("http")) {
+          const thumbDest = path.join(uploadRoot, `${projectId}.jpg`);
+          try {
+            await downloadFileToDisk(itemThumbnail, thumbDest);
+            if (fs.existsSync(thumbDest) && fs.statSync(thumbDest).size > 500) {
+              storedThumbnailPath = thumbDest;
+              thumbnailUrl = `/api/auto-publisher/thumbnail/${projectId}`;
+            }
+          } catch {
+            // Keep fallback URL
+          }
+        }
+
+        const rawCaption = (itemCaption || "").trim();
+        let cleanTitle = rawCaption
+          .replace(/#[^\s#]+/gu, "")
+          .replace(/@[^\s@]+/gu, "")
+          .replace(/[\r\n]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const firstSentence = cleanTitle.split(/[.!?|]/)[0]?.trim() || cleanTitle;
+        cleanTitle = (firstSentence.slice(0, 80) || `Viral Reel #${index + 1}`).trim();
+        const fullTitle = `${cleanTitle} #Shorts`.slice(0, 100);
+
+        const hashtagMatches = (rawCaption.match(/#([^\s#,.]+)/gu) || [])
+          .map((t) => t.replace(/^#/, "").trim())
+          .filter((t) => t.length > 1 && t.length < 30);
+        const tags = [...new Set([...hashtagMatches, "Shorts", "Viral", "Trending", "Reels"])].slice(0, 15);
+
+        const sourceHandle = cleanHandle(item.handle || handle || "Instagram");
+        const description = [
+          cleanTitle,
+          "",
+          rawCaption ? rawCaption : "",
+          "",
+          "----------------------------------------",
+          `Original Video Credit: @${sourceHandle}`,
+          item.postUrl ? `Watch original: ${item.postUrl}` : "",
+          "",
+          tags.map((t) => `#${t}`).join(" "),
+        ]
+          .filter((line) => line !== null && line !== undefined)
+          .join("\n")
+          .slice(0, 5000);
+
+        // Assign contiguous slot atomically upon success so failed links leave no gap
+        const assignedSlot = slotCounter++;
+        const nowIso = new Date().toISOString();
+        const scheduledPublishAt = new Date(firstPublishAt.getTime() + assignedSlot * intervalMinutes * 60_000).toISOString();
+
+        const project: VideoProjectDoc = {
+          _id: projectId,
+          workspaceId,
+          title: fullTitle,
+          topic: cleanTitle,
+          niche: "entertainment",
+          format: "short",
+          compositionId: "UploadedVideo",
+          channelKey,
+          hook: cleanTitle,
+          script: rawCaption,
+          scenes: [],
+          seo: {
+            title: fullTitle,
+            description,
+            tags,
+            categoryId: "24",
+            privacyStatus: "private",
+            publishAtIso: scheduledPublishAt,
+          },
+          status: "queued",
+          createdAt: nowIso,
+        };
+
+        const video: RenderedVideoDoc = {
+          _id: videoId,
+          workspaceId,
+          projectId,
+          compositionId: "UploadedVideo",
+          format: "short",
+          mp4Path: storedPath,
+          mp4Url: `/api/auto-publisher/media/${projectId}`,
+          thumbnailPath: storedThumbnailPath,
+          thumbnailUrl: thumbnailUrl || `/api/auto-publisher/thumbnail/${projectId}`,
+          fileSizeMb,
+          durationSec: 45,
+          resolution: "1080x1920",
+          fps: 30,
+          renderedAt: nowIso,
+        };
+
+        const record: InstagramImportDoc = {
+          _id: `rec_${crypto.randomUUID().slice(0, 10)}`,
+          workspaceId,
+          handle: sourceHandle,
+          postUrl: item.postUrl || item.url,
+          shortcode: item.shortcode,
+          title: fullTitle,
+          caption: rawCaption,
+          projectId,
+          channelKey,
+          scheduledPublishAt,
+          importedAt: nowIso,
+        };
+
+        createdProjects.push(project);
+
+        updateDb((draft) => {
+          draft.video_projects.unshift(project);
+          draft.rendered_videos.unshift(video);
+          draft.instagram_imports = draft.instagram_imports || [];
+          draft.instagram_imports.unshift(record);
+        });
+
+        const enqueued = enqueuePublishingJob({
+          workspaceId,
+          channelKey,
+          projectId,
+          videoId,
+          publishAt: scheduledPublishAt,
+        });
+
+        void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
+
+        // Trigger immediate JIT upload only if scheduled within the next 60 minutes
+        if (Date.parse(enqueued.publishAt) <= Date.now() + 60 * 60_000) {
+          void processPublishingJob(enqueued._id, workspaceId).catch((err) => {
+            console.warn(`[Instagram] JIT upload notice for job ${enqueued._id}:`, err instanceof Error ? err.message : err);
+          });
+        }
+
+        if (jobState) {
+          jobState.importedCount++;
+          jobState.processedCount++;
+          jobState.currentMessage = `Scheduled ${jobState.importedCount} of ${batchItems.length} videos...`;
+          jobState.updatedAt = new Date().toISOString();
+        }
+      } catch (downloadErr) {
+        console.warn(`[Instagram] Failed to import ${item.url}:`, downloadErr instanceof Error ? downloadErr.message : downloadErr);
+        if (fs.existsSync(storedPath)) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+        }
+        if (jobState) {
+          jobState.failedCount++;
+          jobState.processedCount++;
+          jobState.currentMessage = `Processed ${jobState.processedCount} / ${batchItems.length} (${jobState.importedCount} scheduled)...`;
+          jobState.updatedAt = new Date().toISOString();
         }
       }
     }
-  })();
+  };
+
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => processNext()));
+
+  if (createdProjects.length === 0) {
+    const errMsg = `Could not download videos from the provided source.${skippedCount > 0 ? ` ${skippedCount} videos were already imported previously.` : ""}`;
+    if (jobState) {
+      jobState.status = "failed";
+      jobState.error = errMsg;
+      jobState.currentMessage = errMsg;
+      jobState.updatedAt = new Date().toISOString();
+    }
+    throw new Error(errMsg);
+  }
+
+  if (jobState) {
+    jobState.status = "completed";
+    jobState.currentMessage = `Completed! ${jobState.importedCount} video(s) scheduled successfully.`;
+    jobState.updatedAt = new Date().toISOString();
+  }
 
   return {
     success: true,
@@ -1026,4 +1116,79 @@ export async function importInstagramVideos(input: InstagramImportInput): Promis
     skippedCount,
     projects: createdProjects,
   };
+}
+
+/**
+ * Starts an asynchronous background import job (returns in < 30ms so Nginx 504 Gateway Time-out never occurs, even for 100+ videos).
+ */
+export async function startAsyncInstagramImport(input: InstagramImportInput): Promise<AsyncImportJobState> {
+  const { workspaceId, channelKey, handle, maxVideos = 500, allowDuplicates = false } = input;
+  const db = readDb();
+  const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
+  const tokenExists = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === channelKey);
+
+  if (!channel?.connected || !tokenExists) {
+    throw new Error("Connect the selected YouTube channel before importing and scheduling videos.");
+  }
+
+  const initialCandidates = collectInitialCandidates(input);
+  let unimported: InstagramImportItem[] | null = null;
+  let skippedCount = 0;
+
+  // Fast pre-check when items or direct URLs are provided upfront
+  if (!handle?.trim()) {
+    if (initialCandidates.length === 0) {
+      throw new Error("Provide an Instagram handle, paste Reel links, or use the Chrome Extension to select videos.");
+    }
+    const filtered = filterCandidatesByChannel(initialCandidates, workspaceId, channelKey, allowDuplicates);
+    unimported = filtered.unimportedCandidates;
+    skippedCount = filtered.skippedCount;
+
+    if (unimported.length === 0) {
+      throw new Error(
+        `All ${skippedCount} videos from this source were already scheduled for ${channel.channelTitle} (${channelKey})! You can select a different YouTube channel to upload them there, or enable "Allow re-importing".`
+      );
+    }
+  }
+
+  pruneOldImportJobs();
+  const importJobId = `imp_${crypto.randomUUID().slice(0, 10)}`;
+  const nowIso = new Date().toISOString();
+  const totalRequested = unimported ? Math.min(unimported.length, maxVideos) : Math.min(initialCandidates.length || maxVideos, maxVideos);
+
+  const jobState: AsyncImportJobState = {
+    importJobId,
+    workspaceId,
+    channelKey,
+    status: unimported ? "downloading" : "fetching",
+    totalRequested,
+    processedCount: 0,
+    importedCount: 0,
+    skippedCount,
+    failedCount: 0,
+    currentMessage: unimported
+      ? `Queued ${totalRequested} video(s) for background import & scheduling...`
+      : `Fetching reels from @${cleanHandle(handle || "")} in background...`,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  asyncImportJobs.set(importJobId, jobState);
+
+  void runImportWorker(input, unimported, skippedCount, jobState).catch((err) => {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    jobState.status = "failed";
+    jobState.error = errMsg;
+    jobState.currentMessage = errMsg;
+    jobState.updatedAt = new Date().toISOString();
+  });
+
+  return jobState;
+}
+
+/**
+ * Synchronous wrapper retained for direct callers.
+ */
+export async function importInstagramVideos(input: InstagramImportInput): Promise<InstagramImportResult> {
+  return runImportWorker(input, null, 0);
 }

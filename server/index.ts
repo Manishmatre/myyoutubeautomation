@@ -36,6 +36,7 @@ import {
   enqueuePublishingJob,
   publishJobNow,
   processPublishingJob,
+  resolveBatchFirstPublishAt,
   startAutomationScheduler,
 } from "./services/queueService";
 import {
@@ -69,11 +70,13 @@ import {
   downloadAnyVideoStream,
   getInstagramCookie,
   getInstagramImportHistory,
+  getInstagramImportJob,
   getImportedUrlsSet,
-  importInstagramVideos,
+  getWorkspaceImportJobs,
   isValidMp4File,
   resolveReelFromEmbed,
   saveInstagramCookie,
+  startAsyncInstagramImport,
 } from "./services/instagramService";
 import { generateSmartYouTubeTitle } from "./services/titleGeneratorService";
 import { createRazorpayOrder, getRazorpayStatus, verifyRazorpaySignature } from "./services/razorpayService";
@@ -215,7 +218,7 @@ app.post(
   },
 );
 
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "25mb" }));
 
 function cleanBaseName(filePath: string): string {
   return filePath.replace(/\\/g, "/").split("/").pop() || "";
@@ -2133,6 +2136,13 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
       let firstPublishAt: Date;
       if (publishNow) {
         firstPublishAt = new Date();
+      } else if (startMode === "after_last") {
+        firstPublishAt = resolveBatchFirstPublishAt({
+          workspaceId,
+          channelKey,
+          intervalMinutes,
+          startMode: "after_last",
+        });
       } else if (startMode === "now" || !startDate) {
         firstPublishAt = new Date(Date.now() + 15 * 60_000);
       } else {
@@ -2170,16 +2180,17 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
       fs.mkdirSync(uploadRoot, { recursive: true });
       const createdProjects: VideoProjectDoc[] = [];
       const createdVideos: Array<{ projectId: string; videoId: string; originalName: string }> = [];
+      const deferredAiTasks: Array<() => Promise<void>> = [];
       try {
         for (const [index, file] of files.entries()) {
           const originalName = path.basename(file.originalname).replace(/[<>:"/\\|?*]/g, " ").replaceAll("\0", "").trim();
           const extension = path.extname(originalName).toLowerCase();
           const topicText = path.basename(originalName, extension)
             .replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
-          let title = titleCaseUpload(topicText).slice(0, 90) || "Untitled video";
+          const title = titleCaseUpload(topicText).slice(0, 90) || "Untitled video";
           const tags = extractUploadTags(topicText);
-          let inferredCategoryId = inferYouTubeCategoryId(topicText);
-          let inferredNiche = inferUploadNiche(topicText, channel.niche);
+          const inferredCategoryId = inferYouTubeCategoryId(topicText);
+          const inferredNiche = inferUploadNiche(topicText, channel.niche);
           let sourceMeta: { durationSec?: number; width?: number; height?: number } = {};
           try {
             const parsed = JSON.parse(String(req.body[`videoMeta_${index}`] ?? "{}")) as Record<string, unknown>;
@@ -2201,27 +2212,7 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           const storedThumbnailPath = thumbnail ? path.join(uploadRoot, `${projectId}-thumbnail.jpg`) : null;
           const fallbackDescription = `${title}\n\n${topicText || title}\n\n${[...new Set([...tags.slice(0, 5), inferredNiche.toLowerCase()])].map((tag) => `#${tag.replace(/\s+/g, "")}`).join(" ")}`.slice(0, 5000);
           const videoAnalysisFrames = analysisFrames.filter((item) => path.basename(item.originalname).startsWith(`analysis-${index}-`));
-          let aiMetadata: Awaited<ReturnType<typeof generateUploadMetadata>> = null;
-          try {
-            aiMetadata = await generateUploadMetadata({
-              filename: originalName,
-              format,
-              fallbackTitle: title,
-              fallbackDescription,
-              fallbackTags: tags,
-              fallbackCategoryId: inferredCategoryId,
-              fallbackNiche: inferredNiche,
-              thumbnailPaths: videoAnalysisFrames.map((item) => item.path),
-            });
-          } catch (aiErr) {
-            console.warn(`[AutoPublisher] AI metadata generation skipped for “${originalName}”:`, aiErr instanceof Error ? aiErr.message : aiErr);
-          }
-          for (const analysisFrame of videoAnalysisFrames) if (fs.existsSync(analysisFrame.path)) fs.unlinkSync(analysisFrame.path);
-          if (aiMetadata) {
-            title = aiMetadata.title || title;
-            inferredCategoryId = aiMetadata.categoryId || inferredCategoryId;
-            inferredNiche = aiMetadata.niche || inferredNiche;
-          }
+
           safeMoveFileSync(file.path, storedPath);
           if (thumbnail && storedThumbnailPath) safeMoveFileSync(thumbnail.path, storedThumbnailPath);
           const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
@@ -2240,8 +2231,8 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             scenes: [],
             seo: {
               title: format === "short" && !/#shorts/i.test(title) ? `${title} #Shorts`.slice(0, 100) : title.slice(0, 100),
-              description: aiMetadata?.description || fallbackDescription,
-              tags: aiMetadata?.tags || tags,
+              description: fallbackDescription,
+              tags,
               categoryId: inferredCategoryId,
               privacyStatus: publishNow ? "public" : "private",
               publishAtIso: null,
@@ -2271,6 +2262,63 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             draft.video_projects.unshift(project);
             draft.rendered_videos.unshift(video);
           });
+
+          deferredAiTasks.push(async () => {
+            try {
+              const aiMetadata = await generateUploadMetadata({
+                filename: originalName,
+                format,
+                fallbackTitle: title,
+                fallbackDescription,
+                fallbackTags: tags,
+                fallbackCategoryId: inferredCategoryId,
+                fallbackNiche: inferredNiche,
+                thumbnailPaths: videoAnalysisFrames.map((item) => item.path),
+              });
+              if (aiMetadata) {
+                const nextTitle = aiMetadata.title || title;
+                const formattedSeoTitle = format === "short" && !/#shorts/i.test(nextTitle) ? `${nextTitle} #Shorts`.slice(0, 100) : nextTitle.slice(0, 100);
+                updateDb((draft) => {
+                  const pIdx = draft.video_projects.findIndex((p) => p._id === projectId);
+                  if (pIdx >= 0) {
+                    draft.video_projects[pIdx] = {
+                      ...draft.video_projects[pIdx],
+                      title: nextTitle,
+                      niche: aiMetadata.niche || inferredNiche,
+                      seo: {
+                        ...draft.video_projects[pIdx].seo,
+                        title: formattedSeoTitle,
+                        description: aiMetadata.description || fallbackDescription,
+                        tags: aiMetadata.tags || tags,
+                        categoryId: aiMetadata.categoryId || inferredCategoryId,
+                      },
+                    };
+                  }
+                  const jIdx = draft.publishing_jobs.findIndex((j) => j.projectId === projectId && j.status !== "published");
+                  if (jIdx >= 0) {
+                    draft.publishing_jobs[jIdx] = {
+                      ...draft.publishing_jobs[jIdx],
+                      metadata: {
+                        ...draft.publishing_jobs[jIdx].metadata,
+                        title: formattedSeoTitle,
+                        description: aiMetadata.description || fallbackDescription,
+                        tags: aiMetadata.tags || tags,
+                        categoryId: aiMetadata.categoryId || inferredCategoryId,
+                      },
+                    };
+                  }
+                });
+              }
+            } catch {
+              /* ignore optional AI enrichment failure */
+            } finally {
+              for (const analysisFrame of videoAnalysisFrames) {
+                if (fs.existsSync(analysisFrame.path)) {
+                  try { fs.unlinkSync(analysisFrame.path); } catch { /* ignore */ }
+                }
+              }
+            }
+          });
         }
 
         updateDb((draft) => {
@@ -2283,20 +2331,31 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           };
         });
 
-        for (const project of createdProjects) {
-          const video = readDb().rendered_videos.find((item) => item.projectId === project._id && item.workspaceId === workspaceId);
-          if (video?.thumbnailPath) continue;
-          try { await renderThumbnailForProject(project._id, workspaceId); }
-          catch (error) { console.error(`[AutoPublisher] Thumbnail generation failed for ${project._id}:`, error); }
-        }
-
         const createdJobs = createdVideos.map((video, index) => {
           const publishAt = getPublishAtForIndex(index).toISOString();
           return enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
         });
-        // Just-In-Time Background YouTube upload:
-        // Only upload videos due within the next 60 minutes. Future videos wait safely in Studio queue!
+
+        // Respond immediately to browser; process AI metadata, fallback thumbnails & JIT uploads asynchronously
+        res.status(201).json({
+          projects: createdProjects,
+          videos: createdVideos,
+          jobs: readDb().publishing_jobs.filter((job) => createdProjects.some((project) => project._id === job.projectId)),
+          schedulerEnabled: true,
+          recommendedTimeIst: timeIst,
+        });
+
         void (async () => {
+          for (const task of deferredAiTasks) {
+            await task();
+          }
+          for (const project of createdProjects) {
+            const vid = readDb().rendered_videos.find((item) => item.projectId === project._id && item.workspaceId === workspaceId);
+            if (!vid?.thumbnailPath) {
+              try { await renderThumbnailForProject(project._id, workspaceId); }
+              catch (error) { console.error(`[AutoPublisher] Thumbnail generation failed for ${project._id}:`, error); }
+            }
+          }
           const now = Date.now();
           for (const job of createdJobs) {
             const jobTime = Date.parse(job.publishAt);
@@ -2309,14 +2368,6 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             }
           }
         })();
-
-        res.status(201).json({
-          projects: createdProjects,
-          videos: createdVideos,
-          jobs: readDb().publishing_jobs.filter((job) => createdProjects.some((project) => project._id === job.projectId)),
-          schedulerEnabled: true,
-          recommendedTimeIst: timeIst,
-        });
       } catch (error) {
         discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
         const failedProjectIds = new Set(createdProjects.map((project) => project._id));
@@ -2498,24 +2549,46 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    const result = await importInstagramVideos({
+    const parsedStartMode: "after_last" | "now" | "custom" =
+      startMode === "custom" ? "custom" : startMode === "now" ? "now" : "after_last";
+
+    const jobState = await startAsyncInstagramImport({
       workspaceId,
       channelKey: String(channelKey),
       handle: typeof handle === "string" ? handle : undefined,
       urls: Array.isArray(urls) ? urls.map(String) : typeof urls === "string" ? urls.split("\n").map((u) => u.trim()).filter(Boolean) : undefined,
       items: Array.isArray(items) ? items : undefined,
       intervalMinutes: Number(intervalMinutes) || 180,
-      startMode: startMode === "custom" ? "custom" : "now",
+      startMode: parsedStartMode,
       startDate: typeof startDate === "string" ? startDate : undefined,
       timeIst: typeof timeIst === "string" ? timeIst : undefined,
-      maxVideos: Math.min(100, Math.max(1, Number(maxVideos) || 50)),
+      maxVideos: Math.min(500, Math.max(1, Number(maxVideos) || 100)),
       allowDuplicates: Boolean(allowDuplicates),
     });
 
-    res.status(201).json(result);
+    res.status(202).json({
+      success: true,
+      async: true,
+      ...jobState,
+    });
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Failed to import Instagram videos." });
   }
+});
+
+app.get("/api/instagram/import-status/:importJobId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const job = getInstagramImportJob(String(req.params.importJobId), req.workspaceId);
+  if (!job) {
+    res.status(404).json({ error: "Import job not found." });
+    return;
+  }
+  res.json(job);
+});
+
+app.get("/api/instagram/import-status", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = readDb();
+  const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
+  res.json({ jobs: getWorkspaceImportJobs(workspaceId) });
 });
 
 function discardIncomingVideos(files: readonly Express.Multer.File[]): void {

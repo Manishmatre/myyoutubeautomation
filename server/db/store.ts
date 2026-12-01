@@ -133,28 +133,59 @@ function migrateLegacyDb(rawObj: Record<string, unknown>): {
   return { db, changed };
 }
 
+let cachedDb: ViralMotionDatabase | null = null;
+let diskFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let mongoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushDbToDiskNow(db: ViralMotionDatabase): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(db), "utf8");
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
 export function readDb(): ViralMotionDatabase {
+  if (cachedDb) return cachedDb;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(DB_FILE)) {
     const initial = createInitialDb();
-    writeDb(initial);
+    cachedDb = initial;
+    flushDbToDiskNow(initial);
     return initial;
   }
   const raw = fs.readFileSync(DB_FILE, "utf8");
   const parsed = JSON.parse(raw) as Record<string, unknown>;
   const { db, changed } = migrateLegacyDb(parsed);
+  cachedDb = db;
   if (changed) {
-    writeDb(db);
+    flushDbToDiskNow(db);
   }
   return db;
 }
 
 export function writeDb(db: ViralMotionDatabase): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), "utf8");
-  fs.renameSync(tmpFile, DB_FILE);
-  syncDbToMongo(db).catch(() => {});
+  cachedDb = db;
+  // Batch rapid writes (e.g. concurrent 100-video imports) to keep API responses sub-millisecond
+  if (!diskFlushTimer) {
+    diskFlushTimer = setTimeout(() => {
+      diskFlushTimer = null;
+      if (cachedDb) {
+        try {
+          flushDbToDiskNow(cachedDb);
+        } catch (err) {
+          console.error("[Store] Disk flush error:", err instanceof Error ? err.message : err);
+        }
+      }
+    }, 150);
+  }
+  if (!mongoSyncTimer) {
+    mongoSyncTimer = setTimeout(() => {
+      mongoSyncTimer = null;
+      if (cachedDb) {
+        syncDbToMongo(cachedDb).catch(() => {});
+      }
+    }, 2500);
+  }
 }
 
 export function updateDb(

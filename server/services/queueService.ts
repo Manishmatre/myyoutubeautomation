@@ -12,6 +12,57 @@ function workerLockKey(workspaceId: string, channelKey: string): string {
   return `${workspaceId}:${channelKey}`;
 }
 
+export function getLastScheduledTimestampMs(workspaceId: string, channelKey: string): number {
+  const db = readDb();
+  const now = Date.now();
+  let maxMs = 0;
+
+  for (const job of db.publishing_jobs) {
+    if (job.workspaceId !== workspaceId || job.channelKey !== channelKey) continue;
+    if (job.status === "failed" || job.status === "published") continue;
+    const t = Date.parse(job.publishAt);
+    if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+  }
+
+  for (const proj of db.video_projects) {
+    if (proj.workspaceId !== workspaceId || proj.channelKey !== channelKey) continue;
+    if (proj.status === "published" || !proj.seo?.publishAtIso) continue;
+    const t = Date.parse(proj.seo.publishAtIso);
+    if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+  }
+
+  return maxMs;
+}
+
+export function resolveBatchFirstPublishAt(opts: {
+  workspaceId: string;
+  channelKey: string;
+  intervalMinutes: number;
+  startMode?: "after_last" | "now" | "custom";
+  startDate?: string;
+  timeIst?: string;
+}): Date {
+  const now = Date.now();
+  const gapMs = Math.max(5, opts.intervalMinutes) * 60_000;
+  const mode = opts.startMode || "after_last";
+
+  if (mode === "after_last") {
+    const lastMs = getLastScheduledTimestampMs(opts.workspaceId, opts.channelKey);
+    if (lastMs > now) {
+      return new Date(lastMs + gapMs);
+    }
+    return new Date(now + 15 * 60_000);
+  }
+
+  if (mode === "now" || !opts.startDate) {
+    return new Date(now + 15 * 60_000);
+  }
+
+  const [year, month, day] = opts.startDate.split("-").map(Number);
+  const [hour, minute] = (opts.timeIst || "18:00").split(":").map(Number);
+  return new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+}
+
 export function enqueuePublishingJob(input: {
   readonly workspaceId: string;
   readonly channelKey: string;

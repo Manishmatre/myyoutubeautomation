@@ -112,7 +112,8 @@
               <option value="25">25 videos</option>
               <option value="50">50 videos</option>
               <option value="100">100 videos</option>
-              <option value="999" selected>All Available Videos (Max)</option>
+              <option value="250">250 videos</option>
+              <option value="500" selected>All Available Videos (Max 500)</option>
             </select>
           </div>
 
@@ -128,6 +129,15 @@
               <option value="24">Every 24 hours</option>
             </select>
           </div>
+        </div>
+
+        <!-- Start Timing Option -->
+        <div class="form-group" style="margin-bottom: 10px;">
+          <label for="startModeSelect">Start Schedule From</label>
+          <select id="startModeSelect">
+            <option value="after_last" selected>After Last Scheduled Video (+ Gap)</option>
+            <option value="now">Next 15 Mins (Start Immediately)</option>
+          </select>
         </div>
 
         <!-- Duplicate Option -->
@@ -176,6 +186,15 @@
         <div class="empty-state" id="emptyVideosState">
           <span>Scanning this page for videos...</span>
         </div>
+      </div>
+
+      <!-- Start Timing Option for Web Grabber -->
+      <div class="form-group" style="margin-top:8px; margin-bottom:8px;">
+        <label for="grabberStartMode" style="font-size:11px;">Start Schedule From</label>
+        <select id="grabberStartMode">
+          <option value="after_last" selected>After Last Scheduled Video (+ Gap)</option>
+          <option value="now">Next 15 Mins (Start Immediately)</option>
+        </select>
       </div>
 
       <!-- Bulk Actions -->
