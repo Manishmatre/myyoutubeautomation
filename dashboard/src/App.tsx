@@ -6,7 +6,6 @@ import {
   Calendar,
   CalendarClock,
   Bot,
-  ChevronDown,
   CheckCircle2,
   Clock,
   Copy,
@@ -202,15 +201,15 @@ async function makeVideoThumbnail(file: File): Promise<{ thumbnail: File | null;
 function getNavGroups(role?: string, platformOwner = false): { label: string; items: NavItem[] }[] {
   void role;
   void platformOwner;
-  return [{ label: "Publishing workspace", items: [
-    { key: "overview", label: "Dashboard", icon: <LayoutDashboard size={16} /> },
-    { key: "auto-publisher", label: "Multi-Video Auto-Scheduler", icon: <Upload size={16} /> },
-    { key: "scheduler", label: "Publishing calendar", icon: <CalendarClock size={16} /> },
-    { key: "library", label: "Video library", icon: <Film size={16} /> },
-    { key: "channels", label: "YouTube channels", icon: <Tv size={16} /> },
-    { key: "social", label: "Meta publishing", icon: <Share2 size={16} /> },
-    { key: "automation", label: "Daily AI automation", icon: <Bot size={16} /> },
-    { key: "history", label: "Published videos", icon: <History size={16} /> },
+  return [{ label: "Studio", items: [
+    { key: "overview", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
+    { key: "library", label: "Content", icon: <Film size={18} /> },
+    { key: "auto-publisher", label: "Upload & Import", icon: <Upload size={18} /> },
+    { key: "history", label: "Published", icon: <History size={18} /> },
+    { key: "scheduler", label: "Calendar", icon: <CalendarClock size={18} /> },
+    { key: "channels", label: "Channels", icon: <Tv size={18} /> },
+    { key: "automation", label: "Daily AI", icon: <Bot size={18} /> },
+    { key: "social", label: "Cross-post", icon: <Share2 size={18} /> },
   ] }];
 }
 
@@ -265,6 +264,8 @@ export const App: React.FC = () => {
   const [state, setState] = useState<StudioState | null>(null);
   const [tab, setTab] = useState<TabKey>("overview");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [expandedScriptProjectId, setExpandedScriptProjectId] = useState<string | null>(null);
@@ -1387,18 +1388,182 @@ export const App: React.FC = () => {
     }
   };
 
-  return (
-    <div className="layout">
-      <div
-        className={drawerOpen ? "drawer-backdrop open" : "drawer-backdrop"}
-        onClick={() => setDrawerOpen(false)}
-        aria-hidden="true"
-      />
+  const activeStudioChannel =
+    state.channels.find((c) => c.channelKey === channelKey && c.connected) ??
+    state.channels.find((c) => c.connected) ??
+    state.channels[0] ??
+    null;
 
-      <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
-        <div className="brand">
-          <BrandLogo size={32} animate showWordmark subtitle="Creator Workspace" />
-          {drawerOpen ? (
+  return (
+    <div className="yt-shell">
+      {/* Full-Width Sticky YouTube Studio Top App Bar */}
+      <header className="yt-app-topbar">
+        <div className="yt-app-topbar-left">
+          <button
+            type="button"
+            className="yt-hamburger-btn"
+            onClick={() => {
+              if (window.innerWidth <= 960) {
+                setDrawerOpen((prev) => !prev);
+              } else {
+                setSidebarCollapsed((prev) => !prev);
+              }
+            }}
+            aria-label="Toggle Studio menu"
+            title="Menu"
+          >
+            <Menu size={20} />
+          </button>
+
+          <button
+            type="button"
+            className="yt-studio-brand-btn"
+            onClick={() => handleSelectTab("overview")}
+            title="YouTube Studio Home"
+          >
+            <BrandLogo size={26} animate={false} />
+            <span className="yt-studio-wordmark">
+              <strong>Studio</strong>
+              <small className="hide-on-mobile">{connectedChannelCount} linked</small>
+            </span>
+          </button>
+        </div>
+
+        {/* Center YouTube Studio Search Bar */}
+        <div className="yt-app-search-bar hide-on-mobile">
+          <Search size={15} className="yt-app-search-icon" />
+          <input
+            type="search"
+            placeholder="Search across your channel videos..."
+            value={tab === "history" ? publishedSearch : librarySearch}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (tab === "history") {
+                setPublishedSearch(val);
+              } else {
+                setLibrarySearch(val);
+                if (tab !== "library" && val.trim().length > 0) {
+                  handleSelectTab("library");
+                }
+              }
+            }}
+            aria-label="Search across your channel"
+          />
+        </div>
+
+        {/* Right YouTube Studio Action Cluster */}
+        <div className="yt-app-topbar-right">
+          <button
+            type="button"
+            className="yt-icon-circle-btn"
+            onClick={() => void handleSyncChannels()}
+            disabled={syncingChannels}
+            title="Sync channel names & profile pictures from YouTube"
+            aria-label="Sync channels"
+          >
+            <RefreshCw size={16} className={syncingChannels ? "vms-spin" : ""} />
+          </button>
+
+          <div className="yt-create-wrap">
+            <button
+              type="button"
+              className="yt-create-btn"
+              onClick={() => setCreateMenuOpen((open) => !open)}
+              aria-expanded={createMenuOpen}
+            >
+              <Plus size={16} />
+              <span>Create</span>
+            </button>
+            {createMenuOpen ? (
+              <div className="yt-create-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    setUploadSourceTab("upload");
+                    handleSelectTab("auto-publisher");
+                  }}
+                >
+                  <Upload size={15} />
+                  <span>Upload videos</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    setUploadSourceTab("instagram");
+                    handleSelectTab("auto-publisher");
+                  }}
+                >
+                  <InstagramIcon size={15} />
+                  <span>Import Instagram Reels</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    handleSelectTab("channels");
+                  }}
+                >
+                  <Tv size={15} />
+                  <span>Connect YouTube channel</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="yt-profile-wrap">
+            <button
+              type="button"
+              className="yt-profile-avatar-btn"
+              aria-expanded={profileMenuOpen}
+              onClick={() => setProfileMenuOpen((open) => !open)}
+              title={`${state.user.name} (${state.user.email})`}
+            >
+              {state.user.avatarUrl ? (
+                <img
+                  src={state.user.avatarUrl}
+                  alt={state.user.name}
+                  className="yt-topbar-avatar-img"
+                />
+              ) : (
+                <span className="avatar-circle" aria-hidden="true">
+                  {userInitial}
+                </span>
+              )}
+            </button>
+            {profileMenuOpen ? (
+              <div className="profile-menu" role="menu">
+                <div className="profile-menu-heading">
+                  <strong>{state.user.name}</strong>
+                  <span>{state.user.email}</span>
+                </div>
+                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); handleSelectTab("channels"); }}>
+                  <Tv size={15} /> My connected channels
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); void handleLogout(); }}>
+                  <LogOut size={15} /> Sign out
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <div className={`layout${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+        <div
+          className={drawerOpen ? "drawer-backdrop open" : "drawer-backdrop"}
+          onClick={() => setDrawerOpen(false)}
+          aria-hidden="true"
+        />
+
+        <aside className={`sidebar${drawerOpen ? " open" : ""}${sidebarCollapsed ? " collapsed" : ""}`}>
+          {/* Mobile Drawer Close Header */}
+          <div className="brand yt-sidebar-mobile-head">
+            <BrandLogo size={28} animate={false} showWordmark subtitle="YouTube Studio" />
             <button
               type="button"
               className="mobile-drawer-btn"
@@ -1408,125 +1573,69 @@ export const App: React.FC = () => {
             >
               <X size={16} />
             </button>
-          ) : null}
-        </div>
+          </div>
 
-        <nav className="nav" aria-label="Studio workspace navigation">
-          {getNavGroups(state.user.role, auth.authenticated && auth.platformOwner).map((group) => (
-            <div key={group.label} className="nav-group">
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={tab === item.key ? "active" : ""}
-                  onClick={() => {
-                    handleSelectTab(item.key);
-                    setDrawerOpen(false);
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer"><span className="workspace-status-dot connected" /> <span className="muted">Personal YouTube workspace</span></div>
-      </aside>
-
-      <main className={`main${tab === "library" ? " main-library" : ""}`}>
-        <header className="topbar card">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="mobile-drawer-btn"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open navigation menu"
-            >
-              <Menu size={18} />
-            </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              {(() => {
-                const activeCh = state.channels.find((c) => c.channelKey === channelKey && c.connected);
-                if (activeCh?.profilePicture) {
-                  return (
-                    <img
-                      src={activeCh.profilePicture}
-                      alt={activeCh.channelTitle}
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: "50%",
-                        objectFit: "cover",
-                        border: `2px solid ${activeCh.brandingColor || "#8247FF"}`,
-                        flexShrink: 0
-                      }}
-                      title={`${activeCh.channelTitle} (${activeCh.customUrl || "Connected"})`}
-                    />
-                  );
-                }
-                return null;
-              })()}
-              <div>
-                <strong style={{ fontSize: 15 }}>My YouTube Studio</strong>
-                <div className="workspace-subtitle">
-                  <span className={connectedChannelCount > 0 ? "workspace-status-dot connected" : "workspace-status-dot"} />
-                  {connectedChannelCount} linked YouTube channel{connectedChannelCount === 1 ? "" : "s"}
-                </div>
-              </div>
+          {/* YouTube Studio Channel Profile Block */}
+          <div className="yt-sidebar-channel-card">
+            {activeStudioChannel?.profilePicture ? (
+              <img
+                src={activeStudioChannel.profilePicture}
+                alt={activeStudioChannel.channelTitle}
+                className="yt-sidebar-channel-avatar"
+                style={{ borderColor: activeStudioChannel.brandingColor || "var(--primary)" }}
+              />
+            ) : (
+              <span
+                className="yt-sidebar-channel-avatar yt-sidebar-channel-initial"
+                style={{ background: activeStudioChannel?.brandingColor || "var(--vms-grad-brand)" }}
+              >
+                {(activeStudioChannel?.channelTitle || userInitial).charAt(0).toUpperCase()}
+              </span>
+            )}
+            <div className="yt-sidebar-channel-meta">
+              <span className="yt-sidebar-channel-kicker">Your channel</span>
+              <strong title={activeStudioChannel?.channelTitle || state.user.name}>
+                {activeStudioChannel?.channelTitle || state.user.name}
+              </strong>
+              {activeStudioChannel?.customUrl ? (
+                <small>{activeStudioChannel.customUrl}</small>
+              ) : null}
             </div>
           </div>
 
-          <div className="topbar-actions">
-            <button
-              type="button"
-              className="btn secondary sm"
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}
-              onClick={() => void handleSyncChannels()}
-              disabled={syncingChannels}
-              title="Refresh channel names and profile pictures directly from YouTube"
-            >
-              <RefreshCw size={13} className={syncingChannels ? "vms-spin" : ""} />
-              <span className="hide-on-mobile">{syncingChannels ? "Syncing..." : "Sync Channels"}</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => handleSelectTab("auto-publisher")}
-            >
-              <Plus size={15} />
-              <span>Upload videos</span>
-            </button>
-
-            <div className="row" style={{ gap: 8 }}>
-              {state.user.avatarUrl ? (
-                <img
-                  src={state.user.avatarUrl}
-                  alt={state.user.name}
-                  style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover" }}
-                />
-              ) : (
-                <span className="avatar-circle" aria-hidden="true">
-                  {userInitial}
-                </span>
-              )}
-              <button type="button" className="profile-menu-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen((open) => !open)}>
-                <span className="profile-trigger-copy"><strong>{state.user.name}</strong><span>{state.user.email}</span></span>
-                <ChevronDown size={15} />
-              </button>
-            </div>
-            {profileMenuOpen ? (
-              <div className="profile-menu" role="menu">
-                <div className="profile-menu-heading"><strong>{state.user.name}</strong><span>{state.user.email}</span></div>
-                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); handleSelectTab("channels"); }}><Tv size={15} /> My connected channels</button>
-                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); void handleLogout(); }}><LogOut size={15} /> Sign out</button>
+          <nav className="nav" aria-label="Studio workspace navigation">
+            {getNavGroups(state.user.role, auth.authenticated && auth.platformOwner).map((group) => (
+              <div key={group.label} className="nav-group">
+                {group.items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={tab === item.key ? "active" : ""}
+                    title={item.label}
+                    onClick={() => {
+                      handleSelectTab(item.key);
+                      setDrawerOpen(false);
+                    }}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
               </div>
-            ) : null}
+            ))}
+          </nav>
+
+          <div className="sidebar-footer">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className={connectedChannelCount > 0 ? "workspace-status-dot connected" : "workspace-status-dot"} />
+              <span className="muted sidebar-footer-label" style={{ fontSize: 12 }}>
+                {connectedChannelCount} channel{connectedChannelCount === 1 ? "" : "s"} active
+              </span>
+            </div>
           </div>
-        </header>
+        </aside>
+
+        <main className={`main${tab === "library" ? " main-library" : ""}`}>
 
         {busyMsg ? (
           <div className="card" style={{ borderColor: "var(--vms-purple)", padding: "14px 18px" }}>
@@ -1551,6 +1660,8 @@ export const App: React.FC = () => {
               borderColor: "#ef4444",
               padding: "12px 16px",
               flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 10,
               justifyContent: "space-between",
               alignItems: "center",
             }}
@@ -1941,78 +2052,81 @@ export const App: React.FC = () => {
         ) : null}
 
         {tab === "library" ? (
-          <>
-            <div className="row library-toolbar" style={{ justifyContent: "space-between" }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Video library</h2>
-                <span className="muted">Review your uploaded videos, edit YouTube details, reschedule, download, or remove them.</span>
+          <div className="yt-content-page">
+            {/* YouTube Studio Channel Content Header */}
+            <div className="yt-page-heading">
+              <div className="yt-page-heading-copy">
+                <h2 className="yt-page-title">Channel content</h2>
               </div>
-              <button type="button" className="btn sm" onClick={() => handleSelectTab("auto-publisher")}>
-                <Upload size={14} />
-                <span>Upload videos</span>
+              <div className="yt-page-heading-actions">
+                <div className="library-view-toggle" role="group" aria-label="Library layout">
+                  <button type="button" className={libraryLayout === "list" ? "active" : ""} onClick={() => setLibraryLayout("list")}>List</button>
+                  <button type="button" className={libraryLayout === "grid" ? "active" : ""} onClick={() => setLibraryLayout("grid")}>Cards</button>
+                </div>
+                <button type="button" className="btn sm" onClick={() => handleSelectTab("auto-publisher")}>
+                  <Upload size={14} />
+                  <span>Upload</span>
+                </button>
+              </div>
+            </div>
+
+            {/* YouTube Studio Underline Sub-Tabs */}
+            <div className="yt-underline-tabs" role="tablist" aria-label="Content filter tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={libraryFilter === "all"}
+                className={`yt-underline-tab ${libraryFilter === "all" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("all")}
+              >
+                Videos <span className="yt-tab-count">{libraryProjects.length}</span>
               </button>
-              <div className="library-view-toggle" role="group" aria-label="Library layout"><button type="button" className={libraryLayout === "grid" ? "active" : ""} onClick={() => setLibraryLayout("grid")}>Cards</button><button type="button" className={libraryLayout === "list" ? "active" : ""} onClick={() => setLibraryLayout("list")}>YouTube Studio List</button></div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={libraryFilter === "scheduled"}
+                className={`yt-underline-tab ${libraryFilter === "scheduled" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("scheduled")}
+              >
+                Scheduled <span className="yt-tab-count">{libraryProjects.filter((p) => state.jobs.some((j) => j.projectId === p._id && j.status === "scheduled")).length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={libraryFilter === "published"}
+                className={`yt-underline-tab ${libraryFilter === "published" ? "active" : ""}`}
+                onClick={() => setLibraryFilter("published")}
+              >
+                Published <span className="yt-tab-count">{libraryProjects.filter((p) => p.status === "published" || state.jobs.some((j) => j.projectId === p._id && j.status === "published")).length}</span>
+              </button>
             </div>
 
             {/* YouTube Studio Filter Toolbar */}
             <div className="yt-studio-toolbar">
-              <div className="yt-studio-filters">
-                <button
-                  type="button"
-                  className={`yt-studio-filter-btn ${libraryFilter === "all" ? "active" : ""}`}
-                  onClick={() => setLibraryFilter("all")}
-                >
-                  All ({libraryProjects.length})
-                </button>
-                <button
-                  type="button"
-                  className={`yt-studio-filter-btn ${libraryFilter === "scheduled" ? "active" : ""}`}
-                  onClick={() => setLibraryFilter("scheduled")}
-                >
-                  <Lock size={12} style={{ marginRight: 4 }} />
-                  Scheduled ({libraryProjects.filter((p) => state.jobs.some((j) => j.projectId === p._id && j.status === "scheduled")).length})
-                </button>
-                <button
-                  type="button"
-                  className={`yt-studio-filter-btn ${libraryFilter === "published" ? "active" : ""}`}
-                  onClick={() => setLibraryFilter("published")}
-                >
-                  <Eye size={12} style={{ marginRight: 4 }} />
-                  Published ({libraryProjects.filter((p) => p.status === "published" || state.jobs.some((j) => j.projectId === p._id && j.status === "published")).length})
-                </button>
-              </div>
-
               <div className="yt-studio-search-wrap">
-                <Search size={14} style={{ color: "#94a3b8" }} />
+                <Search size={14} style={{ color: "#94a3b8", flexShrink: 0 }} />
                 <input
                   type="text"
                   placeholder="Filter by title or tag..."
                   value={librarySearch}
                   onChange={(e) => setLibrarySearch(e.target.value)}
                 />
+                {librarySearch ? (
+                  <button type="button" className="icon-btn xs" onClick={() => setLibrarySearch("")} aria-label="Clear filter">
+                    <X size={13} />
+                  </button>
+                ) : null}
               </div>
 
               <button
                 type="button"
-                className="btn secondary sm"
-                style={{
-                  background: "linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(236, 72, 153, 0.2))",
-                  border: "1px solid rgba(167, 139, 250, 0.4)",
-                  color: "#f8fafc",
-                  fontWeight: 600,
-                  padding: "6px 12px",
-                  fontSize: 12,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  borderRadius: 6,
-                }}
+                className="btn secondary sm yt-ai-optimize-all-btn"
                 disabled={bulkGeneratingTitles || filteredLibraryProjects.length === 0}
                 onClick={() => void handleBulkGenerateTitles()}
                 title="1-Click AI Title Optimizer for all visible videos"
               >
                 <Sparkles size={13} style={{ color: "#ec4899" }} />
-                <span>{bulkGeneratingTitles ? "Optimizing Titles..." : "Optimize All Titles (AI)"}</span>
+                <span>{bulkGeneratingTitles ? "Optimizing..." : "Optimize All Titles"}</span>
               </button>
             </div>
 
@@ -2033,10 +2147,10 @@ export const App: React.FC = () => {
                 <table className="yt-studio-table">
                   <thead>
                     <tr>
-                      <th style={{ width: "42%" }}>Video</th>
-                      <th style={{ width: "20%" }}>Visibility</th>
+                      <th style={{ width: "44%" }}>Video</th>
+                      <th style={{ width: "19%" }}>Visibility</th>
                       <th style={{ width: "15%" }}>Channel</th>
-                      <th style={{ width: "11%" }}>Date</th>
+                      <th style={{ width: "10%" }}>Date</th>
                       <th style={{ width: "12%", textAlign: "right" }}>Actions</th>
                     </tr>
                   </thead>
@@ -2058,7 +2172,7 @@ export const App: React.FC = () => {
 
                       return (
                         <tr key={p._id} className="yt-studio-row">
-                          <td>
+                          <td className="yt-studio-video-td">
                             <div className="yt-studio-cell-video">
                               <div
                                 className="yt-studio-thumb-box"
@@ -2092,29 +2206,20 @@ export const App: React.FC = () => {
                               </div>
 
                               <div className="yt-studio-video-info">
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                  <span
-                                    className="yt-studio-video-title"
-                                    onClick={() => setEditingLibraryProjectId(p._id)}
-                                    title="Edit details"
-                                  >
-                                    {draft.title}
+                                <span
+                                  className="yt-studio-video-title"
+                                  onClick={() => setEditingLibraryProjectId(p._id)}
+                                  title={draft.title}
+                                >
+                                  {draft.title || "Untitled video"}
+                                </span>
+                                <div className="yt-studio-video-meta-row">
+                                  <span className="pill cyan yt-mini-badge">
+                                    {p.format === "short" ? "Shorts" : "Video"}
                                   </span>
                                   <button
                                     type="button"
-                                    className="icon-btn"
-                                    style={{
-                                      padding: "2px 6px",
-                                      fontSize: 10,
-                                      background: "rgba(139, 92, 246, 0.15)",
-                                      border: "1px solid rgba(167, 139, 250, 0.3)",
-                                      color: "#c4b5fd",
-                                      borderRadius: 4,
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 3,
-                                      cursor: "pointer",
-                                    }}
+                                    className="yt-ai-title-chip"
                                     disabled={generatingTitleProjectId === p._id}
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -2125,25 +2230,19 @@ export const App: React.FC = () => {
                                     <Sparkles size={10} style={{ color: "#ec4899" }} />
                                     <span>{generatingTitleProjectId === p._id ? "..." : "AI Title"}</span>
                                   </button>
-                                </div>
-                                <div className="row" style={{ gap: 6, margin: "2px 0" }}>
-                                  <span className="pill cyan" style={{ padding: "1px 6px", fontSize: 10 }}>
-                                    {p.format === "short" ? "Shorts" : "Long-form"}
-                                  </span>
                                   {job?.youtubeVideoId ? (
                                     <a
                                       href={`https://www.youtube.com/watch?v=${job.youtubeVideoId}`}
                                       target="_blank"
                                       rel="noreferrer"
-                                      className="pill purple"
-                                      style={{ padding: "1px 6px", fontSize: 10, display: "inline-flex", alignItems: "center", gap: 3 }}
+                                      className="pill purple yt-mini-badge"
                                     >
-                                      Live on YouTube <ExternalLink size={9} />
+                                      Live <ExternalLink size={9} />
                                     </a>
                                   ) : null}
                                 </div>
                                 <span className="yt-studio-video-desc">
-                                  {draft.description || "No description provided."}
+                                  {draft.description || "Add description"}
                                 </span>
                               </div>
                             </div>
@@ -2155,81 +2254,72 @@ export const App: React.FC = () => {
                                 <Eye size={12} /> Public
                               </span>
                             ) : job?.lastError?.includes("uploadLimitExceeded") || job?.lastError?.includes("daily upload limit") ? (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                              <div className="yt-status-stack">
                                 <span className="pill amber yt-studio-visibility-badge" title={job?.lastError}>
-                                  <Clock size={12} /> YouTube Limit Paused
-                                </span>
-                                <span style={{ fontSize: 10.5, color: "#f59e0b" }}>
-                                  Auto-resumes when quota resets
+                                  <Clock size={12} /> Limit Paused
                                 </span>
                                 <button
                                   type="button"
-                                  className="btn-mini secondary"
-                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                  className="yt-inline-action-btn"
                                   onClick={() => void handlePublishJobNow(job._id)}
                                 >
                                   <Upload size={10} /> Force Publish
                                 </button>
                               </div>
                             ) : job?.status === "failed" ? (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                              <div className="yt-status-stack">
                                 <span className="pill red yt-studio-visibility-badge" title={job?.lastError || "Upload failed"}>
-                                  <AlertTriangle size={12} /> Upload Failed
+                                  <AlertTriangle size={12} /> Failed
                                 </span>
                                 <span
-                                  style={{ fontSize: 11, color: "#f87171", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                                  className="yt-error-snippet"
                                   title={job?.lastError || "Error uploading to YouTube"}
                                 >
                                   {job?.lastError || "Could not process"}
                                 </span>
                                 <button
                                   type="button"
-                                  className="btn-mini secondary"
-                                  style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#fca5a5", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                  className="yt-inline-action-btn danger"
                                   onClick={() => void handlePublishJobNow(job._id)}
                                 >
-                                  <RefreshCw size={10} /> Retry Upload
+                                  <RefreshCw size={10} /> Retry
                                 </button>
                               </div>
                             ) : isScheduled ? (
-                              <div>
+                              <div className="yt-status-stack">
                                 <span
                                   className={`pill ${job?.youtubeVideoId ? "purple" : "cyan"} yt-studio-visibility-badge`}
                                   title={job?.youtubeVideoId ? "Uploaded to YouTube & set to private/scheduled release" : "Stored in Studio waiting queue. Drips to YouTube 1 hour before release time."}
                                 >
-                                  <Lock size={12} /> {job?.youtubeVideoId ? "Scheduled on YouTube" : "Queued in Studio (JIT)"}
+                                  <Lock size={12} /> {job?.youtubeVideoId ? "Scheduled" : "Queued (JIT)"}
                                 </span>
                                 <div className="yt-studio-schedule-time">
                                   <Clock size={11} />
-                                  {new Date(job?.publishAt || p.seo.publishAtIso!).toLocaleString("en-IN", {
-                                    timeZone: "Asia/Kolkata",
-                                    month: "short",
-                                    day: "numeric",
-                                    hour: "numeric",
-                                    minute: "2-digit",
-                                    hour12: true,
-                                  })} IST
-                                </div>
-                                {!job?.youtubeVideoId ? (
-                                  <span style={{ fontSize: 10, color: "#94a3b8", display: "block", marginTop: 2 }}>
-                                    Uploads 1h prior
+                                  <span>
+                                    {new Date(job?.publishAt || p.seo.publishAtIso!).toLocaleString("en-IN", {
+                                      timeZone: "Asia/Kolkata",
+                                      month: "short",
+                                      day: "numeric",
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                      hour12: true,
+                                    })} IST
                                   </span>
-                                ) : null}
+                                </div>
                               </div>
                             ) : isUploading ? (
                               <span className="pill cyan yt-studio-visibility-badge">
                                 Uploading {job?.uploadProgressPct ?? 10}%
                               </span>
                             ) : (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                              <div className="yt-status-stack">
                                 <span className="pill slate yt-studio-visibility-badge">
-                                  <Lock size={12} /> Ready to Publish
+                                  <Lock size={12} /> Ready
                                 </span>
                                 {job ? (
                                   <button
                                     type="button"
-                                    className="btn-mini secondary"
-                                    style={{ fontSize: 10, padding: "2px 7px", alignSelf: "flex-start", marginTop: 2, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                    className="yt-inline-action-btn"
                                     onClick={() => void handlePublishJobNow(job._id)}
                                   >
                                     <Upload size={10} /> Publish Now
@@ -2239,31 +2329,25 @@ export const App: React.FC = () => {
                             )}
                           </td>
 
-                          <td>
-                            <div className="channel-badge" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <td className="yt-studio-channel-cell">
+                            <div className="channel-badge yt-channel-badge-compact">
                               {chInfo.profilePicture ? (
                                 <img
                                   src={chInfo.profilePicture}
                                   alt={chInfo.title}
-                                  style={{
-                                    width: 24,
-                                    height: 24,
-                                    borderRadius: "50%",
-                                    objectFit: "cover",
-                                    border: `1.5px solid ${chInfo.color}`,
-                                    flexShrink: 0
-                                  }}
+                                  className="yt-channel-avatar-sm"
+                                  style={{ borderColor: chInfo.color }}
                                 />
                               ) : (
-                                <span className="channel-avatar" style={{ background: chInfo.color, width: 24, height: 24, fontSize: 11, flexShrink: 0 }}>
+                                <span className="channel-avatar yt-channel-avatar-sm" style={{ background: chInfo.color }}>
                                   {chInfo.initial}
                                 </span>
                               )}
-                              <strong style={{ fontSize: 12.5 }}>{chInfo.title}</strong>
+                              <strong className="yt-channel-name-truncate">{chInfo.title}</strong>
                             </div>
                           </td>
 
-                          <td style={{ color: "#94a3b8", fontSize: 12.5 }}>
+                          <td className="yt-studio-date-cell">
                             {new Date(p.createdAt).toLocaleDateString("en-IN", {
                               month: "short",
                               day: "numeric",
@@ -2271,8 +2355,8 @@ export const App: React.FC = () => {
                             })}
                           </td>
 
-                          <td style={{ textAlign: "right" }}>
-                            <div className="yt-studio-actions-row" style={{ justifyContent: "flex-end" }}>
+                          <td className="yt-studio-actions-cell" style={{ textAlign: "right" }}>
+                            <div className="yt-studio-actions-row">
                               <button
                                 type="button"
                                 className="icon-btn"
@@ -2628,7 +2712,7 @@ export const App: React.FC = () => {
               })}
             </div>
             ) : null}
-          </>
+          </div>
         ) : null}
 
         {tab === "thumbnails" ? (
@@ -3334,20 +3418,12 @@ export const App: React.FC = () => {
                           {src.videos.slice(0, 5).map((vid) => (
                             <div
                               key={vid._id}
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                fontSize: 12,
-                                background: "rgba(0, 0, 0, 0.2)",
-                                padding: "6px 10px",
-                                borderRadius: 6,
-                              }}
+                              className="yt-insta-history-row"
                             >
-                              <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "60%" }}>
+                              <div className="yt-insta-history-title">
                                 <strong>{vid.title}</strong>
                               </div>
-                              <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                              <div className="yt-insta-history-meta">
                                 <span className="muted" style={{ fontSize: 11 }}>
                                   {vid.scheduledPublishAt
                                     ? new Date(vid.scheduledPublishAt).toLocaleString("en-IN", {
@@ -3383,78 +3459,67 @@ export const App: React.FC = () => {
         ) : null}
 
         {tab === "history" ? (
-          <div className="yt-published-page" style={{ display: "grid", gap: 18 }}>
+          <div className="yt-published-page">
             {/* Page Header */}
-            <div className="yt-published-heading" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ width: 34, height: 34, borderRadius: 8, background: "rgba(239, 68, 68, 0.16)", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <YouTubeIcon size={22} />
-                  </div>
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>Published Videos</h2>
-                    <span className="muted" style={{ fontSize: 13, marginTop: 2, display: "block" }}>
-                      All confirmed uploads live on YouTube. Click thumbnail or title to play preview, view analytics, or open on YouTube.
-                    </span>
-                  </div>
+            <div className="yt-page-heading">
+              <div className="yt-page-heading-copy" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ width: 34, height: 34, borderRadius: 8, background: "rgba(239, 68, 68, 0.16)", color: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <YouTubeIcon size={20} />
+                </div>
+                <div>
+                  <h2 className="yt-page-title">Published videos</h2>
+                  <span className="muted hide-on-mobile" style={{ fontSize: 13 }}>
+                    Confirmed uploads live on YouTube
+                  </span>
                 </div>
               </div>
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="yt-page-heading-actions">
                 <button
                   type="button"
                   className="btn secondary sm"
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                   onClick={() => void handleSyncChannels()}
                   disabled={syncingChannels}
                   title="Refresh latest channel names & avatars from YouTube"
                 >
                   <RefreshCw size={14} className={syncingChannels ? "vms-spin" : ""} />
-                  <span>{syncingChannels ? "Syncing..." : "Sync YouTube Channels"}</span>
+                  <span>{syncingChannels ? "Syncing..." : "Sync Channels"}</span>
                 </button>
               </div>
             </div>
 
             {/* Quick Stats Summary Bar */}
-            <div className="yt-published-stats-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
-              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
-                <span className="muted" style={{ fontSize: 12 }}>Total Published</span>
-                <div style={{ fontSize: 22, fontWeight: 700, color: "#f8fafc", marginTop: 4 }}>
-                  {state.history.filter((i) => !i.simulated).length}
-                </div>
+            <div className="yt-published-stats-grid">
+              <div className="card yt-mini-stat-card">
+                <span className="muted">Total Published</span>
+                <strong>{state.history.filter((i) => !i.simulated).length}</strong>
               </div>
-              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
-                <span className="muted" style={{ fontSize: 12 }}>Shorts (9:16)</span>
-                <div style={{ fontSize: 22, fontWeight: 700, color: "#10b981", marginTop: 4 }}>
-                  {state.history.filter((i) => !i.simulated && i.format === "short").length}
-                </div>
+              <div className="card yt-mini-stat-card">
+                <span className="muted">Shorts (9:16)</span>
+                <strong style={{ color: "#10b981" }}>{state.history.filter((i) => !i.simulated && i.format === "short").length}</strong>
               </div>
-              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
-                <span className="muted" style={{ fontSize: 12 }}>Long-form (16:9)</span>
-                <div style={{ fontSize: 22, fontWeight: 700, color: "#38bdf8", marginTop: 4 }}>
-                  {state.history.filter((i) => !i.simulated && i.format === "long-form").length}
-                </div>
+              <div className="card yt-mini-stat-card">
+                <span className="muted">Long-form (16:9)</span>
+                <strong style={{ color: "#38bdf8" }}>{state.history.filter((i) => !i.simulated && i.format === "long-form").length}</strong>
               </div>
-              <div className="card" style={{ padding: "12px 16px", background: "rgba(14, 18, 38, 0.7)" }}>
-                <span className="muted" style={{ fontSize: 12 }}>Active Channels</span>
-                <div style={{ fontSize: 22, fontWeight: 700, color: "#a78bfa", marginTop: 4 }}>
-                  {new Set(state.history.filter((i) => !i.simulated).map((i) => i.channelKey)).size}
-                </div>
+              <div className="card yt-mini-stat-card">
+                <span className="muted">Active Channels</span>
+                <strong style={{ color: "#a78bfa" }}>{new Set(state.history.filter((i) => !i.simulated).map((i) => i.channelKey)).size}</strong>
               </div>
             </div>
 
             {/* Filter and Search Toolbar */}
-            <div className="yt-studio-toolbar card" style={{ padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <div className="row" style={{ gap: 10, flexWrap: "wrap", flex: 1 }}>
-                <div className="yt-studio-search-wrap" style={{ flex: 1, minWidth: 200, maxWidth: 360 }}>
-                  <Search size={15} style={{ color: "#64748b" }} />
+            <div className="yt-studio-toolbar">
+              <div className="yt-published-filter-row">
+                <div className="yt-studio-search-wrap">
+                  <Search size={14} style={{ color: "#64748b", flexShrink: 0 }} />
                   <input
                     type="search"
-                    placeholder="Search by title, channel or ID..."
+                    placeholder="Search title, channel, ID..."
                     value={publishedSearch}
                     onChange={(e) => setPublishedSearch(e.target.value)}
                   />
                   {publishedSearch ? (
-                    <button type="button" className="icon-btn" onClick={() => setPublishedSearch("")} style={{ padding: 0, width: 20, height: 20 }}>
+                    <button type="button" className="icon-btn xs" onClick={() => setPublishedSearch("")} aria-label="Clear search">
                       <X size={13} />
                     </button>
                   ) : null}
@@ -3462,7 +3527,7 @@ export const App: React.FC = () => {
                 <select
                   value={publishedChannelFilter}
                   onChange={(e) => setPublishedChannelFilter(e.target.value)}
-                  style={{ background: "#0e1226", color: "#f8fafc", border: "1px solid rgba(167, 139, 250, 0.2)", borderRadius: 8, padding: "6px 12px", fontSize: 13 }}
+                  className="yt-toolbar-select"
                 >
                   <option value="all">All Channels ({state.history.filter((i) => !i.simulated).length})</option>
                   {state.channels.map((ch) => (
@@ -3474,13 +3539,13 @@ export const App: React.FC = () => {
                 <select
                   value={publishedSortOrder}
                   onChange={(e) => setPublishedSortOrder(e.target.value as "desc" | "asc")}
-                  style={{ background: "#0e1226", color: "#f8fafc", border: "1px solid rgba(167, 139, 250, 0.2)", borderRadius: 8, padding: "6px 12px", fontSize: 13 }}
+                  className="yt-toolbar-select"
                 >
                   <option value="desc">Newest First</option>
                   <option value="asc">Oldest First</option>
                 </select>
               </div>
-              <div style={{ fontSize: 12, color: "#94a3b8" }}>
+              <div style={{ fontSize: 12, color: "#94a3b8", flexShrink: 0 }}>
                 Showing <strong>{state.history.filter((item) => !item.simulated).filter((item) => {
                   if (publishedChannelFilter !== "all" && item.channelKey !== publishedChannelFilter) return false;
                   if (!publishedSearch.trim()) return true;
@@ -3529,15 +3594,15 @@ export const App: React.FC = () => {
               }
 
               return (
-                <div className="yt-published-table-wrap card" style={{ padding: 0, overflowX: "auto" }}>
-                  <table className="yt-studio-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+                <div className="yt-studio-table-wrap">
+                  <table className="yt-studio-table">
                     <thead>
                       <tr>
-                        <th style={{ width: "42%", textAlign: "left", padding: "12px 16px" }}>Video</th>
-                        <th style={{ width: "20%", textAlign: "left", padding: "12px 14px" }}>Channel</th>
-                        <th style={{ width: "12%", textAlign: "left", padding: "12px 14px" }}>Visibility</th>
-                        <th style={{ width: "14%", textAlign: "left", padding: "12px 14px" }}>Published Date</th>
-                        <th style={{ width: "12%", textAlign: "right", padding: "12px 16px" }}>Actions</th>
+                        <th style={{ width: "44%" }}>Video</th>
+                        <th style={{ width: "20%" }}>Channel</th>
+                        <th style={{ width: "12%" }}>Visibility</th>
+                        <th style={{ width: "12%" }}>Published</th>
+                        <th style={{ width: "12%", textAlign: "right" }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3551,23 +3616,12 @@ export const App: React.FC = () => {
                         const ytLink = item.youtubeUrl || `https://www.youtube.com/watch?v=${item.youtubeVideoId}`;
 
                         return (
-                          <tr key={item._id} className="yt-published-row">
+                          <tr key={item._id} className="yt-studio-row yt-published-row">
                             {/* Video Info & Thumbnail */}
-                            <td style={{ padding: "12px 16px" }}>
-                              <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+                            <td className="yt-studio-video-td">
+                              <div className="yt-studio-cell-video">
                                 <div
                                   className="yt-studio-thumb-box"
-                                  style={{
-                                    width: isShort ? 72 : 110,
-                                    height: isShort ? 96 : 64,
-                                    borderRadius: 8,
-                                    overflow: "hidden",
-                                    position: "relative",
-                                    flexShrink: 0,
-                                    cursor: "pointer",
-                                    background: "#080a18",
-                                    boxShadow: "0 2px 8px rgba(0,0,0,0.4)"
-                                  }}
                                   onClick={() => openVideoPreview({
                                     url: ytLink,
                                     title: item.title,
@@ -3579,7 +3633,7 @@ export const App: React.FC = () => {
                                   <img
                                     src={thumbUrl}
                                     alt={item.title}
-                                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                    className="yt-studio-thumb-img"
                                     onError={(e) => {
                                       (e.target as HTMLImageElement).src = `https://i.ytimg.com/vi/${item.youtubeVideoId}/hqdefault.jpg`;
                                     }}
@@ -3587,28 +3641,13 @@ export const App: React.FC = () => {
                                   <div className="yt-studio-thumb-overlay">
                                     <Play size={18} fill="white" />
                                   </div>
-                                  {isShort ? (
-                                    <span className="yt-studio-duration" style={{ background: "#ef4444", color: "#fff", fontWeight: 700 }}>
-                                      Shorts
-                                    </span>
-                                  ) : (
-                                    <span className="yt-studio-duration">YouTube</span>
-                                  )}
+                                  <span className="yt-studio-duration" style={isShort ? { background: "#ef4444", color: "#fff" } : undefined}>
+                                    {isShort ? "Shorts" : "YouTube"}
+                                  </span>
                                 </div>
-                                <div style={{ display: "grid", gap: 4, minWidth: 0, flex: 1 }}>
-                                  <div
-                                    style={{
-                                      fontSize: 14,
-                                      fontWeight: 600,
-                                      color: "#f8fafc",
-                                      cursor: "pointer",
-                                      overflow: "hidden",
-                                      textOverflow: "ellipsis",
-                                      display: "-webkit-box",
-                                      WebkitLineClamp: 2,
-                                      WebkitBoxOrient: "vertical",
-                                      lineHeight: 1.35
-                                    }}
+                                <div className="yt-studio-video-info">
+                                  <span
+                                    className="yt-studio-video-title"
                                     onClick={() => openVideoPreview({
                                       url: ytLink,
                                       title: item.title,
@@ -3618,20 +3657,20 @@ export const App: React.FC = () => {
                                     title={item.title}
                                   >
                                     {item.title}
-                                  </div>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: "#94a3b8" }}>
-                                    <span style={{ fontFamily: "monospace", background: "rgba(255,255,255,0.06)", padding: "1px 5px", borderRadius: 4 }}>
+                                  </span>
+                                  <div className="yt-studio-video-meta-row">
+                                    <span className="yt-video-id-chip">
                                       ID: {item.youtubeVideoId}
                                     </span>
                                     <a
                                       href={ytLink}
                                       target="_blank"
                                       rel="noreferrer"
-                                      style={{ color: "#38bdf8", display: "inline-flex", alignItems: "center", gap: 3, textDecoration: "none" }}
+                                      className="yt-watch-link"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       <span>Watch on YouTube</span>
-                                      <ExternalLink size={11} />
+                                      <ExternalLink size={10} />
                                     </a>
                                   </div>
                                 </div>
@@ -3639,71 +3678,52 @@ export const App: React.FC = () => {
                             </td>
 
                             {/* Channel Column */}
-                            <td style={{ padding: "12px 14px" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <td className="yt-studio-channel-cell">
+                              <div className="channel-badge yt-channel-badge-compact">
                                 {ch?.profilePicture ? (
                                   <img
                                     src={ch.profilePicture}
                                     alt={ch.channelTitle}
-                                    style={{
-                                      width: 28,
-                                      height: 28,
-                                      borderRadius: "50%",
-                                      objectFit: "cover",
-                                      border: `1.5px solid ${ch.brandingColor || "#8247FF"}`,
-                                      flexShrink: 0
-                                    }}
+                                    className="yt-channel-avatar-sm"
+                                    style={{ borderColor: ch.brandingColor || "#8247FF" }}
                                   />
                                 ) : (
                                   <span
-                                    className="channel-avatar"
-                                    style={{
-                                      width: 28,
-                                      height: 28,
-                                      fontSize: 12,
-                                      background: ch?.brandingColor || "#8247FF",
-                                      flexShrink: 0
-                                    }}
+                                    className="channel-avatar yt-channel-avatar-sm"
+                                    style={{ background: ch?.brandingColor || "#8247FF" }}
                                   >
                                     {(item.channelTitle || "Y").charAt(0).toUpperCase()}
                                   </span>
                                 )}
-                                <div style={{ minWidth: 0 }}>
-                                  <strong style={{ fontSize: 13, color: ch?.brandingColor || "#f8fafc", display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                    {item.channelTitle}
-                                  </strong>
-                                  {ch?.customUrl ? (
-                                    <span style={{ fontSize: 11, color: "#94a3b8" }}>
-                                      {ch.customUrl}
-                                    </span>
-                                  ) : null}
-                                </div>
+                                <strong className="yt-channel-name-truncate" style={{ color: ch?.brandingColor || "#f8fafc" }}>
+                                  {item.channelTitle}
+                                </strong>
                               </div>
                             </td>
 
                             {/* Visibility Column */}
-                            <td style={{ padding: "12px 14px" }}>
-                              <span className={item.privacyStatus === "public" ? "pill green" : item.privacyStatus === "unlisted" ? "pill cyan" : "pill slate"}>
+                            <td className="yt-studio-visibility-cell">
+                              <span className={item.privacyStatus === "public" ? "pill green yt-studio-visibility-badge" : item.privacyStatus === "unlisted" ? "pill cyan yt-studio-visibility-badge" : "pill slate yt-studio-visibility-badge"}>
                                 <span className="status-dot rendered" />
                                 <span style={{ textTransform: "capitalize" }}>{item.privacyStatus || "Public"}</span>
                               </span>
                             </td>
 
                             {/* Published Date */}
-                            <td style={{ padding: "12px 14px", fontSize: 12, color: "#94a3b8" }}>
+                            <td className="yt-studio-date-cell">
                               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                <Clock size={12} style={{ color: "#64748b" }} />
+                                <Clock size={12} style={{ color: "#64748b", flexShrink: 0 }} />
                                 <span>{formatPublishDate(item.publishedAt || item.publishAt)}</span>
                               </div>
                             </td>
 
                             {/* Actions Column */}
-                            <td style={{ padding: "12px 16px", textAlign: "right" }}>
-                              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
+                            <td className="yt-studio-actions-cell" style={{ textAlign: "right" }}>
+                              <div className="yt-studio-actions-row">
                                 <button
                                   type="button"
                                   className="btn primary sm"
-                                  style={{ padding: "5px 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}
+                                  style={{ padding: "5px 10px", fontSize: 12 }}
                                   onClick={() => openVideoPreview({
                                     url: ytLink,
                                     title: item.title,
@@ -3720,15 +3740,15 @@ export const App: React.FC = () => {
                                   target="_blank"
                                   rel="noreferrer"
                                   className="icon-btn"
-                                  style={{ width: 30, height: 30, color: "#ef4444", textDecoration: "none", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                  style={{ color: "#ef4444" }}
                                   title="Open on YouTube"
                                 >
-                                  <ExternalLink size={15} />
+                                  <ExternalLink size={14} />
                                 </a>
                                 <button
                                   type="button"
                                   className="icon-btn"
-                                  style={{ width: 30, height: 30, color: "#94a3b8" }}
+                                  style={{ color: "#94a3b8" }}
                                   onClick={() => void copyToClipboard(ytLink, "YouTube Video Link")}
                                   title="Copy YouTube Link"
                                 >
@@ -3741,7 +3761,7 @@ export const App: React.FC = () => {
                                     rel="noreferrer"
                                     download
                                     className="icon-btn"
-                                    style={{ width: 30, height: 30, color: "#a78bfa", textDecoration: "none", display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                                    style={{ color: "#a78bfa" }}
                                     title="Download Original MP4"
                                   >
                                     <Download size={14} />
@@ -4207,6 +4227,53 @@ export const App: React.FC = () => {
         })() : null}
 
       </main>
+      </div>
+
+      {/* Native Mobile App-Style YouTube Studio Bottom Navigation Bar */}
+      <nav className="yt-mobile-bottom-nav" aria-label="Mobile Studio Navigation">
+        <button
+          type="button"
+          className={tab === "overview" ? "active" : ""}
+          onClick={() => handleSelectTab("overview")}
+        >
+          <LayoutDashboard size={18} />
+          <span>Dashboard</span>
+        </button>
+        <button
+          type="button"
+          className={tab === "library" ? "active" : ""}
+          onClick={() => handleSelectTab("library")}
+        >
+          <Film size={18} />
+          <span>Content</span>
+        </button>
+        <button
+          type="button"
+          className={`yt-mobile-create-tab${tab === "auto-publisher" ? " active" : ""}`}
+          onClick={() => handleSelectTab("auto-publisher")}
+        >
+          <span className="yt-mobile-create-pill">
+            <Plus size={18} />
+          </span>
+          <span>Upload</span>
+        </button>
+        <button
+          type="button"
+          className={tab === "history" ? "active" : ""}
+          onClick={() => handleSelectTab("history")}
+        >
+          <History size={18} />
+          <span>Published</span>
+        </button>
+        <button
+          type="button"
+          className={tab === "channels" ? "active" : ""}
+          onClick={() => handleSelectTab("channels")}
+        >
+          <Tv size={18} />
+          <span>Channels</span>
+        </button>
+      </nav>
     </div>
   );
 };
