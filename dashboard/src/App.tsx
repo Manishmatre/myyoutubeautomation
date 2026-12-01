@@ -538,6 +538,29 @@ export const App: React.FC = () => {
     setPublishedPage(1);
   }, [publishedChannelFilter, publishedSearch, publishedSortOrder, publishedPageSize]);
 
+  useEffect(() => {
+    const handleGlobalPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (!target.closest(".yt-create-wrap")) setCreateMenuOpen(false);
+      if (!target.closest(".yt-profile-wrap")) setProfileMenuOpen(false);
+      if (!target.closest(".action-icon-group")) setOpenMenuProjectId(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCreateMenuOpen(false);
+        setProfileMenuOpen(false);
+        setOpenMenuProjectId(null);
+      }
+    };
+    document.addEventListener("mousedown", handleGlobalPointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleGlobalPointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, "", nextPath);
@@ -1381,7 +1404,12 @@ export const App: React.FC = () => {
   if (!state) return <StudioLoader label="Loading your YouTube workspace..." />;
 
   const userInitial = (state.user.name || state.user.email || "C").charAt(0).toUpperCase();
-  const connectedChannelCount = state.channels.filter((channel) => channel.connected && channel.hasToken).length;
+  const connectedChannels = state.channels.filter((channel) => channel.connected && channel.hasToken);
+  const connectedChannelCount = connectedChannels.length;
+  const effectiveUploadChannel =
+    autoUploadChannel && connectedChannels.some((c) => c.channelKey === autoUploadChannel)
+      ? autoUploadChannel
+      : connectedChannels[0]?.channelKey ?? "";
   const libraryProjects = state.projects.filter((project) => project.compositionId === "UploadedVideo");
   const channelLibraryProjects = libraryChannelFilter === "all"
     ? libraryProjects
@@ -1524,12 +1552,6 @@ export const App: React.FC = () => {
       setSyncingPreUploads(false);
     }
   };
-
-  const activeStudioChannel =
-    state.channels.find((c) => c.channelKey === channelKey && c.connected) ??
-    state.channels.find((c) => c.connected) ??
-    state.channels[0] ??
-    null;
 
   return (
     <div className="yt-shell">
@@ -1710,34 +1732,6 @@ export const App: React.FC = () => {
             >
               <X size={16} />
             </button>
-          </div>
-
-          {/* YouTube Studio Channel Profile Block */}
-          <div className="yt-sidebar-channel-card">
-            {activeStudioChannel?.profilePicture ? (
-              <img
-                src={activeStudioChannel.profilePicture}
-                alt={activeStudioChannel.channelTitle}
-                className="yt-sidebar-channel-avatar"
-                style={{ borderColor: activeStudioChannel.brandingColor || "var(--primary)" }}
-              />
-            ) : (
-              <span
-                className="yt-sidebar-channel-avatar yt-sidebar-channel-initial"
-                style={{ background: activeStudioChannel?.brandingColor || "var(--vms-grad-brand)" }}
-              >
-                {(activeStudioChannel?.channelTitle || userInitial).charAt(0).toUpperCase()}
-              </span>
-            )}
-            <div className="yt-sidebar-channel-meta">
-              <span className="yt-sidebar-channel-kicker">Your channel</span>
-              <strong title={activeStudioChannel?.channelTitle || state.user.name}>
-                {activeStudioChannel?.channelTitle || state.user.name}
-              </strong>
-              {activeStudioChannel?.customUrl ? (
-                <small>{activeStudioChannel.customUrl}</small>
-              ) : null}
-            </div>
           </div>
 
           <nav className="nav" aria-label="Studio workspace navigation">
@@ -1961,6 +1955,7 @@ export const App: React.FC = () => {
                         ) : null}
 
                         <form
+                          key={`${ch.channelKey}-${ch.channelTitle}-${ch.niche}-${ch.defaultFormat}`}
                           className="channel-manage-form"
                           onSubmit={(e) => {
                             e.preventDefault();
@@ -1991,7 +1986,18 @@ export const App: React.FC = () => {
                           <div className="channel-manage-grid">
                             <div className="channel-manage-field">
                               <label className="muted">Niche / Category</label>
-                              <select name="niche" defaultValue={ch.niche}>
+                              <select name="niche" defaultValue={ch.niche || "Business stories"}>
+                                {![
+                                  "Business stories",
+                                  "Billionaires & money",
+                                  "AI & technology",
+                                  "Motivational stories",
+                                  "Entertainment",
+                                  "Finance & Crypto",
+                                  "Science & Facts",
+                                ].includes(ch.niche) && ch.niche ? (
+                                  <option value={ch.niche}>{ch.niche}</option>
+                                ) : null}
                                 <option value="Business stories">Business stories</option>
                                 <option value="Billionaires & money">Billionaires &amp; money</option>
                                 <option value="AI & technology">AI &amp; technology</option>
@@ -3084,10 +3090,11 @@ export const App: React.FC = () => {
                     <label className="muted" htmlFor="insta-channel">Target YouTube Channel</label>
                     <select
                       id="insta-channel"
-                      value={autoUploadChannel}
+                      value={effectiveUploadChannel}
                       onChange={(event) => setAutoUploadChannel(event.target.value)}
                     >
-                      {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => (
+                      {!connectedChannels.length ? <option value="">No connected YouTube channels</option> : null}
+                      {connectedChannels.map((channel) => (
                         <option key={channel._id} value={channel.channelKey}>
                           {channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}
                         </option>
@@ -3282,8 +3289,9 @@ export const App: React.FC = () => {
               <div className="grid auto-schedule-options">
                 <div>
                   <label className="muted" htmlFor="auto-upload-channel">Select YouTube Channel</label>
-                  <select id="auto-upload-channel" value={autoUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
-                    {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}</option>)}
+                  <select id="auto-upload-channel" value={effectiveUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
+                    {!connectedChannels.length ? <option value="">No connected YouTube channels</option> : null}
+                    {connectedChannels.map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}</option>)}
                   </select>
                   {!state.channels.some((channel) => channel.connected && channel.hasToken) ? (
                     <span className="channel-scope-notice" style={{ marginTop: 4 }}>
