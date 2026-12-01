@@ -7,7 +7,7 @@ type CalendarEvent = {
   title: string;
   channelTitle: string;
   date: string;
-  status: "Scheduled" | "Published" | "Needs attention";
+  status: "Synced on YouTube" | "Queued to Upload" | "Published" | "Needs attention";
   url?: string | null;
 };
 
@@ -28,7 +28,7 @@ export const PublishingCalendar: React.FC<{
       title: job.metadata.title,
       channelTitle: channels.find((channel) => channel.channelKey === job.channelKey)?.channelTitle ?? "YouTube channel",
       date: job.publishAt,
-      status: job.status === "failed" ? "Needs attention" : "Scheduled",
+      status: job.status === "failed" ? "Needs attention" : job.youtubeVideoId ? "Synced on YouTube" : "Queued to Upload",
       url: job.youtubeUrl,
     }));
     const published: CalendarEvent[] = history.filter((item) => !item.simulated).map((item) => ({
@@ -80,7 +80,7 @@ export const PublishingCalendar: React.FC<{
       {selectedEvents.length ? selectedEvents.map((event) => <article className="calendar-event-row" key={event.id}>
         <div className="calendar-event-time">{new Date(event.date).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })}</div>
         <div className="calendar-event-copy"><strong>{event.title}</strong><span className="muted">{event.channelTitle}</span></div>
-        <span className={`pill ${event.status === "Published" ? "green" : event.status === "Needs attention" ? "slate" : "purple"}`}>{event.status}</span>
+        <span className={`pill ${event.status === "Published" || event.status === "Synced on YouTube" ? "green" : event.status === "Needs attention" ? "slate" : "purple"}`}>{event.status}</span>
         {event.url ? <a className="icon-btn" href={event.url} target="_blank" rel="noreferrer" aria-label="Open YouTube video"><ExternalLink size={15} /></a> : null}
       </article>) : <p className="muted">No videos scheduled or published on this day.</p>}
     </div>

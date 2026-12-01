@@ -7,9 +7,15 @@ import { runMetaPublishingJob } from "./metaService";
 
 const activeChannelWorkers = new Set<string>();
 const activeMetaJobs = new Set<string>();
+const channelQuotaCooldownUntil = new Map<string, number>();
+const jobRetryAfter = new Map<string, number>();
 
 function workerLockKey(workspaceId: string, channelKey: string): string {
   return `${workspaceId}:${channelKey}`;
+}
+
+function isTransientNetworkError(message: string): boolean {
+  return /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|socket hang up|network|fetch failed|client network socket disconnected/i.test(message);
 }
 
 export function getLastScheduledTimestampMs(workspaceId: string, channelKey: string): number {
@@ -196,6 +202,8 @@ export async function processPublishingJob(
     );
 
     const nowIso = new Date().toISOString();
+    channelQuotaCooldownUntil.delete(lockKey);
+    jobRetryAfter.delete(jobId);
     const isScheduledForFuture = new Date(job.publishAt).getTime() > Date.now() + 60_000;
     const isPublishedNow = !isScheduledForFuture && result.privacyStatus === job.metadata.privacyStatus;
     const needsVisibilityAction = !isScheduledForFuture && !isPublishedNow;
@@ -261,20 +269,30 @@ export async function processPublishingJob(
       message.includes("quotaExceeded") ||
       message.includes("exceeded the number of videos") ||
       message.includes("exceeded upload limit");
+    const isNetworkError = isTransientNetworkError(message);
     const isInvalidGrant = /invalid_grant/i.test(message);
     const friendlyError = isQuotaError
-      ? "YouTube daily upload limit reached (uploadLimitExceeded). Studio will safely hold this video and auto-resume uploading when YouTube quota resets."
-      : isInvalidGrant
-        ? "YouTube authorization expired or revoked by Google (invalid_grant). Please reconnect your YouTube channel in Channels settings to re-authorize."
-        : message;
+      ? "YouTube daily upload limit reached (uploadLimitExceeded). Remaining videos will stay scheduled and auto-resume pre-uploading when YouTube quota resets."
+      : isNetworkError
+        ? "Internet disconnected or unstable during upload. Will automatically resume pre-uploading to YouTube once reconnected."
+        : isInvalidGrant
+          ? "YouTube authorization expired or revoked by Google (invalid_grant). Please reconnect your YouTube channel in Channels settings to re-authorize."
+          : message;
+
+    if (isQuotaError) {
+      channelQuotaCooldownUntil.set(lockKey, Date.now() + 4 * 60 * 60_000);
+    } else if (isNetworkError) {
+      jobRetryAfter.set(jobId, Date.now() + 60_000);
+    }
 
     updateDb((draft) => {
       const idx = draft.publishing_jobs.findIndex((j) => j._id === jobId);
       if (idx >= 0) {
         draft.publishing_jobs[idx] = {
           ...draft.publishing_jobs[idx],
-          // If YouTube daily limit was reached, keep scheduled so it automatically resumes
-          status: isQuotaError ? "scheduled" : "failed",
+          // Keep scheduled on quota limit or transient internet disconnection so it auto-resumes
+          status: isQuotaError || isNetworkError ? "scheduled" : "failed",
+          uploadProgressPct: isQuotaError || isNetworkError ? 0 : draft.publishing_jobs[idx].uploadProgressPct,
           retryCount: draft.publishing_jobs[idx].retryCount + 1,
           lastError: friendlyError,
           updatedAt: new Date().toISOString(),
@@ -299,6 +317,71 @@ export async function processPublishingJob(
     throw err;
   } finally {
     activeChannelWorkers.delete(lockKey);
+    // Immediately chain the next queued video for this channel if no cooldown is active
+    const cooldownUntil = channelQuotaCooldownUntil.get(lockKey) ?? 0;
+    if (Date.now() >= cooldownUntil) {
+      setTimeout(() => {
+        void drainChannelPreUploadQueue(job.workspaceId, job.channelKey);
+      }, 1500);
+    }
+  }
+}
+
+export function triggerChannelPreUpload(
+  workspaceId: string,
+  channelKey?: string,
+  forceResetCooldown = false,
+): { readonly queuedCount: number } {
+  const db = readDb();
+  const pendingJobs = db.publishing_jobs.filter(
+    (j) =>
+      j.workspaceId === workspaceId &&
+      (!channelKey || j.channelKey === channelKey) &&
+      (j.status === "scheduled" || j.status === "ready") &&
+      !j.youtubeVideoId,
+  );
+  const channelKeys = [...new Set(pendingJobs.map((j) => j.channelKey))];
+  for (const chKey of channelKeys) {
+    const lockKey = workerLockKey(workspaceId, chKey);
+    if (forceResetCooldown) {
+      channelQuotaCooldownUntil.delete(lockKey);
+      for (const j of pendingJobs) {
+        if (j.channelKey === chKey) jobRetryAfter.delete(j._id);
+      }
+    }
+    void drainChannelPreUploadQueue(workspaceId, chKey);
+  }
+  return { queuedCount: pendingJobs.length };
+}
+
+async function drainChannelPreUploadQueue(workspaceId: string, channelKey: string): Promise<void> {
+  const lockKey = workerLockKey(workspaceId, channelKey);
+  if (activeChannelWorkers.has(lockKey)) return;
+  const now = Date.now();
+  const cooldownUntil = channelQuotaCooldownUntil.get(lockKey) ?? 0;
+  if (now < cooldownUntil) return;
+
+  const db = readDb();
+  const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
+  const hasToken = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === channelKey);
+  if (!channel?.connected || !hasToken) return;
+
+  const nextJob = db.publishing_jobs
+    .filter(
+      (j) =>
+        j.workspaceId === workspaceId &&
+        j.channelKey === channelKey &&
+        (j.status === "scheduled" || j.status === "ready") &&
+        !j.youtubeVideoId &&
+        (jobRetryAfter.get(j._id) ?? 0) <= now,
+    )
+    .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt))[0];
+
+  if (!nextJob) return;
+  try {
+    await processPublishingJob(nextJob._id, workspaceId);
+  } catch {
+    /* handled safely inside processPublishingJob */
   }
 }
 
@@ -411,32 +494,29 @@ export function startAutomationScheduler(): void {
         .map((w) => w._id),
     );
 
-    // Just-In-Time (JIT) Upload Buffer: Upload to YouTube 1 hour before scheduled release time.
-    // Future videos wait in Studio queue so YouTube's daily upload limit (uploadLimitExceeded) is NEVER hit!
-    const JIT_UPLOAD_WINDOW_MS = 60 * 60 * 1000;
-    // Daily channel upload safety limit (max 8 uploads per 24 hours per channel)
-    const MAX_DAILY_UPLOADS_PER_CHANNEL = 8;
-    const oneDayAgo = now - 24 * 60 * 60 * 1000;
-
-    const recentUploadCountByChannel = new Map<string, number>();
-    for (const j of db.publishing_jobs) {
-      if (j.youtubeVideoId && Date.parse(j.updatedAt) >= oneDayAgo) {
-        const key = workerLockKey(j.workspaceId, j.channelKey);
-        recentUploadCountByChannel.set(key, (recentUploadCountByChannel.get(key) || 0) + 1);
-      }
-    }
-
-    const dueJobs = db.publishing_jobs.filter(
-      (j) =>
-        enabledWorkspaces.has(j.workspaceId) &&
-        activeSubscriptions.has(j.workspaceId) &&
-        (j.status === "scheduled" || j.status === "ready") &&
-        !j.youtubeVideoId &&
-        // Just-in-time: only pick up jobs scheduled within the next 60 minutes (or due now)
-        Number.isFinite(Date.parse(j.publishAt)) && Date.parse(j.publishAt) <= now + JIT_UPLOAD_WINDOW_MS &&
-        !activeChannelWorkers.has(workerLockKey(j.workspaceId, j.channelKey)) &&
-        ((recentUploadCountByChannel.get(workerLockKey(j.workspaceId, j.channelKey)) || 0) < MAX_DAILY_UPLOADS_PER_CHANNEL),
+    // Cloud-First Pre-Upload: immediately upload scheduled videos to YouTube as "private" + native YouTube publishAt
+    // so YouTube's own cloud servers publish them on time even if this machine goes offline / disconnects from internet!
+    const connectedChannelKeys = new Set(
+      db.youtube_channels
+        .filter((c) => c.connected && db.youtube_tokens.some((t) => t.workspaceId === c.workspaceId && t.channelKey === c.channelKey))
+        .map((c) => workerLockKey(c.workspaceId, c.channelKey)),
     );
+
+    const dueJobs = db.publishing_jobs
+      .filter((j) => {
+        const lockKey = workerLockKey(j.workspaceId, j.channelKey);
+        return (
+          enabledWorkspaces.has(j.workspaceId) &&
+          activeSubscriptions.has(j.workspaceId) &&
+          connectedChannelKeys.has(lockKey) &&
+          (j.status === "scheduled" || j.status === "ready") &&
+          !j.youtubeVideoId &&
+          !activeChannelWorkers.has(lockKey) &&
+          (channelQuotaCooldownUntil.get(lockKey) ?? 0) <= now &&
+          (jobRetryAfter.get(j._id) ?? 0) <= now
+        );
+      })
+      .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt));
     const dueScheduledUploads = db.publishing_jobs.filter((job) =>
       job.status === "scheduled" &&
       Boolean(job.youtubeVideoId) &&
@@ -470,5 +550,5 @@ export function startAutomationScheduler(): void {
         console.error(`[Scheduler] Job ${job._id} failed:`, err);
       });
     }
-  }, 30_000);
+  }, 10_000);
 }

@@ -38,6 +38,7 @@ import {
   processPublishingJob,
   resolveBatchFirstPublishAt,
   startAutomationScheduler,
+  triggerChannelPreUpload,
 } from "./services/queueService";
 import {
   getRenderProgress,
@@ -2326,12 +2327,12 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           };
         });
 
-        const createdJobs = createdVideos.map((video, index) => {
+        createdVideos.forEach((video, index) => {
           const publishAt = getPublishAtForIndex(index).toISOString();
-          return enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
+          enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
         });
 
-        // Respond immediately to browser; process AI metadata, fallback thumbnails & JIT uploads asynchronously
+        // Respond immediately to browser; process AI metadata, optional thumbnails & immediate YouTube Cloud pre-upload asynchronously
         res.status(201).json({
           projects: createdProjects,
           videos: createdVideos,
@@ -2353,17 +2354,9 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
               }
             }
           }
-          const now = Date.now();
-          for (const job of createdJobs) {
-            const jobTime = Date.parse(job.publishAt);
-            if (Number.isFinite(jobTime) && jobTime <= now + 60 * 60_000) {
-              try {
-                await processPublishingJob(job._id, workspaceId);
-              } catch (error) {
-                console.warn(`[AutoPublisher] YouTube upload error for ${job._id}:`, error instanceof Error ? error.message : error);
-              }
-            }
-          }
+          // Start uploading all scheduled videos to YouTube Cloud right away (private + native publishAt)
+          // so YouTube publishes them on schedule even if the computer loses internet!
+          triggerChannelPreUpload(workspaceId, channelKey, true);
         })();
       } catch (error) {
         discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
@@ -2675,6 +2668,19 @@ app.post("/api/publish/run/:jobId", requireAuth, async (req: AuthenticatedReques
       code: isInvalidGrant ? "YOUTUBE_REAUTH_REQUIRED" : "PUBLISH_FAILED",
     });
   }
+});
+
+app.post("/api/publish/sync-all", requireAuth, (req: AuthenticatedRequest, res) => {
+  const channelKey = typeof req.body?.channelKey === "string" && req.body.channelKey ? req.body.channelKey : undefined;
+  const result = triggerChannelPreUpload(req.workspaceId!, channelKey, true);
+  res.json({
+    success: true,
+    queuedCount: result.queuedCount,
+    message:
+      result.queuedCount > 0
+        ? `Started pre-uploading ${result.queuedCount} scheduled video(s) to YouTube Cloud so they publish even when offline.`
+        : "All scheduled videos are already synced on YouTube Cloud.",
+  });
 });
 
 // ---------------- PLATFORM PORTAL & AUDIT TELEMETRY (SECURED FOR OWNER) ----------------

@@ -8,6 +8,7 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  Cloud,
   Copy,
   Download,
   Edit3,
@@ -366,6 +367,7 @@ export const App: React.FC = () => {
   const [generatingThumbnailProjectId, setGeneratingThumbnailProjectId] = useState<string | null>(null);
   const [autoGenerateThumbnail, setAutoGenerateThumbnail] = useState<boolean>(false);
   const [bulkGeneratingTitles, setBulkGeneratingTitles] = useState<boolean>(false);
+  const [syncingPreUploads, setSyncingPreUploads] = useState<boolean>(false);
 
   const extractYouTubeVideoId = useCallback((urlOrId: string | null | undefined): string | null => {
     if (!urlOrId) return null;
@@ -1488,6 +1490,30 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSyncAllPreUploads = async (targetChannelKey?: string) => {
+    setSyncingPreUploads(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch("/api/publish/sync-all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(targetChannelKey ? { channelKey: targetChannelKey } : {}),
+      });
+      const body = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      if (!res.ok) {
+        setErrorBanner(body.error || "Unable to start YouTube cloud sync.");
+        return;
+      }
+      setSocialNotice(body.message || "Pre-uploading all scheduled videos to YouTube Cloud...");
+      await refresh();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to sync videos to YouTube Cloud.");
+    } finally {
+      setSyncingPreUploads(false);
+    }
+  };
+
   const activeStudioChannel =
     state.channels.find((c) => c.channelKey === channelKey && c.connected) ??
     state.channels.find((c) => c.connected) ??
@@ -2407,10 +2433,15 @@ export const App: React.FC = () => {
                             ) : isScheduled ? (
                               <div className="yt-status-stack">
                                 <span
-                                  className={`pill ${job?.youtubeVideoId ? "purple" : "cyan"} yt-studio-visibility-badge`}
-                                  title={job?.youtubeVideoId ? "Uploaded to YouTube & set to private/scheduled release" : "Stored in Studio waiting queue. Drips to YouTube 1 hour before release time."}
+                                  className={`pill ${job?.youtubeVideoId ? "green" : "cyan"} yt-studio-visibility-badge`}
+                                  title={
+                                    job?.youtubeVideoId
+                                      ? "Uploaded to YouTube Cloud with native publishAt — will publish on time even when this system is offline."
+                                      : "Queued for automatic pre-upload to YouTube Cloud so it publishes safely even when offline."
+                                  }
                                 >
-                                  <Lock size={12} /> {job?.youtubeVideoId ? "Scheduled" : "Queued (JIT)"}
+                                  {job?.youtubeVideoId ? <Cloud size={12} /> : <Upload size={12} />}
+                                  {job?.youtubeVideoId ? "Synced on YouTube" : "Pending Pre-Upload"}
                                 </span>
                                 <div className="yt-studio-schedule-time">
                                   <Clock size={11} />
@@ -3528,9 +3559,42 @@ export const App: React.FC = () => {
             )}
 
             <div className="card auto-calendar">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div><h3 style={{ margin: 0 }}>Publishing calendar</h3><span className="muted">Upcoming uploads · India Standard Time</span></div>
-                {uploadedBatchIds.length ? <span className="pill cyan">Latest batch · {uploadedBatchIds.length} videos</span> : null}
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Publishing calendar</h3>
+                  <span className="muted">Videos pre-upload to YouTube Cloud ahead of time so they publish even if your PC is offline · IST</span>
+                </div>
+                <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  {(() => {
+                    const activeScheduled = state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status));
+                    const syncedCount = activeScheduled.filter((j) => Boolean(j.youtubeVideoId)).length;
+                    const pendingCount = activeScheduled.length - syncedCount;
+                    if (!activeScheduled.length) return null;
+                    return (
+                      <>
+                        <span className={`pill ${pendingCount === 0 ? "green" : "cyan"}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                          <Cloud size={12} />
+                          {pendingCount === 0
+                            ? `${syncedCount} Synced on YouTube (Offline-Safe)`
+                            : `${syncedCount} Offline-Safe · ${pendingCount} Pending Pre-Upload`}
+                        </span>
+                        {pendingCount > 0 ? (
+                          <button
+                            type="button"
+                            className="btn secondary sm"
+                            disabled={syncingPreUploads}
+                            onClick={() => void handleSyncAllPreUploads()}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                          >
+                            <Upload size={13} />
+                            <span>{syncingPreUploads ? "Syncing..." : "Pre-Upload All to YouTube Now"}</span>
+                          </button>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                  {uploadedBatchIds.length ? <span className="pill purple">Latest batch · {uploadedBatchIds.length} videos</span> : null}
+                </div>
               </div>
                   {state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).length === 0 ? <span className="muted">Your scheduled videos will appear here.</span> : (
                 <div className="auto-calendar-list">
@@ -3549,7 +3613,23 @@ export const App: React.FC = () => {
                       <article className="auto-calendar-item" key={job._id}>
                         <div className="auto-calendar-video">
                           <video className="auto-calendar-player" src={video.mp4Url} controls preload="metadata" poster={video.thumbnailUrl ?? undefined} aria-label={`Play ${draft.title}`} />
-                          <div className="auto-calendar-video-copy"><strong>{draft.title}</strong><span className="muted">{getChannelDisplay(state.channels, job.channelKey).title} · {new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span><span className={job.status === "failed" ? "pill slate" : job.status === "published" ? "pill green" : "pill purple"}>{job.status === "uploading" ? `Uploading ${job.uploadProgressPct}%` : job.status}</span>{video.durationSec ? <span className="muted">{video.durationSec}s · {video.resolution} · {video.fileSizeMb} MB</span> : null}{job.lastError ? <span className="muted" role="status">{job.lastError}</span> : null}</div>
+                          <div className="auto-calendar-video-copy">
+                            <strong>{draft.title}</strong>
+                            <span className="muted">{getChannelDisplay(state.channels, job.channelKey).title} · {new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span>
+                            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                              <span className={job.status === "failed" ? "pill slate" : job.status === "published" ? "pill green" : job.youtubeVideoId ? "pill green" : "pill purple"}>
+                                {job.status === "uploading"
+                                  ? `Uploading ${job.uploadProgressPct}%`
+                                  : job.youtubeVideoId
+                                    ? "Synced on YouTube (Offline-Safe)"
+                                    : job.status === "scheduled"
+                                      ? "Queued for YouTube Pre-Upload"
+                                      : job.status}
+                              </span>
+                            </div>
+                            {video.durationSec ? <span className="muted">{video.durationSec}s · {video.resolution} · {video.fileSizeMb} MB</span> : null}
+                            {job.lastError ? <span className="muted" role="status">{job.lastError}</span> : null}
+                          </div>
                         </div>
                         <details className="auto-card-details"><summary>Edit details, thumbnail &amp; schedule</summary><div className="auto-calendar-fields">
                           <label className="muted" htmlFor={`auto-thumbnail-${project._id}`}>Custom thumbnail · JPG, max 5 MB</label>

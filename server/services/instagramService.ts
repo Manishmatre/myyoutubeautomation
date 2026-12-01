@@ -6,7 +6,7 @@ import https from "node:https";
 import { spawn } from "node:child_process";
 import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
-import { enqueuePublishingJob, processPublishingJob, resolveBatchFirstPublishAt } from "./queueService";
+import { enqueuePublishingJob, resolveBatchFirstPublishAt, triggerChannelPreUpload } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
 import { normalizeVideoFile } from "./videoNormalization";
 
@@ -1067,12 +1067,10 @@ async function runImportWorker(
           void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
         }
 
-        // Trigger immediate JIT upload only if scheduled within the next 60 minutes
-        if (Date.parse(enqueued.publishAt) <= Date.now() + 60 * 60_000) {
-          void processPublishingJob(enqueued._id, workspaceId).catch((err) => {
-            console.warn(`[Instagram] JIT upload notice for job ${enqueued._id}:`, err instanceof Error ? err.message : err);
-          });
-        }
+        // Immediately start pre-uploading scheduled videos to YouTube Cloud (private + native publishAt)
+        // so YouTube publishes them on time even if this machine goes offline / disconnects from internet.
+        void enqueued;
+        triggerChannelPreUpload(workspaceId, channelKey);
 
         if (jobState) {
           jobState.importedCount++;
