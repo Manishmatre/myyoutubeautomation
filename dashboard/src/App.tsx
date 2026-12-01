@@ -5,8 +5,9 @@ import {
   ArrowUp,
   Calendar,
   CalendarClock,
-  Bot,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Cloud,
   Copy,
@@ -69,7 +70,6 @@ type TabKey =
   | "overview"
   | "channels"
   | "social"
-  | "automation"
   | "generator"
   | "library"
   | "thumbnails"
@@ -104,14 +104,62 @@ type ProjectSeoDraft = {
   channelKey?: string;
 };
 
-type DailyAutomationDraft = {
-  enabled: boolean;
-  prompt: string;
-  timeIst: string;
-  format: "short" | "long-form";
-  leadTimeMinutes: number;
-  socialAccountIds: string[];
-  voice: "en-US-AriaNeural" | "en-US-GuyNeural" | "en-GB-SoniaNeural" | "en-IN-NeerjaNeural";
+const PaginationBar: React.FC<{
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  onPageChange: (next: number) => void;
+  onPageSizeChange?: (nextSize: number) => void;
+  itemLabel?: string;
+}> = ({ page, pageSize, totalItems, onPageChange, onPageSizeChange, itemLabel = "items" }) => {
+  if (totalItems === 0) return null;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = (safePage - 1) * pageSize + 1;
+  const end = Math.min(totalItems, safePage * pageSize);
+
+  return (
+    <div className="vms-pagination-bar">
+      <span className="muted vms-pagination-summary">
+        Showing <strong>{start}–{end}</strong> of <strong>{totalItems}</strong> {itemLabel}
+      </span>
+      <div className="vms-pagination-controls">
+        {onPageSizeChange ? (
+          <select
+            className="yt-toolbar-select vms-page-size-select"
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            aria-label="Items per page"
+          >
+            <option value={12}>12 / page</option>
+            <option value={20}>20 / page</option>
+            <option value={50}>50 / page</option>
+          </select>
+        ) : null}
+        <button
+          type="button"
+          className="btn secondary sm"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(safePage - 1)}
+          aria-label="Previous page"
+        >
+          <ChevronLeft size={14} /> Prev
+        </button>
+        <span className="vms-pagination-page-pill">
+          Page {safePage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          className="btn secondary sm"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(safePage + 1)}
+          aria-label="Next page"
+        >
+          Next <ChevronRight size={14} />
+        </button>
+      </div>
+    </div>
+  );
 };
 
 function toLocalDateTimeValue(date: Date): string {
@@ -209,7 +257,6 @@ function getNavGroups(role?: string, platformOwner = false): { label: string; it
     { key: "history", label: "Published", icon: <History size={18} /> },
     { key: "scheduler", label: "Calendar", icon: <CalendarClock size={18} /> },
     { key: "channels", label: "Channels", icon: <Tv size={18} /> },
-    { key: "automation", label: "Daily AI", icon: <Bot size={18} /> },
     { key: "social", label: "Cross-post", icon: <Share2 size={18} /> },
   ] }];
 }
@@ -279,7 +326,7 @@ export const App: React.FC = () => {
   const [activeWorkflowProjectId, setActiveWorkflowProjectId] = useState<string | null>(null);
   const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
   const [projectSeoDrafts, setProjectSeoDrafts] = useState<Record<string, ProjectSeoDraft>>({});
-  const [automationDrafts, setAutomationDrafts] = useState<Record<string, DailyAutomationDraft>>({});
+  const [managedChannelKey, setManagedChannelKey] = useState<string | null>(null);
 
   // AI Idea Generator form
   const [topic, setTopic] = useState("");
@@ -347,6 +394,12 @@ export const App: React.FC = () => {
   const [libraryFilter, setLibraryFilter] = useState<"all" | "scheduled" | "published" | "draft">("all");
   const [libraryChannelFilter, setLibraryChannelFilter] = useState<string>("all");
   const [librarySearch, setLibrarySearch] = useState<string>("");
+  const [libraryPage, setLibraryPage] = useState<number>(1);
+  const [libraryPageSize, setLibraryPageSize] = useState<number>(20);
+  const [calendarQueuePage, setCalendarQueuePage] = useState<number>(1);
+  const [calendarQueuePageSize, setCalendarQueuePageSize] = useState<number>(12);
+  const [publishedPage, setPublishedPage] = useState<number>(1);
+  const [publishedPageSize, setPublishedPageSize] = useState<number>(20);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState<boolean>(false);
   const [previewVideoMeta, setPreviewVideoMeta] = useState<{
@@ -478,26 +531,12 @@ export const App: React.FC = () => {
   }, [state, autoUploadChannel]);
 
   useEffect(() => {
-    if (!state) return;
-    setAutomationDrafts((current) => {
-      let next = current;
-      for (const channel of state.channels.filter((item) => item.connected && item.hasToken)) {
-        if (current[channel.channelKey]) continue;
-        if (next === current) next = { ...current };
-        const saved = state.schedules.find((item) => item.channelKey === channel.channelKey);
-        next[channel.channelKey] = {
-          enabled: Boolean(saved?.autoGenerateEnabled),
-          prompt: saved?.automationPrompt || `${channel.niche}. Create distinct evergreen stories for this channel and avoid repeated topics.`,
-          timeIst: saved?.timeIst || "18:00",
-          format: saved?.format || channel.defaultFormat,
-          leadTimeMinutes: saved?.leadTimeMinutes || 360,
-          socialAccountIds: [...(saved?.socialAccountIds || [])],
-          voice: saved?.voice || "en-US-AriaNeural",
-        };
-      }
-      return next;
-    });
-  }, [state]);
+    setLibraryPage(1);
+  }, [libraryFilter, libraryChannelFilter, librarySearch, libraryPageSize]);
+
+  useEffect(() => {
+    setPublishedPage(1);
+  }, [publishedChannelFilter, publishedSearch, publishedSortOrder, publishedPageSize]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -526,7 +565,7 @@ export const App: React.FC = () => {
     } else if (pathname === "/app/social") {
       setTab("social");
     } else if (pathname === "/app/automation") {
-      setTab("automation");
+      setTab("overview");
     } else if (pathname === "/app/publishing" || pathname === "/dashboard/history") {
       setTab("history");
     } else if (pathname === "/app/scheduler" || pathname === "/dashboard/scheduler") {
@@ -552,7 +591,6 @@ export const App: React.FC = () => {
       seo: "/app/projects",
       channels: "/app/channels",
       social: "/app/social",
-      automation: "/app/automation",
       scheduler: "/app/scheduler",
       "auto-publisher": "/app/upload-queue",
       history: "/app/publishing",
@@ -567,19 +605,20 @@ export const App: React.FC = () => {
   }, []);
 
   const refresh = useCallback(async () => {
-    const meRes = await fetch("/api/auth/me", { credentials: "include" });
+    const [meRes, stateRes] = await Promise.all([
+      fetch("/api/auth/me", { credentials: "include" }),
+      fetch("/api/state", { credentials: "include" }),
+    ]);
     const meData = (await meRes.json()) as AuthMeResponse;
     setAuth(meData);
     setAuthChecked(true);
 
-    if (!meData.authenticated) {
-      setState(null);
+    if (!meData.authenticated || !stateRes.ok) {
+      if (!meData.authenticated) setState(null);
       return;
     }
 
-    const res = await fetch("/api/state", { credentials: "include" });
-    if (!res.ok) return;
-    const data = (await res.json()) as StudioState;
+    const data = (await stateRes.json()) as StudioState;
     setState(data);
     const linkedChannels = data.channels.filter((channel) => channel.connected && channel.hasToken);
     if (linkedChannels.length > 0 && !linkedChannels.some((c) => c.channelKey === channelKey)) {
@@ -596,13 +635,20 @@ export const App: React.FC = () => {
     }
   }, [channelKey, selectedProjectId]);
 
+  const hasUploadingJobs = Boolean(state?.jobs.some((j) => j.status === "uploading"));
+
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => {
-      void refresh();
-    }, 6000);
-    return () => clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    const intervalMs = hasUploadingJobs ? 6000 : 25000;
+    const timer = setInterval(() => {
+      if (document.hidden || editingLibraryProjectId) return;
+      void refresh();
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [refresh, hasUploadingJobs, editingLibraryProjectId]);
 
   useEffect(() => {
     if (!activeWorkflowProjectId || !auth.authenticated) return;
@@ -761,47 +807,6 @@ export const App: React.FC = () => {
     } finally {
       setBusyMsg(null);
     }
-  }
-
-  function getAutomationDraft(channelKey: string): DailyAutomationDraft {
-    return automationDrafts[channelKey] || { enabled: false, prompt: "", timeIst: "18:00", format: "short", leadTimeMinutes: 360, socialAccountIds: [] };
-  }
-
-  function patchAutomationDraft(channelKey: string, patch: Partial<DailyAutomationDraft>) {
-    setAutomationDrafts((drafts) => ({ ...drafts, [channelKey]: { ...getAutomationDraft(channelKey), ...patch } }));
-  }
-
-  async function saveAutomationDraft(channelKey: string): Promise<boolean> {
-    const draft = getAutomationDraft(channelKey);
-    setBusyMsg("Saving channel automation settings…");
-    setErrorBanner(null);
-    try {
-      const response = await fetch(`/api/automation/channels/${encodeURIComponent(channelKey)}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({ autoGenerateEnabled: draft.enabled, automationPrompt: draft.prompt, timeIst: draft.timeIst, format: draft.format, leadTimeMinutes: draft.leadTimeMinutes, socialAccountIds: draft.socialAccountIds, voice: draft.voice }),
-      });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) { setErrorBanner(body.error || "Could not save this channel's automation settings."); return false; }
-      setSocialNotice(`${state?.channels.find((item) => item.channelKey === channelKey)?.channelTitle || "Channel"} automation settings saved.`);
-      await refresh();
-      return true;
-    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Could not save this channel's automation settings."); return false; }
-    finally { setBusyMsg(null); }
-  }
-
-  async function runChannelAutomation(channelKey: string) {
-    if (!getAutomationDraft(channelKey).enabled) { setErrorBanner("Enable and save daily automation before starting a manual pipeline run."); return; }
-    if (!(await saveAutomationDraft(channelKey))) return;
-    setBusyMsg("Starting the AI writer and editor agents…");
-    setErrorBanner(null);
-    try {
-      const response = await fetch(`/api/automation/channels/${encodeURIComponent(channelKey)}/run`, { method: "POST", credentials: "include" });
-      const body = await response.json() as { error?: string; message?: string };
-      if (!response.ok) { setErrorBanner(body.error || "Could not start this channel run."); return; }
-      setSocialNotice(body.message || "AI production has started. Track each stage below.");
-      await refresh();
-    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Could not start this channel run."); }
-    finally { setBusyMsg(null); }
   }
 
   async function handleSocialPublish(event: React.FormEvent) {
@@ -1402,6 +1407,12 @@ export const App: React.FC = () => {
     }
     return true;
   });
+  const libraryTotalPages = Math.max(1, Math.ceil(filteredLibraryProjects.length / libraryPageSize));
+  const safeLibraryPage = Math.min(Math.max(1, libraryPage), libraryTotalPages);
+  const paginatedLibraryProjects = filteredLibraryProjects.slice(
+    (safeLibraryPage - 1) * libraryPageSize,
+    safeLibraryPage * libraryPageSize,
+  );
   const activeWorkflowProject = activeWorkflowProjectId
     ? state.projects.find((project) => project._id === activeWorkflowProjectId) ?? null
     : null;
@@ -1863,158 +1874,172 @@ export const App: React.FC = () => {
               </div>
             </div>
             <div className="channels-card-grid">
-              {state.channels.map((ch) => (
-                <article key={ch._id} className="card connected-channel-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <div className="channel-badge" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      {ch.profilePicture ? (
-                        <img
-                          src={ch.profilePicture}
-                          alt={ch.channelTitle}
-                          style={{
-                            width: 38,
-                            height: 38,
-                            borderRadius: "50%",
-                            objectFit: "cover",
-                            border: `2px solid ${ch.brandingColor || "#8247FF"}`,
-                            boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
-                            flexShrink: 0
-                          }}
-                        />
-                      ) : (
-                        <span
-                          className="channel-avatar"
-                          style={{ background: ch.brandingColor || "#8247FF", width: 38, height: 38, fontSize: 15, flexShrink: 0 }}
-                        >
-                          {ch.channelTitle.trim().charAt(0).toUpperCase() || "Y"}
-                        </span>
-                      )}
-                      <div>
-                        <strong style={{ color: ch.brandingColor || "#a78bfa", fontSize: 15, display: "block" }}>
-                          {ch.channelTitle}
-                        </strong>
-                        {ch.customUrl ? (
-                          <span style={{ fontSize: 11, color: "#94a3b8", display: "block" }}>
-                            {ch.customUrl}
+              {state.channels.map((ch) => {
+                const isManaged = managedChannelKey === ch.channelKey;
+                return (
+                  <article key={ch._id} className="card connected-channel-card">
+                    <div className="channel-card-header">
+                      <div className="channel-badge channel-card-identity">
+                        {ch.profilePicture ? (
+                          <img
+                            src={ch.profilePicture}
+                            alt={ch.channelTitle}
+                            className="channel-card-avatar"
+                            style={{ borderColor: ch.brandingColor || "#8247FF" }}
+                          />
+                        ) : (
+                          <span
+                            className="channel-avatar channel-card-avatar-initial"
+                            style={{ background: ch.brandingColor || "#8247FF" }}
+                          >
+                            {ch.channelTitle.trim().charAt(0).toUpperCase() || "Y"}
                           </span>
+                        )}
+                        <div className="channel-card-title-wrap">
+                          <strong className="channel-card-title" style={{ color: ch.brandingColor || "#a78bfa" }} title={ch.channelTitle}>
+                            {ch.channelTitle}
+                          </strong>
+                          <span className="channel-card-subtitle">
+                            {ch.customUrl || ch.niche}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="channel-card-status-actions">
+                        {ch.connected ? (
+                          <button
+                            type="button"
+                            className="icon-btn channel-sync-btn"
+                            onClick={() => void handleSyncChannels(ch.channelKey)}
+                            disabled={syncingChannels}
+                            title="Refresh channel name and profile picture from YouTube"
+                          >
+                            <RefreshCw size={13} className={syncingChannels ? "vms-spin" : ""} />
+                          </button>
                         ) : null}
+                        <span className={ch.connected ? "pill green" : "pill slate"}>
+                          {ch.connected ? <><CheckCircle2 size={12} /><span>Connected</span></> : <span>Not Connected</span>}
+                        </span>
                       </div>
                     </div>
-                    <div className="row" style={{ gap: 6 }}>
-                      {ch.connected ? (
+
+                    <div className="channel-card-summary muted">
+                      {ch.subscriberCount ? <span>{Number(ch.subscriberCount).toLocaleString()} subscribers · </span> : null}
+                      <span>{ch.niche}</span>
+                      <span> · {ch.defaultFormat === "long-form" ? "16:9 Long-form" : "9:16 Shorts"}</span>
+                    </div>
+
+                    <div className="channel-card-actions">
+                      {!ch.connected ? (
                         <button
                           type="button"
-                          className="icon-btn"
-                          style={{ width: 28, height: 28, padding: 0, borderRadius: 6, color: "#a78bfa" }}
-                          onClick={() => void handleSyncChannels(ch.channelKey)}
-                          disabled={syncingChannels}
-                          title="Refresh this channel name and profile picture from YouTube"
+                          className="btn sm"
+                          style={{ flex: 1 }}
+                          onClick={() => void handleConnectChannel(ch.channelKey)}
                         >
-                          <RefreshCw size={13} className={syncingChannels ? "vms-spin" : ""} />
+                          <YouTubeIcon size={14} /> Connect YouTube
                         </button>
                       ) : null}
-                      <span className={ch.connected ? "pill green" : "pill slate"}>
-                        <span className={ch.connected ? "status-dot rendered" : "status-dot"} />
-                        {ch.connected ? <><CheckCircle2 size={12} /><span>Connected</span></> : <span>Needs Authorization</span>}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="muted" style={{ fontSize: 13 }}>
-                    Connected Account: <strong>{ch.oauthEmail ?? "Not authorized yet"}</strong>
-                    {ch.subscriberCount ? <> · Subscribers: <strong>{Number(ch.subscriberCount).toLocaleString()}</strong></> : null}
-                    {ch.customUrl ? <> · Handle: <strong style={{ color: "#38bdf8" }}>{ch.customUrl}</strong></> : null}
-                    {" "}· Niche: <strong>{ch.niche}</strong>
-                  </div>
-
-                  {/* Channel Customization Panel */}
-                  <form
-                    style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const form = e.currentTarget;
-                      const titleInput = form.elements.namedItem("channelTitle") as HTMLInputElement;
-                      const nicheSelect = form.elements.namedItem("niche") as HTMLSelectElement;
-                      const formatSelect = form.elements.namedItem("defaultFormat") as HTMLSelectElement;
-                      const colorInput = form.elements.namedItem("brandingColor") as HTMLInputElement;
-                      void handleUpdateChannel(ch.channelKey, {
-                        channelTitle: titleInput.value,
-                        niche: nicheSelect.value,
-                        defaultFormat: formatSelect.value as "short" | "long-form",
-                        brandingColor: colorInput.value,
-                      });
-                    }}
-                  >
-                    <div className="row" style={{ gap: 8 }}>
-                      <div style={{ flex: 1 }}>
-                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Channel Name</label>
-                        <input name="channelTitle" defaultValue={ch.channelTitle} required style={{ fontSize: 13, padding: "5px 8px" }} />
-                      </div>
-                      <div style={{ width: 60 }}>
-                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Color</label>
-                        <input name="brandingColor" type="color" defaultValue={ch.brandingColor || "#8247FF"} style={{ height: 32, width: "100%", padding: 2, cursor: "pointer", background: "transparent" }} />
-                      </div>
-                    </div>
-
-                    <div className="row" style={{ gap: 8 }}>
-                      <div style={{ flex: 1 }}>
-                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Niche / Category</label>
-                        <select name="niche" defaultValue={ch.niche} style={{ fontSize: 13, padding: "5px 8px" }}>
-                          <option value="Business stories">Business stories</option>
-                          <option value="Billionaires & money">Billionaires &amp; money</option>
-                          <option value="AI & technology">AI &amp; technology</option>
-                          <option value="Motivational stories">Motivational stories</option>
-                          <option value="Entertainment">Entertainment</option>
-                          <option value="Finance & Crypto">Finance &amp; Crypto</option>
-                          <option value="Science & Facts">Science &amp; Facts</option>
-                        </select>
-                      </div>
-                      <div style={{ flex: 1 }}>
-                        <label className="muted" style={{ fontSize: 11, display: "block", marginBottom: 3 }}>Default Format</label>
-                        <select name="defaultFormat" defaultValue={ch.defaultFormat || "short"} style={{ fontSize: 13, padding: "5px 8px" }}>
-                          <option value="short">Shorts (9:16)</option>
-                          <option value="long-form">Long-form (16:9)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                      <button type="submit" className="btn sm" disabled={busyMsg !== null} style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        <Save size={13} /> Save Customization
-                      </button>
                       <button
                         type="button"
-                        className="btn secondary sm"
-                        style={{ fontSize: 12, padding: "4px 10px", color: "#f87171", display: "inline-flex", alignItems: "center", gap: 5 }}
-                        onClick={() => void handleDeleteChannel(ch.channelKey, ch.channelTitle)}
+                        className={`btn ${isManaged ? "" : "secondary"} sm`}
+                        style={{ flex: ch.connected ? 1 : undefined }}
+                        aria-expanded={isManaged}
+                        onClick={() => setManagedChannelKey(isManaged ? null : ch.channelKey)}
                       >
-                        <Trash2 size={13} /> Remove
+                        <Edit3 size={13} />
+                        <span>{isManaged ? "Close Manage" : "Manage"}</span>
                       </button>
                     </div>
-                  </form>
 
-                  <div className="row" style={{ gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn secondary sm"
-                      style={{ flex: 1, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
-                      onClick={() => void handleConnectChannel(ch.channelKey)}
-                    >
-                      {ch.connected ? (
-                        <>
-                          <RefreshCw size={13} /> Reconnect YouTube with Google
-                        </>
-                      ) : (
-                        <>
-                          <YouTubeIcon size={14} /> Connect YouTube Channel
-                        </>
-                      )}
-                    </button>
-                  </div>
+                    {isManaged ? (
+                      <div className="channel-manage-drawer">
+                        {ch.oauthEmail ? (
+                          <div className="channel-manage-account muted">
+                            <span>Google Account:</span>
+                            <strong title={ch.oauthEmail}>{ch.oauthEmail}</strong>
+                          </div>
+                        ) : null}
 
-                  {ch.connected ? <YouTubeChannelSettings channel={ch} onReconnect={() => void handleConnectChannel(ch.channelKey)} /> : null}
-                </article>
-              ))}
+                        <form
+                          className="channel-manage-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const form = e.currentTarget;
+                            const titleInput = form.elements.namedItem("channelTitle") as HTMLInputElement;
+                            const nicheSelect = form.elements.namedItem("niche") as HTMLSelectElement;
+                            const formatSelect = form.elements.namedItem("defaultFormat") as HTMLSelectElement;
+                            const colorInput = form.elements.namedItem("brandingColor") as HTMLInputElement;
+                            void handleUpdateChannel(ch.channelKey, {
+                              channelTitle: titleInput.value,
+                              niche: nicheSelect.value,
+                              defaultFormat: formatSelect.value as "short" | "long-form",
+                              brandingColor: colorInput.value,
+                            });
+                          }}
+                        >
+                          <div className="channel-manage-grid">
+                            <div className="channel-manage-field">
+                              <label className="muted">Channel Name</label>
+                              <input name="channelTitle" defaultValue={ch.channelTitle} required />
+                            </div>
+                            <div className="channel-manage-color-field">
+                              <label className="muted">Color</label>
+                              <input name="brandingColor" type="color" defaultValue={ch.brandingColor || "#8247FF"} />
+                            </div>
+                          </div>
+
+                          <div className="channel-manage-grid">
+                            <div className="channel-manage-field">
+                              <label className="muted">Niche / Category</label>
+                              <select name="niche" defaultValue={ch.niche}>
+                                <option value="Business stories">Business stories</option>
+                                <option value="Billionaires & money">Billionaires &amp; money</option>
+                                <option value="AI & technology">AI &amp; technology</option>
+                                <option value="Motivational stories">Motivational stories</option>
+                                <option value="Entertainment">Entertainment</option>
+                                <option value="Finance & Crypto">Finance &amp; Crypto</option>
+                                <option value="Science & Facts">Science &amp; Facts</option>
+                              </select>
+                            </div>
+                            <div className="channel-manage-field">
+                              <label className="muted">Default Format</label>
+                              <select name="defaultFormat" defaultValue={ch.defaultFormat || "short"}>
+                                <option value="short">Shorts (9:16)</option>
+                                <option value="long-form">Long-form (16:9)</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="channel-manage-btn-row">
+                            <button type="submit" className="btn sm" disabled={busyMsg !== null}>
+                              <Save size={13} /> Save Changes
+                            </button>
+                            {ch.connected ? (
+                              <button
+                                type="button"
+                                className="btn secondary sm"
+                                onClick={() => void handleConnectChannel(ch.channelKey)}
+                              >
+                                <RefreshCw size={13} /> Reconnect
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="btn secondary sm"
+                              style={{ color: "#f87171" }}
+                              onClick={() => void handleDeleteChannel(ch.channelKey, ch.channelTitle)}
+                            >
+                              <Trash2 size={13} /> Remove
+                            </button>
+                          </div>
+                        </form>
+
+                        {ch.connected ? <YouTubeChannelSettings channel={ch} onReconnect={() => void handleConnectChannel(ch.channelKey)} /> : null}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
             </div>
             {state.channels.length === 0 ? (
               <div className="card channels-empty">
@@ -2300,7 +2325,7 @@ export const App: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredLibraryProjects.map((p) => {
+                    {paginatedLibraryProjects.map((p) => {
                       const video = state.renderedVideos.find((v) => v.projectId === p._id);
                       const chInfo = getChannelDisplay(state.channels, p.channelKey);
                       const job = state.jobs.find((j) => j.projectId === p._id);
@@ -2594,7 +2619,7 @@ export const App: React.FC = () => {
 
             {libraryLayout === "grid" ? (
             <div className={`video-library-grid ${libraryLayout}`}>
-              {filteredLibraryProjects.map((p) => {
+              {paginatedLibraryProjects.map((p) => {
                 const video = state.renderedVideos.find((v) => v.projectId === p._id);
                 const chInfo = getChannelDisplay(state.channels, p.channelKey);
                 const draft = projectSeoDrafts[p._id] ?? {
@@ -2606,7 +2631,27 @@ export const App: React.FC = () => {
                 };
                 if (p.compositionId === "UploadedVideo") return (
                   <article key={p._id} className="card video-library-card">
-                    <div className="video-library-media">{video ? <video className="video-library-preview" src={video.mp4Url} controls preload="metadata" poster={video.thumbnailUrl ?? undefined} /> : <div className="auto-thumbnail-pending">Video preview unavailable</div>}</div>
+                    <div
+                      className="video-library-media vms-fast-preview-box"
+                      onClick={() => {
+                        if (video) openVideoPreview({ url: video.mp4Url, title: draft.title || p.title, mp4Url: video.mp4Url });
+                      }}
+                      title="Click to play video preview"
+                    >
+                      {video?.thumbnailUrl ? (
+                        <img className="video-library-preview" src={video.thumbnailUrl} alt={draft.title} loading="lazy" />
+                      ) : (
+                        <div className="vms-fast-preview-placeholder">
+                          <Film size={24} style={{ color: "#94a3b8" }} />
+                          <span>Click to preview</span>
+                        </div>
+                      )}
+                      {video ? (
+                        <div className="vms-fast-preview-play">
+                          <Play size={18} fill="white" />
+                        </div>
+                      ) : null}
+                    </div>
                     <div className="video-library-content">
                       <div className="row video-library-channel-row" style={{ justifyContent: "space-between" }}><div className="channel-badge"><span className="channel-avatar" style={{ background: chInfo.color }}>{chInfo.initial}</span><strong>{chInfo.title}</strong></div><span className={p.status === "published" ? "pill green" : "pill purple"}>{p.status === "published" ? "Published" : "In schedule"}</span></div>
                       <strong className="video-library-title">{draft.title}</strong>
@@ -2883,6 +2928,15 @@ export const App: React.FC = () => {
               })}
             </div>
             ) : null}
+
+            <PaginationBar
+              page={safeLibraryPage}
+              pageSize={libraryPageSize}
+              totalItems={filteredLibraryProjects.length}
+              onPageChange={setLibraryPage}
+              onPageSizeChange={setLibraryPageSize}
+              itemLabel="videos"
+            />
           </div>
         ) : null}
 
@@ -2980,37 +3034,6 @@ export const App: React.FC = () => {
         ) : null}
 
         {tab === "scheduler" ? <PublishingCalendar jobs={state.jobs} history={state.history} channels={state.channels} /> : null}
-
-        {tab === "automation" ? (
-          <div className="daily-automation-page">
-            {socialNotice ? <div className="card" role="status"><strong>{socialNotice}</strong></div> : null}
-            <div className="daily-automation-heading"><div><h2 style={{ margin: 0 }}>Daily AI video automation</h2><span className="muted">Set a separate daily production brief and publish time for each connected YouTube channel.</span></div></div>
-            <div className="card daily-automation-info">
-              <strong>Writer agent → editorial review → voiceover and motion-graphics render → YouTube schedule → optional Meta cross-post</strong>
-              {!state.dailyAutomationConfigured ? <span className="channel-scope-notice">Set GEMINI_API_KEY or GROQ_API_KEY on the server before enabling the AI writing agents.</span> : null}
-              <span className="muted">Each Short uses 1 render credit; each long-form video uses 3. Runs stop if the workspace has insufficient credits or a channel token has expired. Automated scripts are evergreen and are not checked against live web sources; include trusted source material in the channel brief when factual details matter.</span>
-              <span className="muted">The current video renderer edits with its existing motion-graphics engine and category imagery. It does not generate a unique photoreal image for every scene; that requires a configured image-generation provider.</span>
-              <span className="pill purple">Available credits: {state.workspace.creditsBalance}</span>
-            </div>
-            {!state.channels.some((channel) => channel.connected && channel.hasToken) ? <div className="card channels-empty"><Tv size={22} /><strong>Connect a YouTube channel to automate it</strong><span className="muted">Daily AI production is configured per authorized channel.</span><button className="btn" type="button" onClick={() => handleSelectTab("channels")}>Open connected channels</button></div> : null}
-            <div className="daily-automation-grid">
-              {state.channels.filter((channel) => channel.connected && channel.hasToken).map((channel) => {
-                const draft = getAutomationDraft(channel.channelKey);
-                const recentRun = state.automationRuns.filter((run) => run.channelKey === channel.channelKey).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-                const statusClass = recentRun?.status === "published" ? "green" : recentRun?.status === "failed" ? "slate" : recentRun ? "purple" : "slate";
-                return <article className="card daily-automation-card" key={channel.channelKey}>
-                  <div className="daily-automation-card-heading"><div className="channel-badge"><span className="channel-avatar" style={{ background: channel.brandingColor }}>{channel.channelTitle.charAt(0).toUpperCase()}</span><div><strong>{channel.channelTitle}</strong><span className="muted">{channel.oauthEmail || "Connected YouTube channel"}</span></div></div><label className="daily-automation-switch"><input type="checkbox" checked={draft.enabled} onChange={(event) => patchAutomationDraft(channel.channelKey, { enabled: event.target.checked })} /><span>Automate daily</span></label></div>
-                  <label>Channel brief<textarea rows={4} maxLength={1200} value={draft.prompt} onChange={(event) => patchAutomationDraft(channel.channelKey, { prompt: event.target.value })} placeholder="Describe the audience, story topics, tone, and any source material the agents should use." /></label>
-                  <div className="daily-automation-fields"><label>Publish format<select value={draft.format} onChange={(event) => patchAutomationDraft(channel.channelKey, { format: event.target.value as DailyAutomationDraft["format"] })}><option value="short">Short · 9:16 · 1 credit/day</option><option value="long-form">Long form · 16:9 · 3 credits/day</option></select></label><label>Daily publish time · IST<input type="time" value={draft.timeIst} onChange={(event) => patchAutomationDraft(channel.channelKey, { timeIst: event.target.value })} /></label><label>Production lead time<select value={draft.leadTimeMinutes} onChange={(event) => patchAutomationDraft(channel.channelKey, { leadTimeMinutes: Number(event.target.value) })}><option value={180}>3 hours before</option><option value={360}>6 hours before</option><option value={720}>12 hours before</option><option value={1440}>24 hours before</option></select></label></div>
-                  <label className="daily-automation-voice">Voiceover voice<select value={draft.voice} onChange={(event) => patchAutomationDraft(channel.channelKey, { voice: event.target.value as DailyAutomationDraft["voice"] })}><option value="en-US-AriaNeural">Aria · US English</option><option value="en-US-GuyNeural">Guy · US English</option><option value="en-GB-SoniaNeural">Sonia · UK English</option><option value="en-IN-NeerjaNeural">Neerja · Indian English</option></select></label>
-                  <div className="daily-automation-destinations"><strong>Also cross-post this channel’s daily video to</strong>{state.socialAccounts.length ? state.socialAccounts.map((account) => <label className="social-account-option" key={`${channel.channelKey}-${account._id}`}><input type="checkbox" checked={draft.socialAccountIds.includes(account._id)} onChange={(event) => patchAutomationDraft(channel.channelKey, { socialAccountIds: event.target.checked ? [...draft.socialAccountIds, account._id] : draft.socialAccountIds.filter((id) => id !== account._id) })} /><span><strong>{account.accountName}</strong><small>{account.platform === "instagram" ? "Instagram Reel" : "Facebook video"} · {account.oauthEmail || "Meta account"}</small></span></label>) : <span className="muted">Optional: connect Facebook Pages or linked Instagram accounts in Meta publishing.</span>}</div>
-                  {recentRun ? <div className="daily-automation-run"><div className="row" style={{ justifyContent: "space-between" }}><strong>{recentRun.storyTitle || recentRun.currentStep}</strong><span className={`pill ${statusClass}`}>{recentRun.status}</span></div><span className="muted">{recentRun.currentStep} · Publish target {new Date(recentRun.targetPublishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span>{recentRun.error ? <span className="channel-scope-notice">{recentRun.error}</span> : null}<progress max={100} value={recentRun.status === "scheduled" || recentRun.status === "published" ? 100 : recentRun.status === "failed" ? 0 : recentRun.status === "rendering" ? 55 : recentRun.status === "scheduling" ? 85 : 25} /></div> : null}
-                  <div className="row daily-automation-actions"><button type="button" className="btn secondary" disabled={busyMsg !== null} onClick={() => void saveAutomationDraft(channel.channelKey)}>Save channel automation</button><button type="button" className="btn" disabled={!draft.enabled || busyMsg !== null} onClick={() => void runChannelAutomation(channel.channelKey)}><Wand2 size={15} /> Run next cycle</button></div>
-                </article>;
-              })}
-            </div>
-          </div>
-        ) : null}
 
         {tab === "auto-publisher" ? (
           <>
@@ -3596,75 +3619,112 @@ export const App: React.FC = () => {
                   {uploadedBatchIds.length ? <span className="pill purple">Latest batch · {uploadedBatchIds.length} videos</span> : null}
                 </div>
               </div>
-                  {state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).length === 0 ? <span className="muted">Your scheduled videos will appear here.</span> : (
-                <div className="auto-calendar-list">
-                  {state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status)).sort((a, b) => a.publishAt.localeCompare(b.publishAt)).map((job) => {
-                    const project = state.projects.find((item) => item._id === job.projectId);
-                    const video = state.renderedVideos.find((item) => item.projectId === job.projectId);
-                    if (!project || !video) return null;
-                    const draft = projectSeoDrafts[project._id] ?? {
-                      title: project.seo.title,
-                      description: project.seo.description,
-                      tags: project.seo.tags.join(", "),
-                      privacyStatus: project.seo.privacyStatus,
-                      publishAt: toLocalDateTimeValue(new Date(job.publishAt)),
-                    };
-                    return (
-                      <article className="auto-calendar-item" key={job._id}>
-                        <div className="auto-calendar-video">
-                          <video className="auto-calendar-player" src={video.mp4Url} controls preload="metadata" poster={video.thumbnailUrl ?? undefined} aria-label={`Play ${draft.title}`} />
-                          <div className="auto-calendar-video-copy">
-                            <strong>{draft.title}</strong>
-                            <span className="muted">{getChannelDisplay(state.channels, job.channelKey).title} · {new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span>
-                            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                              <span className={job.status === "failed" ? "pill slate" : job.status === "published" ? "pill green" : job.youtubeVideoId ? "pill green" : "pill purple"}>
-                                {job.status === "uploading"
-                                  ? `Uploading ${job.uploadProgressPct}%`
-                                  : job.youtubeVideoId
-                                    ? "Synced on YouTube (Offline-Safe)"
-                                    : job.status === "scheduled"
-                                      ? "Queued for YouTube Pre-Upload"
-                                      : job.status}
-                              </span>
-                            </div>
-                            {video.durationSec ? <span className="muted">{video.durationSec}s · {video.resolution} · {video.fileSizeMb} MB</span> : null}
-                            {job.lastError ? <span className="muted" role="status">{job.lastError}</span> : null}
-                          </div>
-                        </div>
-                        <details className="auto-card-details"><summary>Edit details, thumbnail &amp; schedule</summary><div className="auto-calendar-fields">
-                          <label className="muted" htmlFor={`auto-thumbnail-${project._id}`}>Custom thumbnail · JPG, max 5 MB</label>
-                          <input id={`auto-thumbnail-${project._id}`} type="file" accept="image/jpeg,.jpg,.jpeg" onChange={async (event) => {
-                            const file = event.target.files?.[0];
-                            event.target.value = "";
-                            if (!file) return;
-                            if (file.size > 5 * 1024 * 1024) { setErrorBanner("Thumbnail image must be 5 MB or smaller."); return; }
-                            const formData = new FormData();
-                            formData.set("thumbnail", file);
-                            setBusyMsg("Saving custom thumbnail...");
-                            try {
-                              const response = await fetch(`/api/auto-publisher/${project._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
-                              const result = await response.json() as { error?: string; warning?: string | null };
-                              if (!response.ok) { setErrorBanner(result.error || "Unable to save thumbnail."); return; }
-                              if (result.warning) setErrorBanner(result.warning);
-                              await refresh();
-                            } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail."); }
-                            finally { setBusyMsg(null); }
-                          }} />
-                          <label className="muted" htmlFor={`auto-title-${project._id}`}>Title</label>
-                          <input id={`auto-title-${project._id}`} maxLength={100} value={draft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, title: event.target.value } }))} />
-                          <label className="muted" htmlFor={`auto-description-${project._id}`}>Description</label>
-                          <textarea id={`auto-description-${project._id}`} rows={4} maxLength={5000} value={draft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, description: event.target.value } }))} />
-                          <label className="muted" htmlFor={`auto-tags-${project._id}`}>Tags</label>
-                          <input id={`auto-tags-${project._id}`} value={draft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, tags: event.target.value } }))} />
-                          <label className="muted" htmlFor={`auto-datetime-${project._id}`}>Publish date &amp; time</label>
-                          <input id={`auto-datetime-${project._id}`} type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={draft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, publishAt: event.target.value } }))} />
-                          <div className="row"><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={() => void handleSaveProjectSeo(project, draft)}>Save details &amp; schedule</button><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={async () => { const saved = await handleSaveProjectSeo(project, draft); if (saved) await handleRenderThumbnail(project._id); }}>Save &amp; regenerate thumbnail</button><a href={video.mp4Url} download className="btn secondary sm"><Download size={14} /> Download original</a></div>
-                        </div></details>
-                      </article>
+                  {(() => {
+                    const upcomingJobs = state.jobs
+                      .filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status))
+                      .sort((a, b) => a.publishAt.localeCompare(b.publishAt));
+                    if (upcomingJobs.length === 0) return <span className="muted">Your scheduled videos will appear here.</span>;
+                    const calTotalPages = Math.max(1, Math.ceil(upcomingJobs.length / calendarQueuePageSize));
+                    const safeCalPage = Math.min(Math.max(1, calendarQueuePage), calTotalPages);
+                    const paginatedJobs = upcomingJobs.slice(
+                      (safeCalPage - 1) * calendarQueuePageSize,
+                      safeCalPage * calendarQueuePageSize,
                     );
-                  })}
-                </div>
-              )}
+                    return (
+                      <>
+                        <div className="auto-calendar-list">
+                          {paginatedJobs.map((job) => {
+                            const project = state.projects.find((item) => item._id === job.projectId);
+                            const video = state.renderedVideos.find((item) => item.projectId === job.projectId);
+                            if (!project || !video) return null;
+                            const draft = projectSeoDrafts[project._id] ?? {
+                              title: project.seo.title,
+                              description: project.seo.description,
+                              tags: project.seo.tags.join(", "),
+                              privacyStatus: project.seo.privacyStatus,
+                              publishAt: toLocalDateTimeValue(new Date(job.publishAt)),
+                            };
+                            return (
+                              <article className="auto-calendar-item" key={job._id}>
+                                <div className="auto-calendar-video">
+                                  <div
+                                    className="auto-calendar-player vms-fast-preview-box"
+                                    onClick={() => openVideoPreview({ url: video.mp4Url, title: draft.title || project.title, mp4Url: video.mp4Url })}
+                                    title="Click to play video preview"
+                                  >
+                                    {video.thumbnailUrl ? (
+                                      <img src={video.thumbnailUrl} alt={draft.title} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 8 }} />
+                                    ) : (
+                                      <div className="vms-fast-preview-placeholder">
+                                        <Film size={20} style={{ color: "#94a3b8" }} />
+                                      </div>
+                                    )}
+                                    <div className="vms-fast-preview-play">
+                                      <Play size={16} fill="white" />
+                                    </div>
+                                  </div>
+                                  <div className="auto-calendar-video-copy">
+                                    <strong>{draft.title}</strong>
+                                    <span className="muted">{getChannelDisplay(state.channels, job.channelKey).title} · {new Date(job.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST</span>
+                                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                      <span className={job.status === "failed" ? "pill slate" : job.status === "published" ? "pill green" : job.youtubeVideoId ? "pill green" : "pill purple"}>
+                                        {job.status === "uploading"
+                                          ? `Uploading ${job.uploadProgressPct}%`
+                                          : job.youtubeVideoId
+                                            ? "Synced on YouTube (Offline-Safe)"
+                                            : job.status === "scheduled"
+                                              ? "Queued for YouTube Pre-Upload"
+                                              : job.status}
+                                      </span>
+                                    </div>
+                                    {video.durationSec ? <span className="muted">{video.durationSec}s · {video.resolution} · {video.fileSizeMb} MB</span> : null}
+                                    {job.lastError ? <span className="muted" role="status">{job.lastError}</span> : null}
+                                  </div>
+                                </div>
+                                <details className="auto-card-details"><summary>Edit details, thumbnail &amp; schedule</summary><div className="auto-calendar-fields">
+                                  <label className="muted" htmlFor={`auto-thumbnail-${project._id}`}>Custom thumbnail · JPG, max 5 MB</label>
+                                  <input id={`auto-thumbnail-${project._id}`} type="file" accept="image/jpeg,.jpg,.jpeg" onChange={async (event) => {
+                                    const file = event.target.files?.[0];
+                                    event.target.value = "";
+                                    if (!file) return;
+                                    if (file.size > 5 * 1024 * 1024) { setErrorBanner("Thumbnail image must be 5 MB or smaller."); return; }
+                                    const formData = new FormData();
+                                    formData.set("thumbnail", file);
+                                    setBusyMsg("Saving custom thumbnail...");
+                                    try {
+                                      const response = await fetch(`/api/auto-publisher/${project._id}/thumbnail`, { method: "POST", credentials: "include", body: formData });
+                                      const result = await response.json() as { error?: string; warning?: string | null };
+                                      if (!response.ok) { setErrorBanner(result.error || "Unable to save thumbnail."); return; }
+                                      if (result.warning) setErrorBanner(result.warning);
+                                      await refresh();
+                                    } catch (error) { setErrorBanner(error instanceof Error ? error.message : "Unable to save thumbnail."); }
+                                    finally { setBusyMsg(null); }
+                                  }} />
+                                  <label className="muted" htmlFor={`auto-title-${project._id}`}>Title</label>
+                                  <input id={`auto-title-${project._id}`} maxLength={100} value={draft.title} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, title: event.target.value } }))} />
+                                  <label className="muted" htmlFor={`auto-description-${project._id}`}>Description</label>
+                                  <textarea id={`auto-description-${project._id}`} rows={4} maxLength={5000} value={draft.description} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, description: event.target.value } }))} />
+                                  <label className="muted" htmlFor={`auto-tags-${project._id}`}>Tags</label>
+                                  <input id={`auto-tags-${project._id}`} value={draft.tags} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, tags: event.target.value } }))} />
+                                  <label className="muted" htmlFor={`auto-datetime-${project._id}`}>Publish date &amp; time</label>
+                                  <input id={`auto-datetime-${project._id}`} type="datetime-local" min={toLocalDateTimeValue(new Date(Date.now() + 30 * 60_000))} value={draft.publishAt} onChange={(event) => setProjectSeoDrafts((drafts) => ({ ...drafts, [project._id]: { ...draft, publishAt: event.target.value } }))} />
+                                  <div className="row"><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={() => void handleSaveProjectSeo(project, draft)}>Save details &amp; schedule</button><button type="button" className="btn secondary sm" disabled={job.status === "uploading"} onClick={async () => { const saved = await handleSaveProjectSeo(project, draft); if (saved) await handleRenderThumbnail(project._id); }}>Generate thumbnail</button><a href={video.mp4Url} download className="btn secondary sm"><Download size={14} /> Download original</a></div>
+                                </div></details>
+                              </article>
+                            );
+                          })}
+                        </div>
+                        <PaginationBar
+                          page={safeCalPage}
+                          pageSize={calendarQueuePageSize}
+                          totalItems={upcomingJobs.length}
+                          onPageChange={setCalendarQueuePage}
+                          onPageSizeChange={(sz) => { setCalendarQueuePageSize(sz); setCalendarQueuePage(1); }}
+                          itemLabel="scheduled"
+                        />
+                      </>
+                    );
+                  })()}
             </div>
 
             {/* Instagram Sources & Import History Panel */}
@@ -3911,20 +3971,28 @@ export const App: React.FC = () => {
                 );
               }
 
+              const pubTotalPages = Math.max(1, Math.ceil(filteredList.length / publishedPageSize));
+              const safePubPage = Math.min(Math.max(1, publishedPage), pubTotalPages);
+              const paginatedPublishedList = filteredList.slice(
+                (safePubPage - 1) * publishedPageSize,
+                safePubPage * publishedPageSize,
+              );
+
               return (
-                <div className="yt-studio-table-wrap">
-                  <table className="yt-studio-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: "44%" }}>Video</th>
-                        <th style={{ width: "20%" }}>Channel</th>
-                        <th style={{ width: "12%" }}>Visibility</th>
-                        <th style={{ width: "12%" }}>Published</th>
-                        <th style={{ width: "12%", textAlign: "right" }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredList.map((item) => {
+                <>
+                  <div className="yt-studio-table-wrap">
+                    <table className="yt-studio-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: "44%" }}>Video</th>
+                          <th style={{ width: "20%" }}>Channel</th>
+                          <th style={{ width: "12%" }}>Visibility</th>
+                          <th style={{ width: "12%" }}>Published</th>
+                          <th style={{ width: "12%", textAlign: "right" }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paginatedPublishedList.map((item) => {
                         const ch = state.channels.find((c) => c.channelKey === item.channelKey);
                         const job = state.jobs.find((j) => j._id === item.jobId);
                         const project = state.projects.find((p) => p._id === job?.projectId);
@@ -4093,6 +4161,15 @@ export const App: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+                <PaginationBar
+                  page={safePubPage}
+                  pageSize={publishedPageSize}
+                  totalItems={filteredList.length}
+                  onPageChange={setPublishedPage}
+                  onPageSizeChange={setPublishedPageSize}
+                  itemLabel="published"
+                />
+                </>
               );
             })()}
           </div>

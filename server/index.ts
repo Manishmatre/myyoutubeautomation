@@ -2,6 +2,7 @@ import "dotenv/config";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import multer from "multer";
 import cors from "cors";
 import express, { type Request, type Response } from "express";
@@ -1019,7 +1020,7 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
   const channels = db.youtube_channels.filter((c) => c.workspaceId === wsId);
   const tokens = db.youtube_tokens.filter((t) => t.workspaceId === wsId);
 
-  res.json({
+  const payload = {
     oauthConfigured: isGoogleOAuthConfigured(),
     metaConfigured: Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET),
     stripeConfigured: isStripeConfigured(),
@@ -1034,16 +1035,34 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
       hasChannelManageScope: tokens.some((t) => t.channelKey === ch.channelKey && (t.scope ?? "").includes("https://www.googleapis.com/auth/youtube.force-ssl")),
     })),
     schedules: db.channel_schedules.filter((s) => s.workspaceId === wsId),
-    projects: db.video_projects.filter((p) => p.workspaceId === wsId),
+    // Strip heavy scene/script payloads on UploadedVideo items so 500+ items load near-instantly
+    projects: db.video_projects
+      .filter((p) => p.workspaceId === wsId)
+      .map((p) =>
+        p.compositionId === "UploadedVideo"
+          ? { ...p, script: "", scenes: [] }
+          : p,
+      ),
     renderedVideos: db.rendered_videos.filter((v) => v.workspaceId === wsId).map((video) => ({ ...video, mp4Path: "" })),
     jobs: db.publishing_jobs.filter((j) => j.workspaceId === wsId),
     history: db.publishing_history.filter((h) => h.workspaceId === wsId),
     socialAccounts: (db.social_accounts || []).filter((account) => account.workspaceId === wsId).map((account) => ({ _id: account._id, workspaceId: account.workspaceId, platform: account.platform, accountId: account.accountId, accountName: account.accountName, username: account.username, parentPageId: account.parentPageId, oauthEmail: account.oauthEmail, tokenExpiresAt: account.tokenExpiresAt, createdAt: account.createdAt, updatedAt: account.updatedAt })),
     socialPublishingJobs: (db.social_publishing_jobs || []).filter((job) => job.workspaceId === wsId),
-    automationRuns: (db.daily_automation_runs || []).filter((run) => run.workspaceId === wsId).slice(0, 60),
-    instagramImports: (db.instagram_imports || []).filter((item) => item.workspaceId === wsId),
+    automationRuns: [],
+    instagramImports: [],
     instagramHistory: getInstagramImportHistory(wsId),
-  });
+  };
+
+  const jsonBuffer = Buffer.from(JSON.stringify(payload), "utf8");
+  const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Vary", "Accept-Encoding");
+  if (acceptEncoding.includes("gzip") && jsonBuffer.length > 2048) {
+    res.setHeader("Content-Encoding", "gzip");
+    res.send(zlib.gzipSync(jsonBuffer, { level: zlib.constants.Z_BEST_SPEED }));
+  } else {
+    res.send(jsonBuffer);
+  }
 });
 
 app.patch("/api/settings", requireAuth, (req: AuthenticatedRequest, res) => {
@@ -2812,7 +2831,8 @@ app.post("/api/portal/test-cloudinary", requireAuth, async (req: AuthenticatedRe
 
 const DASHBOARD_DIST = path.resolve(process.cwd(), "dashboard", "dist");
 if (fs.existsSync(DASHBOARD_DIST)) {
-  app.use(express.static(DASHBOARD_DIST));
+  app.use("/assets", express.static(path.join(DASHBOARD_DIST, "assets"), { maxAge: "30d", immutable: true }));
+  app.use(express.static(DASHBOARD_DIST, { maxAge: "1h" }));
   app.use((req, res, next) => {
     if (
       req.method === "GET" &&
