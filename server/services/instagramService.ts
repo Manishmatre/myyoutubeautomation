@@ -31,6 +31,7 @@ export interface InstagramImportInput {
   readonly timeIst?: string;
   readonly maxVideos?: number;
   readonly allowDuplicates?: boolean;
+  readonly generateThumbnail?: boolean;
 }
 
 export interface InstagramImportResult {
@@ -770,6 +771,7 @@ async function runImportWorker(
     timeIst = "18:00",
     maxVideos = 500,
     allowDuplicates = false,
+    generateThumbnail = false,
   } = input;
 
   const db = readDb();
@@ -938,8 +940,8 @@ async function runImportWorker(
         const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
 
         let storedThumbnailPath: string | null = null;
-        let thumbnailUrl: string | null = itemThumbnail || null;
-        if (itemThumbnail && itemThumbnail.startsWith("http")) {
+        let thumbnailUrl: string | null = null;
+        if (generateThumbnail && itemThumbnail && itemThumbnail.startsWith("http")) {
           const thumbDest = path.join(uploadRoot, `${projectId}.jpg`);
           try {
             await downloadFileToDisk(itemThumbnail, thumbDest);
@@ -948,7 +950,7 @@ async function runImportWorker(
               thumbnailUrl = `/api/auto-publisher/thumbnail/${projectId}`;
             }
           } catch {
-            // Keep fallback URL
+            // Keep thumbnail unset if download fails
           }
         }
 
@@ -1022,7 +1024,7 @@ async function runImportWorker(
           mp4Path: storedPath,
           mp4Url: `/api/auto-publisher/media/${projectId}`,
           thumbnailPath: storedThumbnailPath,
-          thumbnailUrl: thumbnailUrl || `/api/auto-publisher/thumbnail/${projectId}`,
+          thumbnailUrl: generateThumbnail ? (thumbnailUrl || `/api/auto-publisher/thumbnail/${projectId}`) : null,
           fileSizeMb,
           durationSec: 45,
           resolution: "1080x1920",
@@ -1061,7 +1063,9 @@ async function runImportWorker(
           publishAt: scheduledPublishAt,
         });
 
-        void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
+        if (generateThumbnail) {
+          void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
+        }
 
         // Trigger immediate JIT upload only if scheduled within the next 60 minutes
         if (Date.parse(enqueued.publishAt) <= Date.now() + 60 * 60_000) {

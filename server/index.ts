@@ -2065,13 +2065,7 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
       res.redirect(video.thumbnailUrl);
       return;
     }
-    const defaultThumb = path.resolve(process.cwd(), "out", "thumbnails", "RichestCompanies-16x9.png");
-    if (fs.existsSync(defaultThumb)) {
-      res.setHeader("Cache-Control", "public, max-age=86400");
-      res.sendFile(defaultThumb);
-      return;
-    }
-    // Return clean dynamic SVG placeholder poster (HTTP 200) instead of throwing 404 in browser console
+    // Return clean dynamic SVG placeholder poster (HTTP 200) instead of throwing 404 or showing unrelated demo image
     sendFallbackThumbnailSvg(res, project?.title || video?.compositionId || "Video Preview");
     return;
   }
@@ -2180,7 +2174,8 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
       fs.mkdirSync(uploadRoot, { recursive: true });
       const createdProjects: VideoProjectDoc[] = [];
       const createdVideos: Array<{ projectId: string; videoId: string; originalName: string }> = [];
-      const deferredAiTasks: Array<() => Promise<void>> = [];
+        const deferredAiTasks: Array<() => Promise<void>> = [];
+      const autoGenerateThumbnail = String(req.body.autoGenerateThumbnail ?? "false").toLowerCase() === "true";
       try {
         for (const [index, file] of files.entries()) {
           const originalName = path.basename(file.originalname).replace(/[<>:"/\\|?*]/g, " ").replaceAll("\0", "").trim();
@@ -2349,11 +2344,13 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
           for (const task of deferredAiTasks) {
             await task();
           }
-          for (const project of createdProjects) {
-            const vid = readDb().rendered_videos.find((item) => item.projectId === project._id && item.workspaceId === workspaceId);
-            if (!vid?.thumbnailPath) {
-              try { await renderThumbnailForProject(project._id, workspaceId); }
-              catch (error) { console.error(`[AutoPublisher] Thumbnail generation failed for ${project._id}:`, error); }
+          if (autoGenerateThumbnail) {
+            for (const project of createdProjects) {
+              const vid = readDb().rendered_videos.find((item) => item.projectId === project._id && item.workspaceId === workspaceId);
+              if (!vid?.thumbnailPath) {
+                try { await renderThumbnailForProject(project._id, workspaceId); }
+                catch (error) { console.error(`[AutoPublisher] Thumbnail generation failed for ${project._id}:`, error); }
+              }
             }
           }
           const now = Date.now();
@@ -2424,6 +2421,40 @@ app.post("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authenti
       res.status(500).json({ error: error instanceof Error ? error.message : "Unable to save thumbnail." });
     }
   });
+});
+
+app.delete("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const projectId = String(req.params.projectId);
+  const db = readDb();
+  const video = db.rendered_videos.find((item) => item.projectId === projectId && item.workspaceId === req.workspaceId);
+  if (!video) {
+    res.status(404).json({ error: "Video not found." });
+    return;
+  }
+  const previousThumbnailPath = video.thumbnailPath;
+  updateDb((draft) => {
+    const index = draft.rendered_videos.findIndex((item) => item._id === video._id && item.workspaceId === req.workspaceId);
+    if (index >= 0) {
+      draft.rendered_videos[index] = {
+        ...draft.rendered_videos[index],
+        thumbnailPath: null,
+        thumbnailUrl: null,
+      };
+    }
+  });
+  if (previousThumbnailPath) {
+    try {
+      const resolved = path.resolve(previousThumbnailPath);
+      const dataRoot = path.resolve(process.cwd(), "data", "uploads");
+      const outThumbRoot = path.resolve(process.cwd(), "out", "thumbnails");
+      if ((resolved.startsWith(`${dataRoot}${path.sep}`) || resolved.startsWith(`${outThumbRoot}${path.sep}`)) && fs.existsSync(resolved)) {
+        fs.rmSync(resolved, { force: true });
+      }
+    } catch {
+      /* ignore file deletion errors */
+    }
+  }
+  res.json({ success: true });
 });
 
 app.get("/api/instagram/history", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -2542,7 +2573,7 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
   try {
     const db = readDb();
     const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
-    const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates } = req.body ?? {};
+    const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates, generateThumbnail } = req.body ?? {};
 
     if (!channelKey) {
       res.status(400).json({ error: "Select a target YouTube channel for scheduling." });
@@ -2564,6 +2595,7 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
       timeIst: typeof timeIst === "string" ? timeIst : undefined,
       maxVideos: Math.min(500, Math.max(1, Number(maxVideos) || 100)),
       allowDuplicates: Boolean(allowDuplicates),
+      generateThumbnail: Boolean(generateThumbnail),
     });
 
     res.status(202).json({

@@ -363,6 +363,8 @@ export const App: React.FC = () => {
   const [publishedSortOrder, setPublishedSortOrder] = useState<"desc" | "asc">("desc");
   const [syncingChannels, setSyncingChannels] = useState<boolean>(false);
   const [generatingTitleProjectId, setGeneratingTitleProjectId] = useState<string | null>(null);
+  const [generatingThumbnailProjectId, setGeneratingThumbnailProjectId] = useState<string | null>(null);
+  const [autoGenerateThumbnail, setAutoGenerateThumbnail] = useState<boolean>(false);
   const [bulkGeneratingTitles, setBulkGeneratingTitles] = useState<boolean>(false);
 
   const extractYouTubeVideoId = useCallback((urlOrId: string | null | undefined): string | null => {
@@ -904,12 +906,13 @@ export const App: React.FC = () => {
         formData.append("videos", file);
         const details = await makeVideoThumbnail(file);
         if (details) formData.set(`videoMeta_${index}`, JSON.stringify({ durationSec: details.durationSec, width: details.width, height: details.height }));
-        if (details?.thumbnail) formData.append("thumbnails", new File([details.thumbnail], `thumbnail-${index}.jpg`, { type: "image/jpeg" }));
+        if (autoGenerateThumbnail && details?.thumbnail) formData.append("thumbnails", new File([details.thumbnail], `thumbnail-${index}.jpg`, { type: "image/jpeg" }));
         details?.analysisFrames.forEach((frame, frameIndex) => formData.append("analysisFrames", new File([frame], `analysis-${index}-${frameIndex}.jpg`, { type: "image/jpeg" })));
       }
       formData.set("channelKey", autoUploadChannel);
       formData.set("format", "short");
       formData.set("publishMode", autoUploadMode);
+      formData.set("autoGenerateThumbnail", String(autoGenerateThumbnail));
       if (autoUploadMode === "schedule") {
         formData.set("startMode", autoUploadStartMode);
         formData.set("startDate", autoUploadStartDate);
@@ -975,6 +978,7 @@ export const App: React.FC = () => {
           timeIst: autoUploadTime,
           maxVideos: instaImportCount,
           allowDuplicates: allowReimportDuplicates,
+          generateThumbnail: autoGenerateThumbnail,
         }),
       });
 
@@ -1100,7 +1104,8 @@ export const App: React.FC = () => {
   async function handleRenderThumbnail(projectId: string) {
     setErrorBanner(null);
     setOpenMenuProjectId(null);
-    setBusyMsg("Designing HD YouTube thumbnail...");
+    setGeneratingThumbnailProjectId(projectId);
+    setBusyMsg("Generating thumbnail for this video...");
     try {
       const res = await fetch(`/api/thumbnail/${projectId}`, {
         method: "POST",
@@ -1108,9 +1113,31 @@ export const App: React.FC = () => {
       });
       if (!res.ok) {
         const body = (await res.json()) as { error?: string };
-        setErrorBanner(body.error || "Thumbnail render failed");
+        setErrorBanner(body.error || "Thumbnail generation failed");
         return;
       }
+      setSocialNotice("Thumbnail generated for the selected video.");
+      await refresh();
+    } finally {
+      setGeneratingThumbnailProjectId(null);
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleClearThumbnail(projectId: string) {
+    setErrorBanner(null);
+    setBusyMsg("Removing thumbnail...");
+    try {
+      const res = await fetch(`/api/auto-publisher/${projectId}/thumbnail`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        setErrorBanner(body.error || "Unable to remove thumbnail.");
+        return;
+      }
+      setSocialNotice("Thumbnail removed from video.");
       await refresh();
     } finally {
       setBusyMsg(null);
@@ -2491,6 +2518,16 @@ export const App: React.FC = () => {
                               <button
                                 type="button"
                                 className="icon-btn"
+                                style={{ color: "#38bdf8" }}
+                                title="Generate Thumbnail for this video"
+                                disabled={generatingThumbnailProjectId === p._id}
+                                onClick={() => void handleRenderThumbnail(p._id)}
+                              >
+                                <Image size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
                                 title="Edit details & thumbnail"
                                 onClick={() => setEditingLibraryProjectId(p._id)}
                               >
@@ -2557,6 +2594,17 @@ export const App: React.FC = () => {
                         >
                           <Sparkles size={12} style={{ color: "#ec4899" }} />
                           <span>{generatingTitleProjectId === p._id ? "..." : "AI Title"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn secondary sm"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                          disabled={generatingThumbnailProjectId === p._id}
+                          onClick={() => void handleRenderThumbnail(p._id)}
+                          title="Generate Thumbnail for this video"
+                        >
+                          <Image size={12} style={{ color: "#38bdf8" }} />
+                          <span>{generatingThumbnailProjectId === p._id ? "Generating..." : "Gen Thumbnail"}</span>
                         </button>
                         {video ? (
                           <button
@@ -3129,7 +3177,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", margin: "6px 0 10px 0", color: "#e2e8f0" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", margin: "6px 0 6px 0", color: "#e2e8f0" }}>
                   <input
                     type="checkbox"
                     checked={allowReimportDuplicates}
@@ -3137,6 +3185,16 @@ export const App: React.FC = () => {
                     style={{ width: 16, height: 16, accentColor: "#a78bfa", cursor: "pointer" }}
                   />
                   <span>Allow re-importing already scheduled videos (ignores duplicate filter)</span>
+                </label>
+
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", margin: "4px 0 12px 0", color: "#cbd5e1" }}>
+                  <input
+                    type="checkbox"
+                    checked={autoGenerateThumbnail}
+                    onChange={(e) => setAutoGenerateThumbnail(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: "#a78bfa", cursor: "pointer" }}
+                  />
+                  <span>Auto-generate thumbnails during import (OFF by default — generate per video anytime in Content)</span>
                 </label>
 
                 {instaImportStatus ? (
@@ -3442,6 +3500,16 @@ export const App: React.FC = () => {
                   ) : null}
                 </div>
               ) : null}
+
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer", margin: "4px 0 6px 0", color: "#cbd5e1" }}>
+                <input
+                  type="checkbox"
+                  checked={autoGenerateThumbnail}
+                  onChange={(e) => setAutoGenerateThumbnail(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: "#a78bfa", cursor: "pointer" }}
+                />
+                <span>Auto-generate thumbnails for uploaded videos (OFF by default — generate per video anytime in Content)</span>
+              </label>
 
               <button className="btn" type="submit" disabled={!autoUploadFiles.length || !autoUploadChannel || busyMsg !== null}>
                 <Upload size={15} />
@@ -4300,11 +4368,35 @@ export const App: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Custom Thumbnail */}
+                  {/* Custom & On-Demand Thumbnail */}
                   <div style={{ background: "#13172c", padding: 12, borderRadius: 8, border: "1px solid rgba(255,255,255,0.06)" }}>
-                    <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
-                      Custom Thumbnail (JPG / PNG, up to 5 MB)
-                    </label>
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+                      <label className="muted" style={{ fontSize: 12 }}>
+                        Video Thumbnail (Optional — OFF by default)
+                      </label>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn secondary sm"
+                          disabled={generatingThumbnailProjectId === p._id}
+                          onClick={() => void handleRenderThumbnail(p._id)}
+                          style={{ padding: "4px 10px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 5 }}
+                        >
+                          <Image size={12} style={{ color: "#38bdf8" }} />
+                          <span>{generatingThumbnailProjectId === p._id ? "Generating..." : "Generate HD Thumbnail"}</span>
+                        </button>
+                        {video?.thumbnailUrl ? (
+                          <button
+                            type="button"
+                            className="btn secondary sm"
+                            onClick={() => void handleClearThumbnail(p._id)}
+                            style={{ padding: "4px 10px", fontSize: 11, color: "#f87171" }}
+                          >
+                            Remove Thumbnail
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,.jpg,.jpeg,.png"

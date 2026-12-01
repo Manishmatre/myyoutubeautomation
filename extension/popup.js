@@ -187,6 +187,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
 
         const startMode = document.getElementById("startModeSelect")?.value || "after_last";
+        const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
         const payload = {
           channelKey,
           items: [{
@@ -199,6 +200,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           }],
           intervalMinutes: Math.round(gapHours * 60),
           startMode,
+          generateThumbnail,
           maxVideos: 1,
         };
 
@@ -216,7 +218,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     downloadActiveReelBtn.addEventListener("click", async () => {
       if (!currentActiveReel) return;
       downloadActiveReelBtn.disabled = true;
-      downloadActiveReelBtn.textContent = "📥 Resolving...";
+      downloadActiveReelBtn.textContent = "Resolving...";
       showResult("Resolving direct MP4 stream for active reel...", "loading");
 
       try {
@@ -234,9 +236,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           saveAs: false,
         });
 
-        showResult(`📥 Downloaded active reel to Downloads/ViralMotion_Videos/${filename}!`, "success");
+        showResult(`Downloaded active reel to Downloads/ViralMotion_Videos/${filename}!`, "success");
       } catch (err) {
-        showResult(`⚠️ ${err.message}`, "error");
+        showResult(err.message, "error");
       } finally {
         downloadActiveReelBtn.disabled = false;
         downloadActiveReelBtn.textContent = "📥 MP4";
@@ -631,6 +633,7 @@ scheduleForm.addEventListener("submit", async (e) => {
     }
 
     const allowDuplicates = Boolean(document.getElementById("allowDuplicates")?.checked);
+    const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
     const startMode = document.getElementById("startModeSelect")?.value || "after_last";
 
     const payload = {
@@ -642,6 +645,7 @@ scheduleForm.addEventListener("submit", async (e) => {
       startMode,
       maxVideos: Math.min(500, maxVideos),
       allowDuplicates,
+      generateThumbnail,
     };
 
     await submitImportAndPoll(serverUrl, headers, payload, gapHours);
@@ -1003,6 +1007,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
     const payload = {
       channelKey,
       allowDuplicates: true,
+      generateThumbnail: Boolean(document.getElementById("autoGenerateThumb")?.checked),
       items: selected.map((v) => ({
         url: v.url,
         caption: v.caption,
