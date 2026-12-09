@@ -173,7 +173,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Auto-switch to Web Video Grabber for FastDL/SaveInsta tools
         setTimeout(() => switchTab("grabber"), 200);
       } else if (tab.url.includes("instagram.com")) {
-        // Ask content script for currently playing/visible reel
+        const isSinglePostUrl = /instagram\.com\/(?:reel|p|tv)\//i.test(tab.url);
+        const profileMatch = !isSinglePostUrl ? tab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/) : null;
+        const detectedProfile =
+          profileMatch && profileMatch[1] && !["explore", "direct", "stories", "reels", "p", "reel", "tv"].includes(profileMatch[1].toLowerCase())
+            ? profileMatch[1]
+            : null;
+
+        // Auto-detect Instagram profile handle OR single reel URL into input
+        if (isSinglePostUrl) {
+          instaInput.value = tab.url;
+        } else if (detectedProfile) {
+          instaInput.value = `@${detectedProfile}`;
+        }
+
+        // Ask content script for currently playing/visible reel (for the quick-action card only; do not overwrite a profile URL!)
         try {
           const reelRes = await chrome.tabs.sendMessage(tab.id, { type: "GET_ACTIVE_REEL" });
           if (reelRes?.success && reelRes.reel) {
@@ -185,22 +199,12 @@ document.addEventListener("DOMContentLoaded", async () => {
               if (activeReelThumb && currentActiveReel.thumbnail) activeReelThumb.src = currentActiveReel.thumbnail;
               if (activeReelMeta) activeReelMeta.textContent = `Ready for 1-click schedule (${currentActiveReel.shortcode || "Reel"})`;
             }
-            if (instaInput) {
+            if (instaInput && isSinglePostUrl && !instaInput.value) {
               instaInput.value = currentActiveReel.postUrl || tab.url;
             }
           }
         } catch {
           // Content script not ready or not on a reel
-        }
-
-        // Auto-detect Instagram profile or reel URL into input
-        if (tab.url.includes("instagram.com/reel/") || tab.url.includes("instagram.com/p/")) {
-          instaInput.value = tab.url;
-        } else if (tab.url.includes("instagram.com/")) {
-          const match = tab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/);
-          if (match && match[1] && !["explore", "direct", "stories", "reels"].includes(match[1])) {
-            instaInput.value = `@${match[1]}`;
-          }
         }
       }
 
@@ -210,6 +214,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (err) {
     console.debug("Error querying active tab:", err);
   }
+
+  // Restore any ongoing/recent non-stop background task & subscribe to live updates
+  try {
+    const { activeBackgroundTask } = await chrome.storage.local.get("activeBackgroundTask");
+    if (activeBackgroundTask) {
+      const ageMs = Date.now() - (activeBackgroundTask.updatedAt || 0);
+      const isActive = ["harvesting", "resolving", "uploading", "polling", "downloading"].includes(activeBackgroundTask.status);
+      if (isActive || ageMs < 10 * 60_000) {
+        renderBackgroundTaskState(activeBackgroundTask);
+      } else {
+        void chrome.runtime.sendMessage({ type: "CLEAR_BACKGROUND_TASK" });
+      }
+    }
+  } catch {}
+
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes.activeBackgroundTask) {
+      renderBackgroundTaskState(changes.activeBackgroundTask.newValue);
+    }
+  });
 
   // Active Reel Quick Action Button Listeners
   if (scheduleActiveReelBtn) {
@@ -224,76 +248,44 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
 
-      scheduleActiveReelBtn.disabled = true;
-      scheduleActiveReelBtn.textContent = "Scheduling...";
-      showResult(`Scheduling active reel "${currentActiveReel.title.slice(0, 30)}..." to YouTube...`, "loading");
+      const startMode = document.getElementById("startModeSelect")?.value || "after_last";
+      const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
+      await chrome.storage.local.set({ lastChannelKey: channelKey, lastGapHours: gapHours });
 
-      try {
-        let sessionCookie = null;
-        try {
-          sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
-        } catch {}
-
-        const headers = { "Content-Type": "application/json" };
-        if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
-
-        const startMode = document.getElementById("startModeSelect")?.value || "after_last";
-        const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
-        const payload = {
-          channelKey,
-          items: [{
-            url: currentActiveReel.url,
-            caption: currentActiveReel.caption,
-            thumbnail: currentActiveReel.thumbnail,
-            shortcode: currentActiveReel.shortcode,
-            postUrl: currentActiveReel.postUrl,
-            handle: currentActiveReel.handle,
-          }],
-          intervalMinutes: Math.round(gapHours * 60),
-          startMode,
-          generateThumbnail,
-          maxVideos: 1,
-        };
-
-        await submitImportAndPoll(serverUrl, headers, payload, gapHours);
-      } catch (err) {
-        showResult(err.message, "error");
-      } finally {
-        scheduleActiveReelBtn.disabled = false;
-        scheduleActiveReelBtn.textContent = "Schedule This Reel Now";
-      }
+      showResult(`Starting background schedule for "${(currentActiveReel.title || "Reel").slice(0, 32)}..." — you can minimize or switch tabs safely.`, "loading");
+      await chrome.runtime.sendMessage({
+        type: "START_BACKGROUND_IMPORT",
+        serverUrl,
+        channelKey,
+        items: [{
+          url: currentActiveReel.url,
+          caption: currentActiveReel.caption,
+          thumbnail: currentActiveReel.thumbnail,
+          shortcode: currentActiveReel.shortcode,
+          postUrl: currentActiveReel.postUrl,
+          handle: currentActiveReel.handle,
+        }],
+        gapHours,
+        startMode,
+        maxVideos: 1,
+        allowDuplicates: true,
+        generateThumbnail,
+        sourceTabId: activeTab?.id || null,
+      });
     });
   }
 
   if (downloadActiveReelBtn) {
     downloadActiveReelBtn.addEventListener("click", async () => {
       if (!currentActiveReel) return;
-      downloadActiveReelBtn.disabled = true;
-      downloadActiveReelBtn.textContent = "Resolving...";
-      showResult("Resolving direct MP4 stream for active reel...", "loading");
-
-      try {
-        const directUrl = await resolveDirectVideoDownloadUrl(currentActiveReel);
-        if (!directUrl) {
-          throw new Error("Could not resolve MP4 stream for this reel.");
-        }
-
-        const sanitized = buildSafeDownloadName(currentActiveReel.title || currentActiveReel.caption, 0);
-        const filename = `ViralMotion_${sanitized}_${Date.now()}.mp4`;
-
-        await chrome.downloads.download({
-          url: directUrl,
-          filename: `ViralMotion_Videos/${filename}`,
-          saveAs: false,
-        });
-
-        showResult(`Downloaded active reel to Downloads/ViralMotion_Videos/${filename}!`, "success");
-      } catch (err) {
-        showResult(err.message, "error");
-      } finally {
-        downloadActiveReelBtn.disabled = false;
-        downloadActiveReelBtn.textContent = "Download MP4";
-      }
+      const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+      showResult("Starting background MP4 download for active reel...", "loading");
+      await chrome.runtime.sendMessage({
+        type: "START_BACKGROUND_DOWNLOAD",
+        serverUrl,
+        videos: [currentActiveReel],
+        sourceTabId: activeTab?.id || null,
+      });
     });
   }
 
@@ -467,7 +459,7 @@ async function fetchChannelsAndHistory() {
   }
 }
 
-// ---------------- 3. TAB 1: SCHEDULE FORM ----------------
+// ---------------- 3. TAB 1: SCHEDULE FORM (NON-STOP BACKGROUND WORKER) ----------------
 scheduleForm.addEventListener("submit", async (e) => {
   e.preventDefault();
 
@@ -477,20 +469,20 @@ scheduleForm.addEventListener("submit", async (e) => {
   const maxVideos = Number(videoCountSelect.value) || 50;
   const gapHours = Number(gapHoursSelect.value) || 3;
 
-  // Auto-detect from currently playing reel or active tab URL if input was left blank
+  // Auto-detect from active tab (prioritize profile handle on profile tabs; single reel only on /reel/ tabs)
   if (!inputVal) {
-    if (currentActiveReel?.postUrl || currentActiveReel?.url) {
-      inputVal = currentActiveReel.postUrl || currentActiveReel.url;
-      instaInput.value = inputVal;
-    } else if (activeTab?.url && (activeTab.url.includes("instagram.com/reel/") || activeTab.url.includes("instagram.com/p/"))) {
+    if (activeTab?.url && /instagram\.com\/(?:reel|p|tv)\//i.test(activeTab.url)) {
       inputVal = activeTab.url;
       instaInput.value = inputVal;
     } else if (activeTab?.url && activeTab.url.includes("instagram.com/")) {
       const match = activeTab.url.match(/instagram\.com\/([a-zA-Z0-9._]+)/);
-      if (match && match[1] && !["explore", "direct", "stories", "reels"].includes(match[1])) {
+      if (match && match[1] && !["explore", "direct", "stories", "reels", "reel", "p", "tv"].includes(match[1].toLowerCase())) {
         inputVal = `@${match[1]}`;
         instaInput.value = inputVal;
       }
+    } else if (currentActiveReel?.postUrl || currentActiveReel?.url) {
+      inputVal = currentActiveReel.postUrl || currentActiveReel.url;
+      instaInput.value = inputVal;
     }
   }
 
@@ -503,210 +495,112 @@ scheduleForm.addEventListener("submit", async (e) => {
     return;
   }
 
+  const allowDuplicates = Boolean(document.getElementById("allowDuplicates")?.checked);
+  const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
+  const startMode = document.getElementById("startModeSelect")?.value || "after_last";
+
   await chrome.storage.local.set({ lastChannelKey: channelKey, lastGapHours: gapHours });
 
-  submitBtn.disabled = true;
-  submitBtnText.textContent = "Downloading & Scheduling...";
-  showResult("Server is importing videos, generating titles & captions, and scheduling with 3-hour gaps...", "loading");
+  // Classify single video URL vs Instagram profile URL/handle properly
+  const isSingleMediaUrl =
+    /^https?:\/\//i.test(inputVal) &&
+    (/instagram\.com\/(?:reel|p|tv)\//i.test(inputVal) ||
+      /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(inputVal) ||
+      /cdninstagram|fbcdn|googlevideo|fastdl|snapinsta/i.test(inputVal));
 
   try {
-    let sessionCookie = null;
-    try {
-      sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
-    } catch {}
-
-    const headers = { "Content-Type": "application/json" };
-    if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
-
-    // 1. If user entered a direct video/reel URL -> Schedule ONLY this 1 video
-    let payloadItems = undefined;
-    const isUrl = inputVal.startsWith("http");
-
-    if (isUrl) {
-      const targetShortcode = inputVal.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
-
-      if (currentActiveReel && (currentActiveReel.shortcode === targetShortcode || currentActiveReel.postUrl?.includes(targetShortcode))) {
-        payloadItems = [{
+    if (isSingleMediaUrl) {
+      const targetShortcode = inputVal.match(/\/(?:reel|p|tv)\/([a-zA-Z0-9_-]+)/)?.[1];
+      let singleItem = null;
+      if (currentActiveReel && targetShortcode && (currentActiveReel.shortcode === targetShortcode || currentActiveReel.postUrl?.includes(targetShortcode))) {
+        singleItem = {
           url: currentActiveReel.directMp4 || currentActiveReel.url,
           caption: currentActiveReel.caption,
           thumbnail: currentActiveReel.thumbnail,
           shortcode: currentActiveReel.shortcode,
           postUrl: currentActiveReel.postUrl,
           handle: currentActiveReel.handle,
-        }];
+        };
       } else if (discoveredVideos.length > 0 && targetShortcode) {
-        const found = discoveredVideos.find((v) => (v.shortcode === targetShortcode || v.postUrl?.includes(targetShortcode)));
+        const found = discoveredVideos.find((v) => v.shortcode === targetShortcode || v.postUrl?.includes(targetShortcode));
         if (found) {
-          payloadItems = [{
+          singleItem = {
             url: found.url,
             caption: found.caption,
             thumbnail: found.thumbnail,
             shortcode: found.shortcode,
             postUrl: found.postUrl,
             handle: found.handle,
-          }];
+          };
         }
       }
 
-      // If not yet resolved from memory, query active tab in-page resolver (runs with browser session)
-      if (!payloadItems || payloadItems.length === 0) {
-        if (activeTab?.id && targetShortcode) {
-          showResult("Resolving reel video stream from browser...", "loading");
-          try {
-            const pageRes = await chrome.tabs.sendMessage(activeTab.id, {
-              type: "RESOLVE_REEL_MP4",
-              shortcode: targetShortcode,
-              postUrl: inputVal,
-            });
-            if (pageRes?.success && pageRes.directUrl) {
-              payloadItems = [{
-                url: pageRes.directUrl,
-                caption: pageRes.caption || currentActiveReel?.caption || `Instagram Reel #${targetShortcode}`,
-                thumbnail: pageRes.thumbnail || currentActiveReel?.thumbnail,
-                shortcode: targetShortcode,
-                postUrl: inputVal,
-                handle: pageRes.handle || currentActiveReel?.handle,
-              }];
-            }
-          } catch {}
-        }
-      }
+      showResult("Scheduling video in background... You can minimize or switch tabs safely.", "loading");
+      await chrome.runtime.sendMessage({
+        type: "START_BACKGROUND_IMPORT",
+        serverUrl,
+        channelKey,
+        urls: [inputVal],
+        items: singleItem ? [singleItem] : undefined,
+        gapHours,
+        startMode,
+        maxVideos: 1,
+        allowDuplicates,
+        generateThumbnail,
+        sourceTabId: activeTab?.id || null,
+      });
     } else {
-      // User entered an @handle: Check if we already scanned this profile in active tab
-      const cleanUser = inputVal.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").split("/")[0].split("?")[0].trim();
-      const isInstagramProfile = activeTab?.url && (activeTab.url.includes(`instagram.com/${cleanUser}`) || inputVal.startsWith("@"));
+      const cleanUser = inputVal
+        .replace(/^@/, "")
+        .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+        .split("/")[0]
+        .split("?")[0]
+        .trim();
 
-      if (isInstagramProfile && discoveredVideos.length > 0) {
-        const candidateList = allowDuplicates ? discoveredVideos : discoveredVideos.filter((v) => !v.isAlreadyImported);
-        const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
-        if (toSend.length > 0) {
-          payloadItems = toSend.map((v) => ({
-            url: v.url,
-            caption: v.caption,
-            thumbnail: v.thumbnail,
-            shortcode: v.shortcode,
-            postUrl: v.postUrl,
-            handle: v.handle || cleanUser,
-          }));
-        }
+      if (!cleanUser) {
+        showResult("Invalid Instagram profile handle or URL.", "error");
+        return;
       }
 
-      // 1. Try direct browser-origin API fetch with user's Chrome session & cookies
-      if (!payloadItems || payloadItems.length === 0) {
-        showResult(`Fetching public reels for @${cleanUser} directly from Chrome...`, "loading");
-        try {
-          const igApiUrl = `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(cleanUser)}`;
-          const igRes = await fetch(igApiUrl, {
-            headers: {
-              "X-IG-App-ID": "936619743392459",
-              Accept: "*/*",
-            },
-            signal: AbortSignal.timeout(6000),
-          });
-          if (igRes.ok) {
-            const igData = await igRes.json();
-            const edges = igData?.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
-            const candidateVideos = [];
-            for (const edge of edges) {
-              const node = edge.node;
-              if (!node || !node.is_video) continue;
-              const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${cleanUser}`;
-              const shortcode = node.shortcode;
-              const directUrl = node.video_url || (shortcode ? `https://www.instagram.com/reel/${shortcode}/` : null);
-              if (directUrl) {
-                candidateVideos.push({
-                  url: directUrl,
-                  caption,
-                  thumbnail: node.display_url,
-                  shortcode,
-                  postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
-                  handle: cleanUser,
-                });
-              }
-            }
-            if (candidateVideos.length > 0) {
-              discoveredVideos = candidateVideos.map((v) => ({
-                ...v,
-                isAlreadyImported: importedUrlsSet.has(v.url.toLowerCase()) || (v.postUrl ? importedUrlsSet.has(v.postUrl.toLowerCase()) : false),
-              }));
-              const candidateList = allowDuplicates
-                ? candidateVideos
-                : candidateVideos.filter((v) => !importedUrlsSet.has(v.url.toLowerCase()) && (!v.postUrl || !importedUrlsSet.has(v.postUrl.toLowerCase())));
-              payloadItems = (candidateList.length > 0 ? candidateList : candidateVideos).slice(0, maxVideos);
-            }
-          }
-        } catch (err) {
-          console.warn("Direct browser IG API fetch error:", err);
-        }
-      }
-
-      // 2. Fallback: Query or open profile tab in active Chrome window
-      if (!payloadItems || payloadItems.length === 0) {
-        const targetProfileUrl = `https://www.instagram.com/${cleanUser}/reels/`;
-        const allTabs = await chrome.tabs.query({});
-        let igTab = allTabs.find((t) => t.url && t.url.includes(`instagram.com/${cleanUser}`));
-
-        if (!igTab || !igTab.id) {
-          igTab = await chrome.tabs.create({ url: targetProfileUrl, active: true });
-          showResult(`Opened @${cleanUser} profile in Chrome! Harvesting reels from active page...`, "loading");
-          await new Promise((r) => setTimeout(r, 2500));
-        } else {
-          await chrome.tabs.update(igTab.id, { active: true });
-        }
-
-        try {
-          let scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
-          if (!scanRes || !scanRes.videos || scanRes.videos.length === 0) {
-            await chrome.scripting.executeScript({ target: { tabId: igTab.id }, files: ["content.js"] }).catch(() => null);
-            await new Promise((r) => setTimeout(r, 800));
-            scanRes = await chrome.tabs.sendMessage(igTab.id, { type: "SCAN_VIDEOS" }).catch(() => null);
-          }
-
-          if (scanRes && Array.isArray(scanRes.videos) && scanRes.videos.length > 0) {
-            discoveredVideos = scanRes.videos;
-            const candidateList = allowDuplicates ? discoveredVideos : discoveredVideos.filter((v) => !v.isAlreadyImported);
-            const toSend = (candidateList.length > 0 ? candidateList : discoveredVideos).slice(0, maxVideos);
-            payloadItems = toSend.map((v) => ({
+      // If user already scanned enough videos on this exact profile tab, pass them directly; otherwise let background worker paginate up to maxVideos
+      const onSameProfile = Boolean(activeTab?.url && activeTab.url.toLowerCase().includes(`instagram.com/${cleanUser.toLowerCase()}`));
+      const eligiblePreScanned = onSameProfile
+        ? (allowDuplicates ? discoveredVideos : discoveredVideos.filter((v) => !v.isAlreadyImported))
+        : [];
+      const preScannedSlice =
+        eligiblePreScanned.length >= maxVideos
+          ? eligiblePreScanned.slice(0, maxVideos).map((v) => ({
               url: v.url,
               caption: v.caption,
               thumbnail: v.thumbnail,
               shortcode: v.shortcode,
               postUrl: v.postUrl,
-              handle: cleanUser,
-            }));
-          }
-        } catch {}
-      }
+              handle: v.handle || cleanUser,
+            }))
+          : undefined;
 
-      if (!payloadItems || payloadItems.length === 0) {
-        throw new Error(
-          `Could not harvest reels for @${cleanUser}. Please click "Open Profile & Harvest All Reels" to load the profile in your browser first, then click Download!`
-        );
-      }
+      showResult(
+        `Starting background harvest & auto-schedule for @${cleanUser} (up to ${maxVideos} video(s), ${gapHours}h gap)... You can minimize or switch tabs safely.`,
+        "loading",
+      );
+
+      await chrome.runtime.sendMessage({
+        type: "START_BACKGROUND_IMPORT",
+        serverUrl,
+        channelKey,
+        handle: cleanUser,
+        items: preScannedSlice,
+        gapHours,
+        startMode,
+        maxVideos: Math.min(500, maxVideos),
+        allowDuplicates,
+        generateThumbnail,
+        sourceTabId: activeTab?.id || null,
+        importedUrls: Array.from(importedUrlsSet),
+      });
     }
-
-    const allowDuplicates = Boolean(document.getElementById("allowDuplicates")?.checked);
-    const generateThumbnail = Boolean(document.getElementById("autoGenerateThumb")?.checked);
-    const startMode = document.getElementById("startModeSelect")?.value || "after_last";
-
-    const payload = {
-      channelKey,
-      handle: isUrl ? undefined : inputVal,
-      urls: isUrl ? [inputVal] : undefined,
-      items: payloadItems,
-      intervalMinutes: Math.round(gapHours * 60),
-      startMode,
-      maxVideos: Math.min(500, maxVideos),
-      allowDuplicates,
-      generateThumbnail,
-    };
-
-    await submitImportAndPoll(serverUrl, headers, payload, gapHours);
   } catch (err) {
-    showResult(err.message, "error");
-  } finally {
-    submitBtn.disabled = false;
-    submitBtnText.textContent = `Download & Auto-Schedule (${gapHours}h Gap)`;
+    showResult(err?.message || "Failed to start background schedule.", "error");
   }
 });
 
@@ -929,124 +823,78 @@ async function resolveDirectVideoDownloadUrl(vid) {
   return `${serverUrl}/api/instagram/download-stream?url=${encodeURIComponent(postUrl || vid.url)}&title=${encodeURIComponent(sanitizedTitle)}`;
 }
 
-// ---------------- 5. BULK ACTIONS ----------------
-// A. Download Selected to PC
-bulkDownloadBtn.addEventListener("click", async () => {
-  const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]);
-  if (selected.length === 0) return;
+// ---------------- 5. BULK ACTIONS (NON-STOP BACKGROUND WORKER) ----------------
+function setActionButtonsDisabled(disabled) {
+  if (submitBtn) submitBtn.disabled = disabled;
+  if (bulkScheduleBtn) bulkScheduleBtn.disabled = disabled;
+  if (bulkDownloadBtn) bulkDownloadBtn.disabled = disabled;
+  if (scheduleActiveReelBtn) scheduleActiveReelBtn.disabled = disabled;
+  if (downloadActiveReelBtn) downloadActiveReelBtn.disabled = disabled;
+}
 
-  bulkDownloadBtn.disabled = true;
-  showResult(`Starting bulk download of ${selected.length} video(s) to PC...`, "loading");
+function renderBackgroundTaskState(task) {
+  if (!task) return;
+  const activeStates = new Set(["harvesting", "resolving", "uploading", "polling", "downloading"]);
+  const isRunning = activeStates.has(task.status);
+  setActionButtonsDisabled(isRunning);
 
-  let successCount = 0;
-  let skippedCount = 0;
-
-  for (let i = 0; i < selected.length; i++) {
-    const vid = selected[i];
-    try {
-      showResult(`Downloading video ${i + 1} of ${selected.length}...`, "loading");
-      const directUrl = await resolveDirectVideoDownloadUrl(vid);
-
-      if (!directUrl || (!directUrl.includes(".mp4") && !directUrl.includes("cdninstagram") && !directUrl.includes("fbcdn") && !directUrl.includes("/api/instagram/download-stream"))) {
-        console.warn(`[Bulk Download] Skipping ${vid.url} - could not resolve stream.`);
-        skippedCount++;
-        continue;
-      }
-
-      const sanitized = buildSafeDownloadName(vid.title || vid.caption, i);
-      const filename = `ViralMotion_${sanitized}_${Date.now()}_${i + 1}.mp4`;
-
-      await chrome.downloads.download({
-        url: directUrl,
-        filename: `ViralMotion_Videos/${filename}`,
-        saveAs: false,
-      });
-      successCount++;
-    } catch (err) {
-      console.warn("Download failed for:", vid.url, err);
+  if (isRunning) {
+    if (submitBtnText) {
+      submitBtnText.textContent = task.total
+        ? `Running (${task.imported || task.processed || 0}/${task.total})...`
+        : "Running in Background...";
     }
-  }
-
-  if (successCount > 0) {
-    showResult(`Downloaded ${successCount} MP4 video(s) directly to your PC (Downloads/ViralMotion_Videos).${skippedCount > 0 ? ` (${skippedCount} non-video pages skipped).` : ""}`, "success");
-  } else {
-    showResult(`Could not resolve MP4 video stream for ${selected.length} video(s). Please use "Send Selected to YouTube" for direct server-side import.`, "error");
-  }
-  bulkDownloadBtn.disabled = false;
-});
-
-// Shared background import submit & live progress tracker (zero 504 timeouts for 100+ videos)
-async function submitImportAndPoll(serverUrl, headers, payload, gapHours) {
-  const res = await fetch(`${serverUrl}/api/instagram/import`, {
-    method: "POST",
-    headers,
-    credentials: "include",
-    body: JSON.stringify(payload),
-  });
-
-  const contentType = String(res.headers.get("content-type") || "");
-  let data;
-  if (contentType.includes("application/json")) {
-    data = await res.json();
-  } else {
-    const resText = await res.text();
-    const cleanErr = resText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    throw new Error(`Server returned HTTP ${res.status}: ${cleanErr.slice(0, 100) || "Unexpected response"}`);
-  }
-
-  if (!res.ok || !data.success) {
-    throw new Error(data.error || "Failed to start import.");
-  }
-
-  if (data.async && data.importJobId) {
+    const progressText =
+      task.total > 0
+        ? `<strong>${task.type === "download" ? "Downloading MP4s" : "Auto-Scheduling"} (${task.imported || task.processed || 0}/${task.total})</strong>`
+        : `<strong>${task.type === "download" ? "Downloading MP4s" : "Auto-Scheduling"} in Background...</strong>`;
     showResult(
-      `<strong>Background Import Started!</strong> (${data.totalRequested || payload.items?.length || ""} video(s))<br>` +
-      `<span style="font-size:11px; color:#cbd5e1;">${data.currentMessage || "Downloading & scheduling in background..."}</span>`,
-      "loading"
+      `${progressText}<br>` +
+      `<span style="font-size:11px; color:#cbd5e1;">${task.message || "Working..."}</span><br>` +
+      `<span style="font-size:10px; color:#94a3b8;">Runs non-stop even if you minimize this popup or switch tabs.</span>`,
+      "loading",
     );
+    return;
+  }
 
-    const jobId = data.importJobId;
-    while (true) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const statusRes = await fetch(`${serverUrl}/api/instagram/import-status/${encodeURIComponent(jobId)}`, {
-        method: "GET",
-        headers,
-        credentials: "include",
-      });
-      if (!statusRes.ok) break;
-      const job = await statusRes.json();
+  syncGapAndScheduleUI();
+  if (scheduleActiveReelBtn) scheduleActiveReelBtn.textContent = "Schedule This Reel Now";
+  if (downloadActiveReelBtn) downloadActiveReelBtn.textContent = "Download MP4";
 
-      if (job.status === "completed") {
-        void fetchChannelsAndHistory();
-        const skippedMsg = job.skippedCount > 0 ? ` (${job.skippedCount} duplicates skipped)` : "";
-        showResult(
-          `<strong>Success!</strong> ${job.importedCount} video(s) scheduled with a ${gapHours}h gap!${skippedMsg}<br><br>` +
-          `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
-          "success"
-        );
-        return;
-      }
-
-      if (job.status === "failed") {
-        throw new Error(job.error || job.currentMessage || "Background import failed.");
-      }
-
+  if (task.status === "completed") {
+    void fetchChannelsAndHistory();
+    if (task.type === "download") {
       showResult(
-        `<strong>Importing in Background (${job.importedCount}/${job.totalRequested})...</strong><br>` +
-        `<span style="font-size:11px; color:#cbd5e1;">${job.currentMessage || "Processing videos..."} You can keep using your browser safely.</span>`,
-        "loading"
+        `<strong>Download Complete!</strong><br>${task.message || "Videos downloaded to Downloads/ViralMotion_Videos."}`,
+        "success",
+      );
+    } else {
+      const studioUrl = task.serverUrl || serverUrlInput.value.trim().replace(/\/+$/, "");
+      showResult(
+        `<strong>Success!</strong> ${task.message || `${task.imported || 0} video(s) scheduled!`}<br><br>` +
+        `<a href="${studioUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
+        "success",
       );
     }
-  } else {
-    void fetchChannelsAndHistory();
-    const skippedMsg = data.skippedCount > 0 ? ` (${data.skippedCount} duplicates skipped)` : "";
-    showResult(
-      `<strong>Success!</strong> ${data.importedCount} video(s) scheduled with a ${gapHours}h gap!${skippedMsg}<br><br>` +
-      `<a href="${serverUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
-      "success"
-    );
+  } else if (task.status === "failed") {
+    showResult(`<strong>Error:</strong> ${task.error || task.message || "Background task failed."}`, "error");
   }
 }
+
+// A. Download Selected to PC (Non-stop background downloads)
+bulkDownloadBtn.addEventListener("click", async () => {
+  const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]).filter(Boolean);
+  if (selected.length === 0) return;
+
+  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+  showResult(`Starting non-stop background download for ${selected.length} video(s)... You can minimize or switch tabs safely.`, "loading");
+  await chrome.runtime.sendMessage({
+    type: "START_BACKGROUND_DOWNLOAD",
+    serverUrl,
+    videos: selected,
+    sourceTabId: activeTab?.id || null,
+  });
+});
 
 // Keep Start Schedule From selectors synced across tabs
 const startModeSelectEl = document.getElementById("startModeSelect");
@@ -1062,9 +910,9 @@ if (startModeSelectEl && grabberStartModeEl) {
   });
 }
 
-// B. Send Selected to YouTube Studio (3h Gap)
+// B. Send Selected to YouTube Studio (Non-stop background worker for ALL 30+ selected videos)
 bulkScheduleBtn.addEventListener("click", async () => {
-  const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]);
+  const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]).filter(Boolean);
   if (selected.length === 0) return;
 
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
@@ -1078,42 +926,32 @@ bulkScheduleBtn.addEventListener("click", async () => {
     return;
   }
 
-  bulkScheduleBtn.disabled = true;
-  showResult(`Sending ${selected.length} video(s) to Studio background scheduler (${startMode === "after_last" ? "after last scheduled video" : "starting in 15 mins"})...`, "loading");
+  await chrome.storage.local.set({ lastChannelKey: channelKey, lastGapHours: gapHours });
+  showResult(
+    `Starting non-stop background scheduling for all ${selected.length} selected video(s) (${gapHours}h gap)... You can minimize or switch tabs safely.`,
+    "loading",
+  );
 
-  try {
-    let sessionCookie = null;
-    try {
-      sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
-    } catch {}
-
-    const headers = { "Content-Type": "application/json" };
-    if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
-
-    const payload = {
-      channelKey,
-      allowDuplicates: true,
-      generateThumbnail: Boolean(document.getElementById("autoGenerateThumb")?.checked),
-      items: selected.map((v) => ({
-        url: v.url,
-        caption: v.caption,
-        thumbnail: v.thumbnail,
-        shortcode: v.shortcode,
-        postUrl: v.postUrl,
-        handle: v.handle,
-      })),
-      intervalMinutes: Math.round(gapHours * 60),
-      startMode,
-      maxVideos: Math.min(500, selected.length),
-    };
-
-    await submitImportAndPoll(serverUrl, headers, payload, gapHours);
-  } catch (err) {
-    showResult(err.message, "error");
-  } finally {
-    bulkScheduleBtn.disabled = false;
-    syncGapAndScheduleUI();
-  }
+  await chrome.runtime.sendMessage({
+    type: "START_BACKGROUND_IMPORT",
+    serverUrl,
+    channelKey,
+    allowDuplicates: true,
+    generateThumbnail: Boolean(document.getElementById("autoGenerateThumb")?.checked),
+    items: selected.map((v) => ({
+      url: v.url,
+      caption: v.caption || v.title,
+      thumbnail: v.thumbnail,
+      shortcode: v.shortcode,
+      postUrl: v.postUrl,
+      handle: v.handle,
+    })),
+    gapHours,
+    startMode,
+    maxVideos: Math.min(500, selected.length),
+    sourceTabId: activeTab?.id || null,
+    importedUrls: Array.from(importedUrlsSet),
+  });
 });
 
 function showResult(message, type) {

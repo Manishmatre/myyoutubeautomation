@@ -134,11 +134,11 @@
               const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${currentHandle}`;
               const shortcode = node.shortcode;
 
-              // Check direct video URL on node
-              if (node.is_video && node.video_url) {
+              // Check direct video URL or shortcode on node
+              if (node.is_video && (node.video_url || shortcode)) {
                 addVideo({
-                  url: node.video_url,
-                  title: caption ? caption.slice(0, 60) : `Reel (${shortcode})`,
+                  url: node.video_url || `https://www.instagram.com/reel/${shortcode}/`,
+                  title: caption ? caption.slice(0, 85) : `Reel (${shortcode})`,
                   caption,
                   thumbnail: node.display_url,
                   shortcode,
@@ -151,16 +151,71 @@
               const sidecarChildren = node.edge_sidecar_to_children?.edges ?? [];
               for (const childEdge of sidecarChildren) {
                 const childNode = childEdge?.node;
-                if (childNode?.is_video && childNode?.video_url) {
+                if (childNode?.is_video && (childNode?.video_url || childNode?.shortcode || shortcode)) {
+                  const sc = childNode.shortcode || shortcode;
                   addVideo({
-                    url: childNode.video_url,
-                    title: caption ? caption.slice(0, 60) : `Reel (${childNode.shortcode || shortcode})`,
+                    url: childNode.video_url || `https://www.instagram.com/reel/${sc}/`,
+                    title: caption ? caption.slice(0, 85) : `Reel (${sc})`,
                     caption,
                     thumbnail: childNode.display_url,
-                    shortcode: childNode.shortcode || shortcode,
-                    postUrl: `https://www.instagram.com/reel/${childNode.shortcode || shortcode}/`,
+                    shortcode: sc,
+                    postUrl: `https://www.instagram.com/reel/${sc}/`,
                     handle: currentHandle,
                   });
+                }
+              }
+            }
+
+            // Paginate Reels clips API in-browser so 30-150+ reels are captured cleanly
+            const targetUserId = user?.id;
+            if (targetUserId) {
+              const csrfMatch = document.cookie.match(/csrftoken=([^;]+)/);
+              const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1]) : "";
+              let maxId = "";
+              for (let page = 0; page < 8; page++) {
+                try {
+                  const form = new URLSearchParams({
+                    target_user_id: String(targetUserId),
+                    page_size: "50",
+                    include_feed_video: "true",
+                  });
+                  if (maxId) form.set("max_id", maxId);
+                  const clipsRes = await fetch("/api/v1/clips/user/", {
+                    method: "POST",
+                    headers: {
+                      "X-IG-App-ID": "936619743392459",
+                      "X-Requested-With": "XMLHttpRequest",
+                      ...(csrfToken ? { "X-CSRFToken": csrfToken } : {}),
+                      "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                    body: form.toString(),
+                    credentials: "include",
+                  });
+                  if (!clipsRes.ok) break;
+                  const clipsData = await clipsRes.json();
+                  const clipItems = clipsData?.items ?? [];
+                  if (clipItems.length === 0) break;
+                  for (const ci of clipItems) {
+                    const m = ci?.media;
+                    if (!m) continue;
+                    const sc = m.code;
+                    const directUrl = m.video_versions?.[0]?.url || (sc ? `https://www.instagram.com/reel/${sc}/` : null);
+                    if (!directUrl) continue;
+                    const cap = m.caption?.text || `Reel from @${currentHandle}`;
+                    addVideo({
+                      url: directUrl,
+                      title: cap.slice(0, 85),
+                      caption: cap,
+                      thumbnail: m.image_versions2?.candidates?.[0]?.url || null,
+                      shortcode: sc,
+                      postUrl: sc ? `https://www.instagram.com/reel/${sc}/` : undefined,
+                      handle: currentHandle,
+                    });
+                  }
+                  if (!clipsData?.paging_info?.more_available || !clipsData?.paging_info?.max_id) break;
+                  maxId = clipsData.paging_info.max_id;
+                } catch {
+                  break;
                 }
               }
             }

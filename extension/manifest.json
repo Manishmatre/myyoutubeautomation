@@ -14,7 +14,8 @@
     "storage",
     "scripting",
     "downloads",
-    "cookies"
+    "cookies",
+    "alarms"
   ],
   "host_permissions": [
     "https://myyoutube.arionextech.in/*",

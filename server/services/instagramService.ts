@@ -113,6 +113,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       return;
     }
 
+    const isIgHost = /instagram\.com|cdninstagram\.com|fbcdn\.net/i.test(parsedUrl.hostname);
     const client = parsedUrl.protocol === "http:" ? http : https;
     const request = client.get(
       url,
@@ -120,6 +121,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Referer: isIgHost ? "https://www.instagram.com/" : `${parsedUrl.origin}/`,
           Accept: "*/*",
         },
       },
@@ -187,7 +189,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       reject(err);
     });
 
-    request.setTimeout(12_000, () => {
+    request.setTimeout(35_000, () => {
       request.destroy();
       try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(new Error("Video download timed out"));
@@ -195,7 +197,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
   });
 }
 
-async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 1): Promise<number> {
+async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 2): Promise<number> {
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -232,7 +234,7 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
       const timer = setTimeout(() => {
         try { proc.kill("SIGKILL"); } catch { /* ignore kill error */ }
         resolve(false);
-      }, 12_000);
+      }, 35_000);
 
       proc.on("close", (code) => {
         clearTimeout(timer);
@@ -330,7 +332,7 @@ export async function resolveReelFromEmbed(shortcode: string, cookie?: string): 
     };
     if (cookie) headers["Cookie"] = cookie;
 
-    const res = await fetch(embedUrl, { headers, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(embedUrl, { headers, signal: AbortSignal.timeout(10_000) });
 
     if (res.ok) {
       const html = await res.text();
@@ -491,12 +493,13 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
       headers["Cookie"] = cookie;
     }
 
-    const res = await fetch(profileUrl, { headers, signal: AbortSignal.timeout(5000) });
+    const res = await fetch(profileUrl, { headers, signal: AbortSignal.timeout(8000) });
 
     if (res.ok) {
       const data = (await res.json()) as {
         data?: {
           user?: {
+            id?: string;
             edge_owner_to_timeline_media?: {
               edges?: Array<{
                 node?: {
@@ -512,12 +515,15 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
         };
       };
 
+      const userId = data?.data?.user?.id;
+      const seenCodes = new Set<string>();
       const edges = data?.data?.user?.edge_owner_to_timeline_media?.edges ?? [];
       for (const edge of edges) {
         const node = edge.node;
         if (!node?.is_video) continue;
         const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text ?? `Reel from @${username}`;
         const shortcode = node.shortcode;
+        if (shortcode) seenCodes.add(shortcode);
         const postUrl = shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined;
 
         if (node.video_url) {
@@ -540,6 +546,68 @@ export async function resolveInstagramReels(handle: string, maxCount = 50, works
           });
         }
         if (items.length >= maxCount) break;
+      }
+
+      // Paginate Reels clips API when more videos are requested and userId is known
+      if (userId && items.length < maxCount) {
+        let maxId: string | undefined;
+        let pageGuard = 0;
+        while (items.length < maxCount && pageGuard < 15) {
+          pageGuard++;
+          try {
+            const form = new URLSearchParams({
+              target_user_id: String(userId),
+              page_size: "50",
+              include_feed_video: "true",
+            });
+            if (maxId) form.set("max_id", maxId);
+            const clipsRes = await fetch("https://www.instagram.com/api/v1/clips/user/", {
+              method: "POST",
+              headers: {
+                ...headers,
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              body: form.toString(),
+              signal: AbortSignal.timeout(8000),
+            });
+            if (!clipsRes.ok) break;
+            const clipsData = (await clipsRes.json()) as {
+              items?: Array<{
+                media?: {
+                  code?: string;
+                  caption?: { text?: string };
+                  video_versions?: Array<{ url?: string }>;
+                  image_versions2?: { candidates?: Array<{ url?: string }> };
+                };
+              }>;
+              paging_info?: { max_id?: string; more_available?: boolean };
+            };
+            const clipItems = clipsData?.items ?? [];
+            if (clipItems.length === 0) break;
+            for (const ci of clipItems) {
+              const m = ci?.media;
+              if (!m) continue;
+              const shortcode = m.code;
+              if (shortcode && seenCodes.has(shortcode)) continue;
+              if (shortcode) seenCodes.add(shortcode);
+              const videoUrl = m.video_versions?.[0]?.url || (shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined);
+              if (!videoUrl) continue;
+              items.push({
+                url: videoUrl,
+                caption: m.caption?.text ?? `Reel from @${username}`,
+                thumbnail: m.image_versions2?.candidates?.[0]?.url,
+                shortcode,
+                postUrl: shortcode ? `https://www.instagram.com/reel/${shortcode}/` : undefined,
+                handle: username,
+              });
+              if (items.length >= maxCount) break;
+            }
+            if (!clipsData?.paging_info?.more_available || !clipsData?.paging_info?.max_id) break;
+            maxId = clipsData.paging_info.max_id;
+          } catch {
+            break;
+          }
+        }
       }
     }
 
