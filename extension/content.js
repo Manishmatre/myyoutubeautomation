@@ -3,7 +3,65 @@
   if (window.__viralmotion_injected) return;
   window.__viralmotion_injected = true;
 
-  console.log("[ViralMotion v1.2] Content script initialized on:", window.location.href);
+  console.log("[ViralMotion v1.3] Content script initialized on:", window.location.href);
+
+  function isGarbageTitle(str) {
+    if (!str) return true;
+    const s = str.trim().toLowerCase();
+    if (s.length < 2) return true;
+    return /^(document|untitled|instagram|download(\s+video)?|watch|reel|video(\s*#?\d*)?|mp4|web\s*video(\s*download)?|click\s*here|save)$/i.test(s);
+  }
+
+  function cleanTextSnippet(raw) {
+    return (raw || "")
+      .replace(/\s+/g, " ")
+      .replace(/^["'\s]+|["'\s]+$/g, "")
+      .trim();
+  }
+
+  function getPageFallbackMeta() {
+    const ogTitle = cleanTextSnippet(document.querySelector('meta[property="og:title"]')?.getAttribute("content") || "");
+    const ogDesc = cleanTextSnippet(
+      document.querySelector('meta[property="og:description"]')?.getAttribute("content") ||
+      document.querySelector('meta[name="description"]')?.getAttribute("content") || ""
+    );
+    const docTitle = !isGarbageTitle(document.title) ? cleanTextSnippet(document.title) : "";
+    const bestDesc = !isGarbageTitle(ogDesc) ? ogDesc : docTitle;
+    const bestTitle = !isGarbageTitle(ogTitle) ? ogTitle : !isGarbageTitle(bestDesc) ? bestDesc : docTitle;
+    return { bestTitle, bestDesc };
+  }
+
+  function extractCardMetadata(el, fallbackIdx) {
+    const container =
+      el.closest("article, [role='dialog'], .output-item, .download-item, .result-item, .media-card, .card, .item, .download-box, figure, li") ||
+      el.parentElement;
+    const candidates = [];
+    if (container) {
+      container.querySelectorAll("h1, h2, h3, h4, h5, figcaption, .caption, .desc, .title, .info, .card-text, p, span._ap3a, div._a9zs, [dir='auto']").forEach((node) => {
+        const txt = cleanTextSnippet(node.innerText || node.textContent || "");
+        if (txt && !isGarbageTitle(txt)) candidates.push(txt);
+      });
+      const img = container.querySelector("img");
+      const alt = cleanTextSnippet(img?.getAttribute("alt") || "");
+      if (alt && !/thumbnail|avatar|profile\s+picture|download/i.test(alt)) {
+        const stripped = alt.replace(/^(Photo|Video)\s+by\s+[^:]+:\s*/i, "").trim();
+        if (stripped && !isGarbageTitle(stripped)) candidates.push(stripped);
+      }
+    }
+    const attrTitle = cleanTextSnippet(el.getAttribute("title") || el.getAttribute("aria-label") || el.getAttribute("data-title") || "");
+    if (attrTitle && !isGarbageTitle(attrTitle)) candidates.push(attrTitle);
+
+    const { bestTitle, bestDesc } = getPageFallbackMeta();
+    const rawCaption = candidates.sort((a, b) => b.length - a.length)[0] || bestDesc || bestTitle || "";
+    const firstLine = (candidates[0] || rawCaption || "").split(/[\r\n|]+/)[0].trim();
+    const title = !isGarbageTitle(firstLine)
+      ? firstLine.slice(0, 85)
+      : !isGarbageTitle(bestTitle)
+        ? bestTitle.slice(0, 85)
+        : `Captured Video #${fallbackIdx + 1}`;
+    const description = !isGarbageTitle(rawCaption) ? rawCaption : title;
+    return { title, description };
+  }
 
   // 1. Harvest all Instagram reels and web videos with full captions and metadata
   async function extractVideosFromPageAsync() {
@@ -14,17 +72,25 @@
     function addVideo(item) {
       if (!item || !item.url) return;
       const cleanUrl = item.url.trim();
-      if (!cleanUrl) return;
+      if (!cleanUrl || cleanUrl.startsWith("blob:") || cleanUrl.startsWith("data:") || cleanUrl.startsWith("javascript:")) return;
+      if (/\.(jpe?g|png|webp|gif|svg|css|js)(\?.*)?$/i.test(cleanUrl)) return;
 
       const key = item.shortcode ? `sc_${item.shortcode}` : cleanUrl;
       if (seenUrls.has(key)) return;
       seenUrls.add(key);
       if (item.shortcode) seenShortcodes.add(item.shortcode);
 
+      const safeTitle = !isGarbageTitle(item.title)
+        ? cleanTextSnippet(item.title).slice(0, 85)
+        : !isGarbageTitle(item.caption)
+          ? cleanTextSnippet(item.caption).slice(0, 85)
+          : `Captured Video #${found.length + 1}`;
+      const safeCaption = !isGarbageTitle(item.caption) ? cleanTextSnippet(item.caption) : safeTitle;
+
       found.push({
         url: cleanUrl,
-        title: item.title || document.title || `Video ${found.length + 1}`,
-        caption: item.caption || item.title || "",
+        title: safeTitle,
+        caption: safeCaption,
         thumbnail: item.thumbnail || null,
         duration: item.duration || null,
         shortcode: item.shortcode || null,
@@ -163,14 +229,15 @@
 
     // B. GENERAL HTML5 <video> TAGS
     document.querySelectorAll("video").forEach((vid, idx) => {
+      const meta = extractCardMetadata(vid, idx);
       const src = vid.src || vid.currentSrc;
       if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
         addVideo({
           url: src,
-          title: vid.getAttribute("title") || vid.getAttribute("aria-label") || document.title || `Video ${idx + 1}`,
+          title: meta.title,
           thumbnail: vid.poster || null,
           duration: vid.duration ? Math.round(vid.duration) : null,
-          caption: vid.getAttribute("title") || document.title,
+          caption: meta.description,
         });
       }
 
@@ -179,24 +246,25 @@
         if (source.src && !source.src.startsWith("blob:")) {
           addVideo({
             url: source.src,
-            title: vid.getAttribute("title") || document.title,
+            title: meta.title,
             thumbnail: vid.poster || null,
             duration: vid.duration ? Math.round(vid.duration) : null,
-            caption: document.title,
+            caption: meta.description,
           });
         }
       });
     });
 
     // C. Direct file links (.mp4, .webm, .mov)
-    document.querySelectorAll("a[href]").forEach((link) => {
+    document.querySelectorAll("a[href]").forEach((link, idx) => {
       const href = link.href;
       if (/\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(href) || link.getAttribute("download")) {
-        const text = link.innerText.trim() || link.getAttribute("title") || link.getAttribute("aria-label");
+        if (/\.(jpe?g|png|webp|gif|pdf|zip|html?)(\?.*)?$/i.test(href)) return;
+        const meta = extractCardMetadata(link, idx);
         addVideo({
           url: href,
-          title: text || "Direct Video File",
-          caption: text || document.title,
+          title: meta.title,
+          caption: meta.description,
         });
       }
     });
@@ -262,12 +330,14 @@
     // Generic fallback for popular downloader site buttons
     document
       .querySelectorAll(".download-bottom a, .download-items__btn a, a.btn-download, a[data-event='download_btn'], a.download-btn")
-      .forEach((btn) => {
+      .forEach((btn, idx) => {
         if (btn.href && !btn.href.startsWith("javascript:")) {
+          if (/\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(btn.href)) return;
+          const meta = extractCardMetadata(btn, idx);
           addVideo({
             url: btn.href,
-            title: btn.innerText.trim() || "Downloadable Video",
-            caption: btn.innerText.trim() || "Web Video Download",
+            title: meta.title,
+            caption: meta.description,
           });
         }
       });

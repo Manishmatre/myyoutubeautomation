@@ -6,7 +6,7 @@ import https from "node:https";
 import { spawn } from "node:child_process";
 import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
-import { enqueuePublishingJob, resolveBatchFirstPublishAt, triggerChannelPreUpload } from "./queueService";
+import { allocateChannelScheduleSlots, enqueuePublishingJob, triggerDueChannelUpload } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
 import { normalizeVideoFile } from "./videoNormalization";
 
@@ -834,14 +834,16 @@ async function runImportWorker(
   }
 
   const batchItems = unimportedCandidates.slice(0, maxVideos);
-  const firstPublishAt = resolveBatchFirstPublishAt({
+  const scheduledSlots = allocateChannelScheduleSlots({
     workspaceId,
     channelKey,
+    count: batchItems.length,
     intervalMinutes,
     startMode,
     startDate,
     timeIst,
   });
+  const firstPublishAt = new Date(scheduledSlots[0]);
 
   if (jobState) {
     jobState.status = "downloading";
@@ -989,7 +991,9 @@ async function runImportWorker(
         // Assign contiguous slot atomically upon success so failed links leave no gap
         const assignedSlot = slotCounter++;
         const nowIso = new Date().toISOString();
-        const scheduledPublishAt = new Date(firstPublishAt.getTime() + assignedSlot * intervalMinutes * 60_000).toISOString();
+        const scheduledPublishAt =
+          scheduledSlots[assignedSlot] ||
+          new Date(firstPublishAt.getTime() + assignedSlot * intervalMinutes * 60_000).toISOString();
 
         const project: VideoProjectDoc = {
           _id: projectId,
@@ -1067,10 +1071,9 @@ async function runImportWorker(
           void renderThumbnailForProject(projectId, workspaceId).catch(() => {});
         }
 
-        // Immediately start pre-uploading scheduled videos to YouTube Cloud (private + native publishAt)
-        // so YouTube publishes them on time even if this machine goes offline / disconnects from internet.
+        // Strict 1-hour-before-publish rule: only upload to YouTube if due within channel's lead window (default 1h).
         void enqueued;
-        triggerChannelPreUpload(workspaceId, channelKey);
+        triggerDueChannelUpload(workspaceId, channelKey);
 
         if (jobState) {
           jobState.importedCount++;

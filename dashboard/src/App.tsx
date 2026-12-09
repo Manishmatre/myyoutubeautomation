@@ -27,6 +27,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Settings,
   Share2,
   Search,
   Sparkles,
@@ -69,6 +70,7 @@ const InstagramIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = 
 type TabKey =
   | "overview"
   | "channels"
+  | "channel-settings"
   | "social"
   | "generator"
   | "library"
@@ -214,32 +216,8 @@ async function makeVideoThumbnail(file: File): Promise<{ thumbnail: File | null;
     if (durationSec > 0) {
       await new Promise<void>((resolve) => { video.onseeked = () => resolve(); video.currentTime = Math.min(Math.max(0, durationSec - 0.05), Math.max(0.05, durationSec * 0.08)); });
     }
-    context.drawImage(video, (canvas.width - drawWidth) / 2, (canvas.height - drawHeight) / 2, drawWidth, drawHeight);
-    const shade = context.createLinearGradient(0, 240, 0, 720);
-    shade.addColorStop(0, "rgba(4, 7, 18, 0.02)");
-    shade.addColorStop(1, "rgba(4, 7, 18, 0.92)");
-    context.fillStyle = shade;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "#22D3EE";
-    context.font = "700 23px Arial";
-    context.fillText("VIDEO UPLOAD", 72, 570);
-    context.font = "800 54px Arial";
-    const rawTitle = file.name.replace(/\.[^.]+$/, "").replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
-    const words = rawTitle.split(" ");
-    const lines: string[] = [];
-    let line = "";
-    for (const word of words) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (context.measureText(candidate).width > 1120 && line) { lines.push(line); line = word; }
-      else line = candidate;
-    }
-    if (line) lines.push(line);
-    context.fillStyle = "#FFFFFF";
-    context.font = "800 54px Arial";
-    lines.slice(-2).forEach((titleLine, index) => context.fillText(titleLine, 72, 632 + index * 60, 1120));
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-    if (!blob) return null;
-    return { thumbnail: new File([blob], `${file.name.replace(/\.[^.]+$/, "")}-thumbnail.jpg`, { type: "image/jpeg" }), analysisFrames, durationSec, width, height };
+    // NEVER draw text, titles, or golden banners onto thumbnails
+    return { thumbnail: null, analysisFrames, durationSec, width, height };
   } catch {
     return durationSec || width || height ? { thumbnail: null, analysisFrames: [], durationSec, width, height } : null;
   } finally {
@@ -257,6 +235,7 @@ function getNavGroups(role?: string, platformOwner = false): { label: string; it
     { key: "history", label: "Published", icon: <History size={18} /> },
     { key: "scheduler", label: "Calendar", icon: <CalendarClock size={18} /> },
     { key: "channels", label: "Channels", icon: <Tv size={18} /> },
+    { key: "channel-settings", label: "Channel Settings", icon: <Settings size={18} /> },
     { key: "social", label: "Cross-post", icon: <Share2 size={18} /> },
   ] }];
 }
@@ -327,6 +306,7 @@ export const App: React.FC = () => {
   const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null);
   const [projectSeoDrafts, setProjectSeoDrafts] = useState<Record<string, ProjectSeoDraft>>({});
   const [managedChannelKey, setManagedChannelKey] = useState<string | null>(null);
+  const [settingsChannelKey, setSettingsChannelKey] = useState<string>("");
 
   // AI Idea Generator form
   const [topic, setTopic] = useState("");
@@ -585,6 +565,8 @@ export const App: React.FC = () => {
       setTab("auto-publisher");
     } else if (pathname === "/app/channels" || pathname === "/dashboard/channels") {
       setTab("channels");
+    } else if (pathname === "/app/channel-settings") {
+      setTab("channel-settings");
     } else if (pathname === "/app/social") {
       setTab("social");
     } else if (pathname === "/app/automation") {
@@ -613,6 +595,7 @@ export const App: React.FC = () => {
       thumbnails: "/app/projects",
       seo: "/app/projects",
       channels: "/app/channels",
+      "channel-settings": "/app/channel-settings",
       social: "/app/social",
       scheduler: "/app/scheduler",
       "auto-publisher": "/app/upload-queue",
@@ -757,9 +740,20 @@ export const App: React.FC = () => {
 
   async function handleUpdateChannel(
     channelKey: string,
-    updates: { channelTitle?: string; niche?: string; defaultFormat?: "short" | "long-form"; brandingColor?: string; timeIst?: string }
+    updates: {
+      channelTitle?: string;
+      niche?: string;
+      defaultFormat?: "short" | "long-form";
+      brandingColor?: string;
+      timeIst?: string;
+      dailyLimit?: number;
+      uploadGapHours?: number;
+      uploadLeadMinutes?: number;
+      preferredStartTimeIst?: string;
+      defaultPrivacy?: "public" | "private" | "unlisted";
+    }
   ) {
-    setBusyMsg("Saving channel customization...");
+    setBusyMsg("Saving channel settings...");
     setErrorBanner(null);
     try {
       const res = await fetch(`/api/channels/${encodeURIComponent(channelKey)}`, {
@@ -770,8 +764,10 @@ export const App: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorBanner(data.error || "Failed to save channel customization.");
+        setErrorBanner(data.error || "Failed to save channel settings.");
       } else {
+        setSocialNotice("Channel settings saved successfully.");
+        setTimeout(() => setSocialNotice(null), 3500);
         await refresh();
       }
     } catch (err) {
@@ -2020,6 +2016,16 @@ export const App: React.FC = () => {
                             <button type="submit" className="btn sm" disabled={busyMsg !== null}>
                               <Save size={13} /> Save Changes
                             </button>
+                            <button
+                              type="button"
+                              className="btn secondary sm"
+                              onClick={() => {
+                                setSettingsChannelKey(ch.channelKey);
+                                handleSelectTab("channel-settings");
+                              }}
+                            >
+                              <Settings size={13} /> Daily Limit &amp; Settings
+                            </button>
                             {ch.connected ? (
                               <button
                                 type="button"
@@ -2059,6 +2065,321 @@ export const App: React.FC = () => {
             ) : null}
           </>
         ) : null}
+
+        {tab === "channel-settings" ? (() => {
+          const activeSettingsKey =
+            settingsChannelKey && state.channels.some((c) => c.channelKey === settingsChannelKey)
+              ? settingsChannelKey
+              : state.channels[0]?.channelKey || "";
+          const selectedCh = state.channels.find((c) => c.channelKey === activeSettingsKey) ?? null;
+          const nowMs = Date.now();
+          const oneDayAgoMs = nowMs - 24 * 60 * 60_000;
+          const istTodayKey = new Date(nowMs + 330 * 60_000).toISOString().slice(0, 10);
+
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              <div className="channels-heading">
+                <div>
+                  <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+                    <Settings size={20} /> Channel Settings &amp; Daily Upload Caps
+                  </h2>
+                  <span className="muted">
+                    Configure per-channel daily YouTube upload limits, 1-hour JIT upload window, and schedule gaps independently for each YouTube channel.
+                  </span>
+                </div>
+                <button type="button" className="btn secondary sm" onClick={() => handleSelectTab("channels")}>
+                  <Tv size={14} /> Manage Connections
+                </button>
+              </div>
+
+              {socialNotice ? <div className="card" role="status"><strong>{socialNotice}</strong></div> : null}
+
+              {state.channels.length === 0 ? (
+                <div className="card channels-empty">
+                  <Tv size={24} />
+                  <strong>No YouTube channels found</strong>
+                  <span className="muted">Connect a YouTube channel first to configure its daily limits and scheduling rules.</span>
+                  <button className="btn" type="button" onClick={() => handleSelectTab("channels")}>
+                    Open Channels
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Channel Switcher Strip */}
+                  <div className="analytics-channel-cards">
+                    {state.channels.map((ch) => {
+                      const isSel = ch.channelKey === activeSettingsKey;
+                      const uploaded24h = state.jobs.filter(
+                        (j) => j.channelKey === ch.channelKey && Boolean(j.youtubeVideoId) && Date.parse(j.updatedAt) >= oneDayAgoMs,
+                      ).length;
+                      const dailyCap = ch.dailyLimit || 8;
+                      const upcomingCnt = state.jobs.filter(
+                        (j) => j.channelKey === ch.channelKey && ["scheduled", "ready", "uploading"].includes(j.status),
+                      ).length;
+                      return (
+                        <button
+                          key={ch._id}
+                          type="button"
+                          className={`analytics-channel-card ${isSel ? "selected" : ""}`}
+                          onClick={() => setSettingsChannelKey(ch.channelKey)}
+                        >
+                          {ch.profilePicture ? (
+                            <img
+                              src={ch.profilePicture}
+                              alt={ch.channelTitle}
+                              className="analytics-channel-avatar"
+                              style={{ objectFit: "cover", border: `2px solid ${ch.brandingColor || "#8247FF"}` }}
+                            />
+                          ) : (
+                            <span className="analytics-channel-avatar" style={{ background: ch.brandingColor || "#8247FF" }}>
+                              {ch.channelTitle.charAt(0).toUpperCase()}
+                            </span>
+                          )}
+                          <div className="analytics-channel-card-copy">
+                            <strong>{ch.channelTitle}</strong>
+                            <span>
+                              Max {dailyCap}/day · {uploaded24h} uploaded 24h · {upcomingCnt} queued
+                            </span>
+                          </div>
+                          <span className={`analytics-channel-status ${ch.connected ? "" : "reconnect"}`}>
+                            {ch.connected ? "Active" : "Paused"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedCh ? (() => {
+                    const chJobs = state.jobs.filter((j) => j.channelKey === selectedCh.channelKey);
+                    const uploaded24h = chJobs.filter((j) => Boolean(j.youtubeVideoId) && Date.parse(j.updatedAt) >= oneDayAgoMs).length;
+                    const scheduledToday = chJobs.filter(
+                      (j) => j.status !== "failed" && new Date(Date.parse(j.publishAt) + 330 * 60_000).toISOString().slice(0, 10) === istTodayKey,
+                    ).length;
+                    const queuedWaiting = chJobs.filter((j) => (j.status === "scheduled" || j.status === "ready") && !j.youtubeVideoId).length;
+                    const syncedOnYt = chJobs.filter((j) => j.status === "scheduled" && Boolean(j.youtubeVideoId)).length;
+                    const futureTimes = chJobs
+                      .filter((j) => j.status !== "failed" && Date.parse(j.publishAt) > nowMs)
+                      .map((j) => Date.parse(j.publishAt));
+                    const lastSchedMs = futureTimes.length ? Math.max(...futureTimes) : 0;
+                    const currentDailyLimit = selectedCh.dailyLimit || 8;
+                    const currentGapHours = selectedCh.uploadGapHours ?? 3;
+                    const currentLeadMins = selectedCh.uploadLeadMinutes ?? 60;
+                    const currentStartIst = selectedCh.preferredStartTimeIst || "09:00";
+                    const currentPrivacy = selectedCh.defaultPrivacy || "public";
+
+                    return (
+                      <div style={{ display: "grid", gap: 16 }}>
+                        {/* Live Stats Summary for Selected Channel */}
+                        <div className="yt-published-stats-grid">
+                          <div className="card">
+                            <span className="muted" style={{ fontSize: 12 }}>Daily YouTube Limit</span>
+                            <strong style={{ fontSize: 22 }}>{uploaded24h} / {currentDailyLimit}</strong>
+                            <span className="muted" style={{ fontSize: 11 }}>Uploaded in last 24h ({scheduledToday} slated today)</span>
+                          </div>
+                          <div className="card">
+                            <span className="muted" style={{ fontSize: 12 }}>Queued (1h JIT Wait)</span>
+                            <strong style={{ fontSize: 22, color: "#38bdf8" }}>{queuedWaiting}</strong>
+                            <span className="muted" style={{ fontSize: 11 }}>Uploads {currentLeadMins} mins before publish</span>
+                          </div>
+                          <div className="card">
+                            <span className="muted" style={{ fontSize: 12 }}>Uploaded on YouTube</span>
+                            <strong style={{ fontSize: 22, color: "#34d399" }}>{syncedOnYt}</strong>
+                            <span className="muted" style={{ fontSize: 11 }}>Active scheduled releases on YouTube</span>
+                          </div>
+                          <div className="card">
+                            <span className="muted" style={{ fontSize: 12 }}>Last Scheduled Slot</span>
+                            <strong style={{ fontSize: 15 }}>
+                              {lastSchedMs > 0
+                                ? new Date(lastSchedMs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) + " IST"
+                                : "No future queue"}
+                            </strong>
+                            <span className="muted" style={{ fontSize: 11 }}>Next import continues after this slot</span>
+                          </div>
+                        </div>
+
+                        {/* Full Per-Channel Settings Form */}
+                        <form
+                          key={`${selectedCh.channelKey}-${currentDailyLimit}-${currentGapHours}-${currentLeadMins}-${currentStartIst}-${currentPrivacy}-${selectedCh.channelTitle}-${selectedCh.niche}`}
+                          className="card"
+                          style={{ display: "flex", flexDirection: "column", gap: 16 }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const form = e.currentTarget;
+                            const getVal = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement)?.value;
+                            void handleUpdateChannel(selectedCh.channelKey, {
+                              channelTitle: getVal("channelTitle"),
+                              brandingColor: getVal("brandingColor"),
+                              niche: getVal("niche"),
+                              defaultFormat: getVal("defaultFormat") as "short" | "long-form",
+                              dailyLimit: Number(getVal("dailyLimit")) || 8,
+                              uploadGapHours: Number(getVal("uploadGapHours")) || 3,
+                              uploadLeadMinutes: Number(getVal("uploadLeadMinutes")) || 60,
+                              preferredStartTimeIst: getVal("preferredStartTimeIst") || "09:00",
+                              defaultPrivacy: getVal("defaultPrivacy") as "public" | "private" | "unlisted",
+                            });
+                          }}
+                        >
+                          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: 12 }}>
+                            <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                              {selectedCh.profilePicture ? (
+                                <img src={selectedCh.profilePicture} alt={selectedCh.channelTitle} style={{ width: 42, height: 42, borderRadius: "50%", objectFit: "cover", border: `2px solid ${selectedCh.brandingColor || "#8247FF"}` }} />
+                              ) : (
+                                <span className="channel-avatar" style={{ background: selectedCh.brandingColor || "#8247FF", width: 42, height: 42 }}>
+                                  {selectedCh.channelTitle.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <div>
+                                <strong style={{ fontSize: 16 }}>{selectedCh.channelTitle}</strong>
+                                <div className="muted" style={{ fontSize: 12 }}>
+                                  {selectedCh.customUrl || selectedCh.channelKey} · {selectedCh.oauthEmail || "Not linked"}
+                                </div>
+                              </div>
+                            </div>
+                            <span className={selectedCh.connected ? "pill green" : "pill slate"}>
+                              {selectedCh.connected ? "YouTube Authorized" : "Not Connected"}
+                            </span>
+                          </div>
+
+                          <div className="auto-schedule-options" style={{ display: "grid", gap: 14 }}>
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Max Videos Per Day (Upload &amp; Schedule Cap)
+                              </label>
+                              <input
+                                name="dailyLimit"
+                                type="number"
+                                min={1}
+                                max={50}
+                                defaultValue={currentDailyLimit}
+                                required
+                              />
+                              <span className="muted" style={{ fontSize: 11, display: "block", marginTop: 4 }}>
+                                Max {currentDailyLimit} video(s) per calendar day on this channel; extra videos roll onto next dates automatically.
+                              </span>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Default Gap Between Videos
+                              </label>
+                              <select name="uploadGapHours" defaultValue={String(currentGapHours)}>
+                                <option value="1">Every 1 hour</option>
+                                <option value="2">Every 2 hours</option>
+                                <option value="3">Every 3 hours (Default)</option>
+                                <option value="4">Every 4 hours</option>
+                                <option value="6">Every 6 hours</option>
+                                <option value="8">Every 8 hours</option>
+                                <option value="12">Every 12 hours</option>
+                                <option value="24">Every 24 hours (Daily)</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Upload to YouTube Timing (JIT Rule)
+                              </label>
+                              <select name="uploadLeadMinutes" defaultValue={String(currentLeadMins)}>
+                                <option value="30">30 minutes before publish</option>
+                                <option value="60">1 hour before publish (Recommended)</option>
+                                <option value="90">1.5 hours before publish</option>
+                                <option value="120">2 hours before publish</option>
+                              </select>
+                              <span className="muted" style={{ fontSize: 11, display: "block", marginTop: 4 }}>
+                                Never bulk-uploads future days; only uploads 1 video within this window before release.
+                              </span>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Next-Date Rollover Start Time (IST)
+                              </label>
+                              <input name="preferredStartTimeIst" type="time" defaultValue={currentStartIst} />
+                              <span className="muted" style={{ fontSize: 11, display: "block", marginTop: 4 }}>
+                                First publish time when scheduling overflows to the next date.
+                              </span>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Channel Name
+                              </label>
+                              <input name="channelTitle" defaultValue={selectedCh.channelTitle} required />
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Default Visibility
+                              </label>
+                              <select name="defaultPrivacy" defaultValue={currentPrivacy}>
+                                <option value="public">Public at scheduled release</option>
+                                <option value="unlisted">Unlisted</option>
+                                <option value="private">Private</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Niche / Category
+                              </label>
+                              <select name="niche" defaultValue={selectedCh.niche || "Business stories"}>
+                                {![
+                                  "Business stories",
+                                  "Billionaires & money",
+                                  "AI & technology",
+                                  "Motivational stories",
+                                  "Entertainment",
+                                  "Finance & Crypto",
+                                  "Science & Facts",
+                                ].includes(selectedCh.niche) && selectedCh.niche ? (
+                                  <option value={selectedCh.niche}>{selectedCh.niche}</option>
+                                ) : null}
+                                <option value="Business stories">Business stories</option>
+                                <option value="Billionaires & money">Billionaires &amp; money</option>
+                                <option value="AI & technology">AI &amp; technology</option>
+                                <option value="Motivational stories">Motivational stories</option>
+                                <option value="Entertainment">Entertainment</option>
+                                <option value="Finance & Crypto">Finance &amp; Crypto</option>
+                                <option value="Science & Facts">Science &amp; Facts</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Default Format &amp; Accent Color
+                              </label>
+                              <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+                                <select name="defaultFormat" defaultValue={selectedCh.defaultFormat || "short"} style={{ flex: 1 }}>
+                                  <option value="short">Shorts (9:16)</option>
+                                  <option value="long-form">Long-form (16:9)</option>
+                                </select>
+                                <input name="brandingColor" type="color" defaultValue={selectedCh.brandingColor || "#8247FF"} style={{ width: 48, height: 38, padding: 2, cursor: "pointer" }} />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+                            <button type="submit" className="btn" disabled={busyMsg !== null}>
+                              <Save size={15} /> Save {selectedCh.channelTitle} Settings
+                            </button>
+                            <button type="button" className="btn secondary sm" onClick={() => void handleConnectChannel(selectedCh.channelKey)}>
+                              <RefreshCw size={13} /> {selectedCh.connected ? "Reconnect Google" : "Connect Channel"}
+                            </button>
+                          </div>
+                        </form>
+
+                        {selectedCh.connected ? (
+                          <div className="card">
+                            <YouTubeChannelSettings channel={selectedCh} onReconnect={() => void handleConnectChannel(selectedCh.channelKey)} />
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })() : null}
+                </>
+              )}
+            </div>
+          );
+        })() : null}
 
         {tab === "social" ? (
           <div className="social-publishing-page">
@@ -2467,12 +2788,12 @@ export const App: React.FC = () => {
                                   className={`pill ${job?.youtubeVideoId ? "green" : "cyan"} yt-studio-visibility-badge`}
                                   title={
                                     job?.youtubeVideoId
-                                      ? "Uploaded to YouTube Cloud with native publishAt — will publish on time even when this system is offline."
-                                      : "Queued for automatic pre-upload to YouTube Cloud so it publishes safely even when offline."
+                                      ? "Uploaded to YouTube and scheduled at its publishAt time."
+                                      : "Queued in Studio — will upload automatically 1 hour before publish time."
                                   }
                                 >
-                                  {job?.youtubeVideoId ? <Cloud size={12} /> : <Upload size={12} />}
-                                  {job?.youtubeVideoId ? "Synced on YouTube" : "Pending Pre-Upload"}
+                                  {job?.youtubeVideoId ? <Cloud size={12} /> : <Clock size={12} />}
+                                  {job?.youtubeVideoId ? "Uploaded on YouTube" : "Queued (1h Window)"}
                                 </span>
                                 <div className="yt-studio-schedule-time">
                                   <Clock size={11} />
@@ -3091,7 +3412,16 @@ export const App: React.FC = () => {
                     <select
                       id="insta-channel"
                       value={effectiveUploadChannel}
-                      onChange={(event) => setAutoUploadChannel(event.target.value)}
+                      onChange={(event) => {
+                        const key = event.target.value;
+                        setAutoUploadChannel(key);
+                        const chCfg = state.channels.find((item) => item.channelKey === key);
+                        if (chCfg?.uploadGapHours) {
+                          setAutoUploadGapHours(chCfg.uploadGapHours);
+                          setAutoUploadGapUnit("hours");
+                        }
+                        if (chCfg?.preferredStartTimeIst) setAutoUploadTime(chCfg.preferredStartTimeIst);
+                      }}
                     >
                       {!connectedChannels.length ? <option value="">No connected YouTube channels</option> : null}
                       {connectedChannels.map((channel) => (
@@ -3289,9 +3619,9 @@ export const App: React.FC = () => {
               <div className="grid auto-schedule-options">
                 <div>
                   <label className="muted" htmlFor="auto-upload-channel">Select YouTube Channel</label>
-                  <select id="auto-upload-channel" value={effectiveUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const slot = state.schedules.find((item) => item.channelKey === key); if (slot) setAutoUploadTime(slot.timeIst); }}>
+                  <select id="auto-upload-channel" value={effectiveUploadChannel} onChange={(event) => { const key = event.target.value; setAutoUploadChannel(key); const chCfg = state.channels.find((item) => item.channelKey === key); if (chCfg?.uploadGapHours) { setAutoUploadGapHours(chCfg.uploadGapHours); setAutoUploadGapUnit("hours"); } const slot = state.schedules.find((item) => item.channelKey === key); if (chCfg?.preferredStartTimeIst) setAutoUploadTime(chCfg.preferredStartTimeIst); else if (slot) setAutoUploadTime(slot.timeIst); }}>
                     {!connectedChannels.length ? <option value="">No connected YouTube channels</option> : null}
-                    {connectedChannels.map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · {channel.oauthEmail ?? "Google account"}</option>)}
+                    {connectedChannels.map((channel) => <option key={channel._id} value={channel.channelKey}>{channel.channelTitle} {channel.customUrl ? `(${channel.customUrl})` : ""} · Max {channel.dailyLimit || 8}/day</option>)}
                   </select>
                   {!state.channels.some((channel) => channel.connected && channel.hasToken) ? (
                     <span className="channel-scope-notice" style={{ marginTop: 4 }}>
@@ -3303,7 +3633,7 @@ export const App: React.FC = () => {
 
               <div className="publish-mode-toggle" role="group" aria-label="When to publish">
                 <button type="button" className={autoUploadMode === "schedule" ? "active" : ""} onClick={() => setAutoUploadMode("schedule")}>
-                  <Clock size={14} style={{ marginRight: 6 }} /> Staggered Schedule (3h Gap)
+                  <Clock size={14} style={{ marginRight: 6 }} /> Staggered Schedule ({autoUploadGapHours}{autoUploadGapUnit === "minutes" ? "m" : "h"} Gap)
                 </button>
                 <button type="button" className={autoUploadMode === "now" ? "active" : ""} onClick={() => setAutoUploadMode("now")}>
                   Publish All Now
@@ -3593,23 +3923,21 @@ export const App: React.FC = () => {
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <div>
                   <h3 style={{ margin: 0 }}>Publishing calendar</h3>
-                  <span className="muted">Videos pre-upload to YouTube Cloud ahead of time so they publish even if your PC is offline · IST</span>
+                  <span className="muted">Uploads to YouTube automatically 1 hour before each video&apos;s scheduled time (within each channel&apos;s daily cap) · IST</span>
                 </div>
                 <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   {(() => {
                     const activeScheduled = state.jobs.filter((job) => ["scheduled", "ready", "failed", "uploading"].includes(job.status));
-                    const syncedCount = activeScheduled.filter((j) => Boolean(j.youtubeVideoId)).length;
-                    const pendingCount = activeScheduled.length - syncedCount;
+                    const uploadedToYt = activeScheduled.filter((j) => Boolean(j.youtubeVideoId)).length;
+                    const waitingJit = activeScheduled.length - uploadedToYt;
                     if (!activeScheduled.length) return null;
                     return (
                       <>
-                        <span className={`pill ${pendingCount === 0 ? "green" : "cyan"}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <span className={`pill ${uploadedToYt > 0 ? "green" : "cyan"}`} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                           <Cloud size={12} />
-                          {pendingCount === 0
-                            ? `${syncedCount} Synced on YouTube (Offline-Safe)`
-                            : `${syncedCount} Offline-Safe · ${pendingCount} Pending Pre-Upload`}
+                          {uploadedToYt} Uploaded · {waitingJit} Waiting for 1h Window
                         </span>
-                        {pendingCount > 0 ? (
+                        {waitingJit > 0 ? (
                           <button
                             type="button"
                             className="btn secondary sm"
@@ -3617,8 +3945,8 @@ export const App: React.FC = () => {
                             onClick={() => void handleSyncAllPreUploads()}
                             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                           >
-                            <Upload size={13} />
-                            <span>{syncingPreUploads ? "Syncing..." : "Pre-Upload All to YouTube Now"}</span>
+                            <Clock size={13} />
+                            <span>{syncingPreUploads ? "Checking..." : "Process Due (1h Window)"}</span>
                           </button>
                         ) : null}
                       </>
@@ -3679,9 +4007,9 @@ export const App: React.FC = () => {
                                         {job.status === "uploading"
                                           ? `Uploading ${job.uploadProgressPct}%`
                                           : job.youtubeVideoId
-                                            ? "Synced on YouTube (Offline-Safe)"
+                                            ? "Uploaded to YouTube (Scheduled)"
                                             : job.status === "scheduled"
-                                              ? "Queued for YouTube Pre-Upload"
+                                              ? "Queued (Uploads 1h Before)"
                                               : job.status}
                                       </span>
                                     </div>

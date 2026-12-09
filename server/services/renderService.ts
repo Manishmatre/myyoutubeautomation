@@ -11,6 +11,7 @@ import {
 } from "./billingService";
 import { dispatchWorkspaceWebhook } from "./webhookService";
 import { synthesizeVoiceover } from "./voiceoverService";
+import { findFfmpegPath } from "./videoNormalization";
 
 const OUT_DIR = path.resolve(process.cwd(), "out");
 const THUMB_DIR = path.resolve(OUT_DIR, "thumbnails");
@@ -77,6 +78,56 @@ export async function renderThumbnailForProject(
   );
   if (!project) {
     throw new Error(`Project ${projectId} not found in workspace`);
+  }
+
+  // For uploaded / imported videos, NEVER generate golden Remotion text cards.
+  // Extract a pure clean video frame without any text or overlay.
+  if (project.compositionId === "UploadedVideo") {
+    const video = db.rendered_videos.find(
+      (v) => v.projectId === projectId && v.workspaceId === workspaceId,
+    );
+    if (!video || !video.mp4Path || !fs.existsSync(video.mp4Path)) {
+      throw new Error("Uploaded MP4 file not found on disk.");
+    }
+    const ffmpegBin = findFfmpegPath();
+    if (!ffmpegBin) {
+      throw new Error("FFmpeg binary unavailable for frame capture.");
+    }
+    const uploadDir = path.dirname(video.mp4Path);
+    const fileName = `${project._id}-thumbnail-${crypto.randomUUID().slice(0, 6)}.jpg`;
+    const thumbnailPath = path.join(uploadDir, fileName);
+    const thumbnailUrl = `/api/auto-publisher/thumbnail/${project._id}`;
+
+    await new Promise<void>((resolve, reject) => {
+      const seekSec = video.durationSec && video.durationSec > 4 ? "2" : "0.5";
+      const child = spawn(
+        ffmpegBin,
+        ["-y", "-ss", seekSec, "-i", video.mp4Path, "-vframes", "1", "-q:v", "2", thumbnailPath],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d) => { stderr += d.toString(); });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0 && fs.existsSync(thumbnailPath)) resolve();
+        else reject(new Error(`FFmpeg frame extract failed (${code}): ${stderr.slice(-300)}`));
+      });
+    });
+
+    updateDb((draft) => {
+      const idx = draft.rendered_videos.findIndex(
+        (v) => v.projectId === projectId && v.workspaceId === workspaceId,
+      );
+      if (idx >= 0) {
+        draft.rendered_videos[idx] = {
+          ...draft.rendered_videos[idx],
+          thumbnailPath,
+          thumbnailUrl,
+        };
+      }
+    });
+
+    return { thumbnailPath, thumbnailUrl };
   }
 
   fs.mkdirSync(THUMB_DIR, { recursive: true });

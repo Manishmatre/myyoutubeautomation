@@ -138,20 +138,17 @@
             <option value="after_last" selected>After Last Scheduled Video (+ Gap)</option>
             <option value="now">Next 15 Mins (Start Immediately)</option>
           </select>
+          <div class="field-hint" id="schedulePreviewHint">Checking selected channel&apos;s last scheduled video...</div>
         </div>
 
-        <!-- Duplicate Option -->
-        <div style="margin-bottom: 8px;">
-          <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#c4b5fd; cursor:pointer;">
-            <input type="checkbox" id="allowDuplicates" style="accent-color:#8b5cf6;" />
+        <!-- Duplicate & Thumbnail Options -->
+        <div class="checkbox-stack">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="allowDuplicates" />
             <span>Allow re-uploading already scheduled videos</span>
           </label>
-        </div>
-
-        <!-- Auto-Thumbnail Option (OFF by default) -->
-        <div style="margin-bottom: 12px;">
-          <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#94a3b8; cursor:pointer;">
-            <input type="checkbox" id="autoGenerateThumb" style="accent-color:#8b5cf6;" />
+          <label class="checkbox-inline muted">
+            <input type="checkbox" id="autoGenerateThumb" />
             <span>Auto-generate thumbnails (OFF by default)</span>
           </label>
         </div>

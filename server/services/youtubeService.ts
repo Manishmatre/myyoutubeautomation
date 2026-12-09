@@ -723,7 +723,10 @@ export async function uploadVideoToYouTube(
     }
     if (actualPrivacyStatus !== "public" && !thumbnailWarning) thumbnailWarning = "Video uploaded, but YouTube kept it private. Use Publish now to retry or check the channel’s publishing permissions.";
   }
-  if (thumbnailPath && fs.existsSync(thumbnailPath)) {
+  const isGoldenLegacyThumb =
+    typeof thumbnailPath === "string" &&
+    /(?:ShortsThumbnail|LongFormThumbnail|RichestCompanies-16x9)\.png$/i.test(thumbnailPath);
+  if (thumbnailPath && !isGoldenLegacyThumb && fs.existsSync(thumbnailPath)) {
     try {
       if (job.format === "short") await waitForShortsProcessing(youtube, youtubeVideoId);
       await youtube.thumbnails.set({

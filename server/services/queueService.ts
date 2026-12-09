@@ -18,26 +18,71 @@ function isTransientNetworkError(message: string): boolean {
   return /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|socket hang up|network|fetch failed|client network socket disconnected/i.test(message);
 }
 
-export function getLastScheduledTimestampMs(workspaceId: string, channelKey: string): number {
+const IST_OFFSET_MS = 330 * 60_000;
+
+export function toIstDateKey(ms: number): string {
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function buildIstDayTimestamp(dateKey: string, timeIst: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const [hh, mm] = (timeIst || "09:00").split(":").map(Number);
+  return Date.UTC(y, m - 1, d, hh || 0, mm || 0) - IST_OFFSET_MS;
+}
+
+function addDaysToDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function getChannelDayScheduleCounts(
+  workspaceId: string,
+  channelKey: string,
+): { dayCounts: Map<string, number>; lastFutureMs: number; lastAnyMs: number } {
   const db = readDb();
   const now = Date.now();
-  let maxMs = 0;
+  const dayCounts = new Map<string, number>();
+  const seenProjectIds = new Set<string>();
+  let lastFutureMs = 0;
+  let lastAnyMs = 0;
+
+  const recordSlot = (iso: string | null | undefined, projectId?: string) => {
+    if (!iso) return;
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return;
+    if (projectId) {
+      if (seenProjectIds.has(projectId)) return;
+      seenProjectIds.add(projectId);
+    }
+    const dayKey = toIstDateKey(t);
+    dayCounts.set(dayKey, (dayCounts.get(dayKey) || 0) + 1);
+    if (t > lastAnyMs) lastAnyMs = t;
+    if (t > now && t > lastFutureMs) lastFutureMs = t;
+  };
 
   for (const job of db.publishing_jobs) {
     if (job.workspaceId !== workspaceId || job.channelKey !== channelKey) continue;
-    if (job.status === "failed" || job.status === "published") continue;
-    const t = Date.parse(job.publishAt);
-    if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+    if (job.status === "failed") continue;
+    recordSlot(job.publishAt, job.projectId);
   }
 
   for (const proj of db.video_projects) {
     if (proj.workspaceId !== workspaceId || proj.channelKey !== channelKey) continue;
-    if (proj.status === "published" || !proj.seo?.publishAtIso) continue;
-    const t = Date.parse(proj.seo.publishAtIso);
-    if (Number.isFinite(t) && t > now && t > maxMs) maxMs = t;
+    if (!proj.seo?.publishAtIso) continue;
+    recordSlot(proj.seo.publishAtIso, proj._id);
   }
 
-  return maxMs;
+  for (const hist of db.publishing_history) {
+    if (hist.workspaceId !== workspaceId || hist.channelKey !== channelKey) continue;
+    recordSlot(hist.publishAt || hist.publishedAt, hist.jobId);
+  }
+
+  return { dayCounts, lastFutureMs, lastAnyMs };
+}
+
+export function getLastScheduledTimestampMs(workspaceId: string, channelKey: string): number {
+  return getChannelDayScheduleCounts(workspaceId, channelKey).lastFutureMs;
 }
 
 export function resolveBatchFirstPublishAt(opts: {
@@ -48,25 +93,72 @@ export function resolveBatchFirstPublishAt(opts: {
   startDate?: string;
   timeIst?: string;
 }): Date {
+  const slots = allocateChannelScheduleSlots({ ...opts, count: 1 });
+  return new Date(slots[0]);
+}
+
+export function allocateChannelScheduleSlots(opts: {
+  workspaceId: string;
+  channelKey: string;
+  count: number;
+  intervalMinutes: number;
+  startMode?: "after_last" | "now" | "custom";
+  startDate?: string;
+  timeIst?: string;
+}): string[] {
+  const db = readDb();
   const now = Date.now();
-  const gapMs = Math.max(5, opts.intervalMinutes) * 60_000;
+  const channel = db.youtube_channels.find(
+    (c) => c.workspaceId === opts.workspaceId && c.channelKey === opts.channelKey,
+  );
+  const dailyLimit = Math.max(1, channel?.dailyLimit || 8);
+  const preferredStartTimeIst = channel?.preferredStartTimeIst || opts.timeIst || "09:00";
+  const effectiveInterval = opts.intervalMinutes || (channel?.uploadGapHours ? channel.uploadGapHours * 60 : 180);
+  const gapMs = Math.max(5, effectiveInterval) * 60_000;
   const mode = opts.startMode || "after_last";
 
+  const { dayCounts, lastFutureMs } = getChannelDayScheduleCounts(opts.workspaceId, opts.channelKey);
+  let cursorMs: number;
+
   if (mode === "after_last") {
-    const lastMs = getLastScheduledTimestampMs(opts.workspaceId, opts.channelKey);
-    if (lastMs > now) {
-      return new Date(lastMs + gapMs);
+    if (lastFutureMs > now) {
+      cursorMs = lastFutureMs + gapMs;
+    } else {
+      const todayKey = toIstDateKey(now);
+      if ((dayCounts.get(todayKey) || 0) >= dailyLimit) {
+        const nextDayKey = addDaysToDateKey(todayKey, 1);
+        cursorMs = Math.max(now + 15 * 60_000, buildIstDayTimestamp(nextDayKey, preferredStartTimeIst));
+      } else {
+        cursorMs = now + 15 * 60_000;
+      }
     }
-    return new Date(now + 15 * 60_000);
+  } else if (mode === "now" || !opts.startDate) {
+    cursorMs = now + 15 * 60_000;
+  } else {
+    cursorMs = buildIstDayTimestamp(opts.startDate, opts.timeIst || "18:00");
   }
 
-  if (mode === "now" || !opts.startDate) {
-    return new Date(now + 15 * 60_000);
+  const slots: string[] = [];
+  const total = Math.max(1, opts.count);
+  for (let i = 0; i < total; i++) {
+    if (mode !== "now") {
+      // Advance to the next IST calendar date whenever the current date already meets the channel's dailyLimit
+      let safety = 0;
+      while ((dayCounts.get(toIstDateKey(cursorMs)) || 0) >= dailyLimit && safety < 365) {
+        const nextDayKey = addDaysToDateKey(toIstDateKey(cursorMs), 1);
+        const nextDayStartMs = buildIstDayTimestamp(nextDayKey, preferredStartTimeIst);
+        const prevSlotMs = slots.length > 0 ? Date.parse(slots[slots.length - 1]) + gapMs : now + 15 * 60_000;
+        cursorMs = Math.max(nextDayStartMs, prevSlotMs);
+        safety++;
+      }
+    }
+    const dayKey = toIstDateKey(cursorMs);
+    dayCounts.set(dayKey, (dayCounts.get(dayKey) || 0) + 1);
+    slots.push(new Date(cursorMs).toISOString());
+    cursorMs += gapMs;
   }
 
-  const [year, month, day] = opts.startDate.split("-").map(Number);
-  const [hour, minute] = (opts.timeIst || "18:00").split(":").map(Number);
-  return new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+  return slots;
 }
 
 export function enqueuePublishingJob(input: {
@@ -317,72 +409,58 @@ export async function processPublishingJob(
     throw err;
   } finally {
     activeChannelWorkers.delete(lockKey);
-    // Immediately chain the next queued video for this channel if no cooldown is active
-    const cooldownUntil = channelQuotaCooldownUntil.get(lockKey) ?? 0;
-    if (Date.now() >= cooldownUntil) {
-      setTimeout(() => {
-        void drainChannelPreUploadQueue(job.workspaceId, job.channelKey);
-      }, 1500);
-    }
   }
 }
 
-export function triggerChannelPreUpload(
+export function triggerDueChannelUpload(
   workspaceId: string,
   channelKey?: string,
   forceResetCooldown = false,
 ): { readonly queuedCount: number } {
   const db = readDb();
-  const pendingJobs = db.publishing_jobs.filter(
-    (j) =>
-      j.workspaceId === workspaceId &&
-      (!channelKey || j.channelKey === channelKey) &&
-      (j.status === "scheduled" || j.status === "ready") &&
-      !j.youtubeVideoId,
-  );
-  const channelKeys = [...new Set(pendingJobs.map((j) => j.channelKey))];
+  const now = Date.now();
+  const oneDayAgo = now - 24 * 60 * 60 * 1000;
+
+  const dueJobs = db.publishing_jobs.filter((j) => {
+    if (j.workspaceId !== workspaceId) return false;
+    if (channelKey && j.channelKey !== channelKey) return false;
+    if ((j.status !== "scheduled" && j.status !== "ready") || j.youtubeVideoId) return false;
+    const ch = db.youtube_channels.find((c) => c.workspaceId === j.workspaceId && c.channelKey === j.channelKey);
+    const leadMs = Math.max(15, ch?.uploadLeadMinutes ?? 60) * 60_000;
+    const t = Date.parse(j.publishAt);
+    return Number.isFinite(t) && t <= now + leadMs;
+  });
+
+  const channelKeys = [...new Set(dueJobs.map((j) => j.channelKey))];
+  let startedCount = 0;
   for (const chKey of channelKeys) {
     const lockKey = workerLockKey(workspaceId, chKey);
     if (forceResetCooldown) {
       channelQuotaCooldownUntil.delete(lockKey);
-      for (const j of pendingJobs) {
+      for (const j of dueJobs) {
         if (j.channelKey === chKey) jobRetryAfter.delete(j._id);
       }
     }
-    void drainChannelPreUploadQueue(workspaceId, chKey);
+    if (activeChannelWorkers.has(lockKey)) continue;
+    const ch = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === chKey);
+    const hasToken = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === chKey);
+    if (!ch?.connected || !hasToken) continue;
+
+    const dailyLimit = Math.max(1, ch.dailyLimit || 8);
+    const recentCount = db.publishing_jobs.filter(
+      (j) => j.workspaceId === workspaceId && j.channelKey === chKey && j.youtubeVideoId && Date.parse(j.updatedAt) >= oneDayAgo,
+    ).length;
+    if (recentCount >= dailyLimit) continue;
+
+    const firstDue = dueJobs
+      .filter((j) => j.channelKey === chKey)
+      .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt))[0];
+    if (firstDue) {
+      startedCount++;
+      void processPublishingJob(firstDue._id, workspaceId).catch(() => {});
+    }
   }
-  return { queuedCount: pendingJobs.length };
-}
-
-async function drainChannelPreUploadQueue(workspaceId: string, channelKey: string): Promise<void> {
-  const lockKey = workerLockKey(workspaceId, channelKey);
-  if (activeChannelWorkers.has(lockKey)) return;
-  const now = Date.now();
-  const cooldownUntil = channelQuotaCooldownUntil.get(lockKey) ?? 0;
-  if (now < cooldownUntil) return;
-
-  const db = readDb();
-  const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
-  const hasToken = db.youtube_tokens.some((t) => t.workspaceId === workspaceId && t.channelKey === channelKey);
-  if (!channel?.connected || !hasToken) return;
-
-  const nextJob = db.publishing_jobs
-    .filter(
-      (j) =>
-        j.workspaceId === workspaceId &&
-        j.channelKey === channelKey &&
-        (j.status === "scheduled" || j.status === "ready") &&
-        !j.youtubeVideoId &&
-        (jobRetryAfter.get(j._id) ?? 0) <= now,
-    )
-    .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt))[0];
-
-  if (!nextJob) return;
-  try {
-    await processPublishingJob(nextJob._id, workspaceId);
-  } catch {
-    /* handled safely inside processPublishingJob */
-  }
+  return { queuedCount: startedCount };
 }
 
 export async function publishJobNow(jobId: string, workspaceId: string): Promise<PublishingJobDoc> {
@@ -494,23 +572,44 @@ export function startAutomationScheduler(): void {
         .map((w) => w._id),
     );
 
-    // Cloud-First Pre-Upload: immediately upload scheduled videos to YouTube as "private" + native YouTube publishAt
-    // so YouTube's own cloud servers publish them on time even if this machine goes offline / disconnects from internet!
-    const connectedChannelKeys = new Set(
-      db.youtube_channels
-        .filter((c) => c.connected && db.youtube_tokens.some((t) => t.workspaceId === c.workspaceId && t.channelKey === c.channelKey))
-        .map((c) => workerLockKey(c.workspaceId, c.channelKey)),
-    );
+    // Strict Just-In-Time (JIT) Upload: ONLY upload to YouTube within the channel's lead window
+    // (default 1 hour / 60 minutes before scheduled publishAt) and strictly respect per-channel dailyLimit.
+    // Never bulk-upload all future scheduled videos at once.
+    const oneDayAgo = now - 24 * 60 * 60 * 1000;
+    const channelConfigByKey = new Map<string, { leadMs: number; dailyLimit: number }>();
+    for (const c of db.youtube_channels) {
+      const hasToken = db.youtube_tokens.some((t) => t.workspaceId === c.workspaceId && t.channelKey === c.channelKey);
+      if (c.connected && hasToken) {
+        channelConfigByKey.set(workerLockKey(c.workspaceId, c.channelKey), {
+          leadMs: Math.max(15, c.uploadLeadMinutes ?? 60) * 60_000,
+          dailyLimit: Math.max(1, c.dailyLimit || 8),
+        });
+      }
+    }
+
+    const recentUploadCountByChannel = new Map<string, number>();
+    for (const j of db.publishing_jobs) {
+      if (j.youtubeVideoId && Date.parse(j.updatedAt) >= oneDayAgo) {
+        const key = workerLockKey(j.workspaceId, j.channelKey);
+        recentUploadCountByChannel.set(key, (recentUploadCountByChannel.get(key) || 0) + 1);
+      }
+    }
 
     const dueJobs = db.publishing_jobs
       .filter((j) => {
         const lockKey = workerLockKey(j.workspaceId, j.channelKey);
+        const cfg = channelConfigByKey.get(lockKey);
+        if (!cfg) return false;
+        const publishMs = Date.parse(j.publishAt);
+        const recentCount = recentUploadCountByChannel.get(lockKey) || 0;
         return (
           enabledWorkspaces.has(j.workspaceId) &&
           activeSubscriptions.has(j.workspaceId) &&
-          connectedChannelKeys.has(lockKey) &&
           (j.status === "scheduled" || j.status === "ready") &&
           !j.youtubeVideoId &&
+          Number.isFinite(publishMs) &&
+          publishMs <= now + cfg.leadMs &&
+          recentCount < cfg.dailyLimit &&
           !activeChannelWorkers.has(lockKey) &&
           (channelQuotaCooldownUntil.get(lockKey) ?? 0) <= now &&
           (jobRetryAfter.get(j._id) ?? 0) <= now

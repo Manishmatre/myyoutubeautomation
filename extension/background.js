@@ -55,7 +55,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             },
           ],
           intervalMinutes: Math.round(gapHours * 60),
-          startMode: "now",
+          startMode: "after_last",
           maxVideos: 1,
         };
 

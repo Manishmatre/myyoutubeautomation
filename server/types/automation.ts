@@ -139,6 +139,10 @@ export type YoutubeChannelDoc = {
   readonly language: string;
   readonly defaultFormat: VideoFormat;
   readonly dailyLimit: number;
+  readonly uploadGapHours?: number;
+  readonly uploadLeadMinutes?: number;
+  readonly preferredStartTimeIst?: string;
+  readonly defaultPrivacy?: "public" | "private" | "unlisted";
   readonly connected: boolean;
   readonly oauthEmail: string | null;
   readonly brandingColor: string;

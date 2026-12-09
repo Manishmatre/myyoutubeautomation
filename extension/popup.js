@@ -53,7 +53,46 @@ const resultBox = document.getElementById("resultBox");
 let discoveredVideos = [];
 let selectedVideoIndices = new Set();
 let importedUrlsSet = new Set();
+let channelsCache = [];
 let activeTab = null;
+
+function syncGapAndScheduleUI() {
+  const gapHours = Number(gapHoursSelect?.value) || 3;
+  if (submitBtnText) {
+    submitBtnText.textContent = `Download & Auto-Schedule (${gapHours}h Gap)`;
+  }
+  if (bulkScheduleBtn) {
+    bulkScheduleBtn.textContent = `Send Selected to YouTube (${gapHours}h Gap)`;
+  }
+
+  const hintEl = document.getElementById("schedulePreviewHint");
+  const startModeEl = document.getElementById("startModeSelect");
+  const mode = startModeEl?.value || "after_last";
+  const selectedCh = channelsCache.find((c) => c.channelKey === channelSelect?.value);
+
+  if (hintEl) {
+    if (mode === "now") {
+      hintEl.textContent = `Starts in ~15 mins · Gap: ${gapHours}h${selectedCh ? ` · Limit: ${selectedCh.dailyLimit || 8}/day` : ""}`;
+    } else if (selectedCh?.lastScheduledAt) {
+      const lastMs = Date.parse(selectedCh.lastScheduledAt);
+      const nextMs = Math.max(Date.now() + 15 * 60_000, lastMs + gapHours * 60 * 60_000);
+      const fmt = (ms) =>
+        new Date(ms).toLocaleString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          hour12: true,
+        });
+      hintEl.textContent = `Last: ${fmt(lastMs)} IST -> Next starts ~${fmt(nextMs)} IST (Max ${selectedCh.dailyLimit || 8}/day)`;
+    } else if (selectedCh) {
+      hintEl.textContent = `No future queue on this channel · Starts in 15m (Max ${selectedCh.dailyLimit || 8}/day)`;
+    } else {
+      hintEl.textContent = "Continues after selected channel's last scheduled video.";
+    }
+  }
+}
 
 // ---------------- 1. INITIALIZATION ----------------
 document.addEventListener("DOMContentLoaded", async () => {
@@ -65,6 +104,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   const stored = await chrome.storage.local.get(["serverUrl", "lastChannelKey", "lastGapHours"]);
   if (stored.serverUrl) serverUrlInput.value = stored.serverUrl;
   if (stored.lastGapHours) gapHoursSelect.value = stored.lastGapHours;
+  syncGapAndScheduleUI();
+
+  if (gapHoursSelect) {
+    gapHoursSelect.addEventListener("change", () => {
+      chrome.storage.local.set({ lastGapHours: Number(gapHoursSelect.value) || 3 });
+      syncGapAndScheduleUI();
+    });
+  }
+  const startModeInitEl = document.getElementById("startModeSelect");
+  if (startModeInitEl) {
+    startModeInitEl.addEventListener("change", () => syncGapAndScheduleUI());
+  }
 
   serverUrlInput.addEventListener("change", async () => {
     const cleanUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
@@ -227,7 +278,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           throw new Error("Could not resolve MP4 stream for this reel.");
         }
 
-        const sanitized = (currentActiveReel.title || "reel").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+        const sanitized = buildSafeDownloadName(currentActiveReel.title || currentActiveReel.caption, 0);
         const filename = `ViralMotion_${sanitized}_${Date.now()}.mp4`;
 
         await chrome.downloads.download({
@@ -241,7 +292,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         showResult(err.message, "error");
       } finally {
         downloadActiveReelBtn.disabled = false;
-        downloadActiveReelBtn.textContent = "📥 MP4";
+        downloadActiveReelBtn.textContent = "Download MP4";
       }
     });
   }
@@ -334,6 +385,7 @@ async function fetchChannelsAndHistory() {
 
     const channels = await chanRes.json();
     const list = Array.isArray(channels) ? channels : [];
+    channelsCache = list;
 
     const fetchChannelHistory = async (targetKey) => {
       try {
@@ -387,6 +439,7 @@ async function fetchChannelsAndHistory() {
         chrome.storage.local.set({ lastChannelKey: channelSelect.value });
         void fetchChannelHistory(channelSelect.value);
       }
+      syncGapAndScheduleUI();
     };
     channelSelect.removeEventListener("change", updateChannelSelection);
     channelSelect.addEventListener("change", updateChannelSelection);
@@ -806,11 +859,40 @@ selectAllCheckbox.addEventListener("change", (e) => {
   renderVideoList();
 });
 
+async function verifyDirectMp4Header(url) {
+  if (!url || !/^https?:/i.test(url)) return false;
+  if (/\.(jpe?g|png|webp|gif|html?)(\?.*)?$/i.test(url)) return false;
+  try {
+    const res = await fetch(url, { method: "HEAD", redirect: "follow" });
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("text/html") || ct.startsWith("image/")) return false;
+    if (res.ok && (ct.includes("video/") || ct.includes("octet-stream") || url.includes(".mp4"))) return true;
+  } catch {
+    // CORS/network blocks HEAD on third-party CDNs -> prefer server stream proxy
+  }
+  return false;
+}
+
+function buildSafeDownloadName(rawTitle, index) {
+  const clean = (rawTitle || "")
+    .replace(/^(document|untitled|instagram|download(\s+video)?|web\s*video)$/i, "")
+    .replace(/[^a-zA-Z0-9 _-]+/g, " ")
+    .replace(/\s+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 42);
+  return clean || `Captured_Video_${index + 1}`;
+}
+
 async function resolveDirectVideoDownloadUrl(vid) {
   if (!vid) return null;
-  // 1. If it is already a direct CDN MP4 stream
+  const serverUrl = (serverUrlInput?.value?.trim() || DEFAULT_SERVER_URL).replace(/\/+$/, "");
+  const sanitizedTitle = buildSafeDownloadName(vid.title || vid.caption, 0);
+
+  // 1. If already a direct CDN MP4 stream, verify it is actually video/mp4 (not HTML Document!)
   if (vid.url && (vid.url.includes(".mp4") || vid.url.includes("cdninstagram.com") || vid.url.includes("fbcdn.net"))) {
-    return vid.url;
+    if (await verifyDirectMp4Header(vid.url)) {
+      return vid.url;
+    }
   }
 
   const shortcode = vid.shortcode || vid.url?.match(/\/(?:reel|p)\/([a-zA-Z0-9_-]+)/)?.[1];
@@ -824,7 +906,7 @@ async function resolveDirectVideoDownloadUrl(vid) {
         shortcode,
         postUrl,
       });
-      if (pageRes?.success && pageRes.directUrl) {
+      if (pageRes?.success && pageRes.directUrl && await verifyDirectMp4Header(pageRes.directUrl)) {
         return pageRes.directUrl;
       }
     } catch {
@@ -833,19 +915,17 @@ async function resolveDirectVideoDownloadUrl(vid) {
   }
 
   // 3. Try Studio server direct URL resolver
-  const serverUrl = (serverUrlInput?.value?.trim() || DEFAULT_SERVER_URL).replace(/\/+$/, "");
   if (shortcode) {
     try {
       const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`);
       if (sRes.ok) {
         const d = await sRes.json();
-        if (d?.directMp4Url) return d.directMp4Url;
+        if (d?.directMp4Url && await verifyDirectMp4Header(d.directMp4Url)) return d.directMp4Url;
       }
     } catch {}
   }
 
-  // 4. Universal server stream proxy fallback (downloads, normalizes, and streams real MP4)
-  const sanitizedTitle = (vid.title || vid.caption || "video").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+  // 4. Universal server stream proxy fallback (downloads, normalizes, and guarantees Content-Type: video/mp4)
   return `${serverUrl}/api/instagram/download-stream?url=${encodeURIComponent(postUrl || vid.url)}&title=${encodeURIComponent(sanitizedTitle)}`;
 }
 
@@ -873,7 +953,7 @@ bulkDownloadBtn.addEventListener("click", async () => {
         continue;
       }
 
-      const sanitized = (vid.title || "video").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
+      const sanitized = buildSafeDownloadName(vid.title || vid.caption, i);
       const filename = `ViralMotion_${sanitized}_${Date.now()}_${i + 1}.mp4`;
 
       await chrome.downloads.download({
@@ -972,8 +1052,14 @@ async function submitImportAndPoll(serverUrl, headers, payload, gapHours) {
 const startModeSelectEl = document.getElementById("startModeSelect");
 const grabberStartModeEl = document.getElementById("grabberStartMode");
 if (startModeSelectEl && grabberStartModeEl) {
-  startModeSelectEl.addEventListener("change", () => { grabberStartModeEl.value = startModeSelectEl.value; });
-  grabberStartModeEl.addEventListener("change", () => { startModeSelectEl.value = grabberStartModeEl.value; });
+  startModeSelectEl.addEventListener("change", () => {
+    grabberStartModeEl.value = startModeSelectEl.value;
+    syncGapAndScheduleUI();
+  });
+  grabberStartModeEl.addEventListener("change", () => {
+    startModeSelectEl.value = grabberStartModeEl.value;
+    syncGapAndScheduleUI();
+  });
 }
 
 // B. Send Selected to YouTube Studio (3h Gap)
@@ -1026,6 +1112,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
     showResult(err.message, "error");
   } finally {
     bulkScheduleBtn.disabled = false;
+    syncGapAndScheduleUI();
   }
 });
 

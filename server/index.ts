@@ -34,12 +34,14 @@ import {
   verifyStripeWebhookSignature,
 } from "./services/billingService";
 import {
+  allocateChannelScheduleSlots,
   enqueuePublishingJob,
+  getChannelDayScheduleCounts,
   publishJobNow,
   processPublishingJob,
-  resolveBatchFirstPublishAt,
   startAutomationScheduler,
-  triggerChannelPreUpload,
+  toIstDateKey,
+  triggerDueChannelUpload,
 } from "./services/queueService";
 import {
   getRenderProgress,
@@ -67,7 +69,7 @@ import { getCloudinaryStatus, uploadMediaToCloudinary } from "./services/cloudin
 import { startDailyAutomationRun, startDailyAutomationScheduler } from "./services/dailyAutomationService";
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
-import { getSmtpStatus, sendEmail, sendWelcomeEmail } from "./services/emailService";
+import { getSmtpStatus, sendEmail, sendPasswordResetEmail, sendWelcomeEmail } from "./services/emailService";
 import {
   downloadAnyVideoStream,
   getInstagramCookie,
@@ -637,6 +639,90 @@ app.post("/api/auth/login", rateLimitAuth, (req, res) => {
   });
 });
 
+const passwordResetStore = new Map<string, { code: string; expiresAt: number }>();
+
+app.post("/api/auth/forgot-password", rateLimitAuth, async (req, res) => {
+  const cleanEmail = String((req.body as { email?: string })?.email ?? "").trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    res.status(400).json({ error: "Please enter a valid email address." });
+    return;
+  }
+  const db = readDb();
+  const user = db.users.find((u) => u.email === cleanEmail);
+  if (!user) {
+    // Do not disclose account existence; return generic success
+    res.json({ success: true, message: "If an account exists for that email, a 6-digit verification code has been sent." });
+    return;
+  }
+
+  const smtp = await getSmtpStatus();
+  if (!smtp.configured) {
+    res.status(503).json({
+      error: "Email delivery (SMTP) is not configured on this server yet. Contact the administrator or sign in with Google.",
+    });
+    return;
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  passwordResetStore.set(cleanEmail, {
+    code,
+    expiresAt: Date.now() + 15 * 60_000,
+  });
+
+  const sent = await sendPasswordResetEmail(cleanEmail, user.name, code);
+  if (!sent.success) {
+    res.status(502).json({ error: `Could not send reset email: ${sent.error || "SMTP error"}` });
+    return;
+  }
+
+  res.json({
+    success: true,
+    message: "We sent a 6-digit password reset code to your email address.",
+  });
+});
+
+app.post("/api/auth/reset-password", rateLimitAuth, (req, res) => {
+  const { email, code, newPassword } = (req.body ?? {}) as {
+    email?: string;
+    code?: string;
+    newPassword?: string;
+  };
+  const cleanEmail = String(email ?? "").trim().toLowerCase();
+  const cleanCode = String(code ?? "").trim();
+  if (!cleanEmail || !cleanCode) {
+    res.status(400).json({ error: "Email and verification code are required." });
+    return;
+  }
+  if (!newPassword || newPassword.length < 8) {
+    res.status(400).json({ error: "New password must be at least 8 characters." });
+    return;
+  }
+
+  const record = passwordResetStore.get(cleanEmail);
+  if (!record || record.code !== cleanCode || Date.now() > record.expiresAt) {
+    res.status(400).json({ error: "Invalid or expired reset code. Request a new code and try again." });
+    return;
+  }
+
+  const db = readDb();
+  const userIdx = db.users.findIndex((u) => u.email === cleanEmail);
+  if (userIdx < 0) {
+    res.status(404).json({ error: "Account not found." });
+    return;
+  }
+
+  const nextHash = hashPassword(newPassword);
+  updateDb((draft) => {
+    const idx = draft.users.findIndex((u) => u.email === cleanEmail);
+    if (idx >= 0) {
+      draft.users[idx] = { ...draft.users[idx], passwordHash: nextHash };
+    }
+  });
+  passwordResetStore.delete(cleanEmail);
+
+  res.json({ success: true, message: "Password updated successfully. You can now sign in." });
+});
+
 app.post("/api/auth/logout", (req, res) => {
   clearSessionCookie(req, res);
   res.json({ ok: true });
@@ -1043,7 +1129,21 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
           ? { ...p, script: "", scenes: [] }
           : p,
       ),
-    renderedVideos: db.rendered_videos.filter((v) => v.workspaceId === wsId).map((video) => ({ ...video, mp4Path: "" })),
+    renderedVideos: db.rendered_videos
+      .filter((v) => v.workspaceId === wsId)
+      .map((video) => {
+        const isGoldenLegacyThumb =
+          typeof video.thumbnailPath === "string" &&
+          /(?:ShortsThumbnail|LongFormThumbnail|RichestCompanies-16x9)\.png$/i.test(video.thumbnailPath);
+        const isUploaded = video.compositionId === "UploadedVideo";
+        const keepThumb = !isGoldenLegacyThumb && (!isUploaded || Boolean(video.thumbnailPath));
+        return {
+          ...video,
+          mp4Path: "",
+          thumbnailPath: keepThumb ? video.thumbnailPath : null,
+          thumbnailUrl: keepThumb ? video.thumbnailUrl : null,
+        };
+      }),
     jobs: db.publishing_jobs.filter((j) => j.workspaceId === wsId),
     history: db.publishing_history.filter((h) => h.workspaceId === wsId),
     socialAccounts: (db.social_accounts || []).filter((account) => account.workspaceId === wsId).map((account) => ({ _id: account._id, workspaceId: account.workspaceId, platform: account.platform, accountId: account.accountId, accountName: account.accountName, username: account.username, parentPageId: account.parentPageId, oauthEmail: account.oauthEmail, tokenExpiresAt: account.tokenExpiresAt, createdAt: account.createdAt, updatedAt: account.updatedAt })),
@@ -1095,20 +1195,32 @@ app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response
     ? db.youtube_tokens.filter((t) => t.workspaceId === wsId)
     : db.youtube_tokens;
 
-  const result = channels.map((c) => ({
-    _id: c._id,
-    channelKey: c.channelKey,
-    channelTitle: c.channelTitle,
-    channelId: c.channelId ?? null,
-    profilePicture: c.profilePicture ?? null,
-    customUrl: c.customUrl ?? null,
-    subscriberCount: c.subscriberCount ?? null,
-    niche: c.niche,
-    connected: c.connected,
-    hasToken: tokens.some((t) => t.channelKey === c.channelKey),
-    oauthEmail: c.oauthEmail,
-    color: c.brandingColor,
-  }));
+  const nowIstKey = toIstDateKey(Date.now());
+  const result = channels.map((c) => {
+    const counts = getChannelDayScheduleCounts(c.workspaceId, c.channelKey);
+    return {
+      _id: c._id,
+      channelKey: c.channelKey,
+      channelTitle: c.channelTitle,
+      channelId: c.channelId ?? null,
+      profilePicture: c.profilePicture ?? null,
+      customUrl: c.customUrl ?? null,
+      subscriberCount: c.subscriberCount ?? null,
+      niche: c.niche,
+      defaultFormat: c.defaultFormat,
+      dailyLimit: c.dailyLimit || 8,
+      uploadGapHours: c.uploadGapHours ?? 3,
+      uploadLeadMinutes: c.uploadLeadMinutes ?? 60,
+      preferredStartTimeIst: c.preferredStartTimeIst ?? "09:00",
+      defaultPrivacy: c.defaultPrivacy ?? "public",
+      lastScheduledAt: counts.lastFutureMs > 0 ? new Date(counts.lastFutureMs).toISOString() : null,
+      todayScheduledCount: counts.dayCounts.get(nowIstKey) || 0,
+      connected: c.connected,
+      hasToken: tokens.some((t) => t.channelKey === c.channelKey),
+      oauthEmail: c.oauthEmail,
+      color: c.brandingColor,
+    };
+  });
   res.json(result);
 });
 
@@ -1207,12 +1319,28 @@ app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {
 
 app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const channelKey = String(req.params.channelKey);
-  const { channelTitle, niche, defaultFormat, timeIst, brandingColor } = req.body as {
+  const {
+    channelTitle,
+    niche,
+    defaultFormat,
+    timeIst,
+    brandingColor,
+    dailyLimit,
+    uploadGapHours,
+    uploadLeadMinutes,
+    preferredStartTimeIst,
+    defaultPrivacy,
+  } = req.body as {
     channelTitle?: string;
     niche?: string;
     defaultFormat?: "short" | "long-form";
     timeIst?: string;
     brandingColor?: string;
+    dailyLimit?: number;
+    uploadGapHours?: number;
+    uploadLeadMinutes?: number;
+    preferredStartTimeIst?: string;
+    defaultPrivacy?: "public" | "private" | "unlisted";
   };
 
   const db = readDb();
@@ -1224,6 +1352,10 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
     return;
   }
 
+  const parsedDailyLimit = dailyLimit !== undefined ? Math.max(1, Math.min(50, Math.round(Number(dailyLimit) || 5))) : undefined;
+  const parsedGapHours = uploadGapHours !== undefined ? Math.max(1, Math.min(48, Number(uploadGapHours) || 3)) : undefined;
+  const parsedLeadMins = uploadLeadMinutes !== undefined ? Math.max(15, Math.min(180, Math.round(Number(uploadLeadMinutes) || 60))) : undefined;
+
   const nowIso = new Date().toISOString();
   updateDb((draft) => {
     const ch = draft.youtube_channels[chIdx];
@@ -1233,6 +1365,11 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
       niche: niche || ch.niche,
       defaultFormat: defaultFormat || ch.defaultFormat,
       brandingColor: brandingColor || ch.brandingColor,
+      dailyLimit: parsedDailyLimit ?? ch.dailyLimit ?? 8,
+      uploadGapHours: parsedGapHours ?? ch.uploadGapHours ?? 3,
+      uploadLeadMinutes: parsedLeadMins ?? ch.uploadLeadMinutes ?? 60,
+      preferredStartTimeIst: preferredStartTimeIst || ch.preferredStartTimeIst || "09:00",
+      defaultPrivacy: defaultPrivacy || ch.defaultPrivacy || "public",
       updatedAt: nowIso,
     };
 
@@ -1242,14 +1379,14 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
     if (schedIdx >= 0) {
       draft.channel_schedules[schedIdx] = {
         ...draft.channel_schedules[schedIdx],
-        timeIst: timeIst || draft.channel_schedules[schedIdx].timeIst,
+        timeIst: preferredStartTimeIst || timeIst || draft.channel_schedules[schedIdx].timeIst,
         format: defaultFormat || draft.channel_schedules[schedIdx].format,
         updatedAt: nowIso,
       };
     }
   });
 
-  res.json({ success: true, message: "Channel customization saved." });
+  res.json({ success: true, message: "Channel settings saved." });
 });
 
 app.delete("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -1994,7 +2131,7 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
         mp4Path: filePath,
         mp4Url: `/api/auto-publisher/media/${projectId}`,
         thumbnailPath: null,
-        thumbnailUrl: `/api/auto-publisher/thumbnail/${projectId}`,
+        thumbnailUrl: null,
         fileSizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
         durationSec: 30,
         resolution: project?.format === "short" ? "1080x1920" : "1920x1080",
@@ -2061,6 +2198,12 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
 
   const project = db.video_projects.find((p) => p._id === projectId);
   let thumbPath = video?.thumbnailPath || "";
+  if (
+    project?.compositionId === "UploadedVideo" &&
+    /(?:ShortsThumbnail|LongFormThumbnail|RichestCompanies-16x9)\.png$/i.test(thumbPath)
+  ) {
+    thumbPath = "";
+  }
   const rawThumbBase = thumbPath ? cleanBaseName(thumbPath) : "";
   if (!thumbPath || !fs.existsSync(thumbPath)) {
     const candidateThumbs = [
@@ -2068,9 +2211,6 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
       path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", `${projectId}-thumbnail.jpg`),
       path.resolve(process.cwd(), "data", "uploads", `${projectId}.jpg`),
       rawThumbBase ? path.resolve(process.cwd(), "data", "uploads", video?.workspaceId || project?.workspaceId || wsId || "ws_founder", rawThumbBase) : "",
-      rawThumbBase ? path.resolve(process.cwd(), "out", "thumbnails", rawThumbBase) : "",
-      path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.jpg`),
-      path.resolve(process.cwd(), "out", "thumbnails", `${projectId}.png`),
     ].filter(Boolean);
     for (const cand of candidateThumbs) {
       if (fs.existsSync(cand)) {
@@ -2085,7 +2225,10 @@ app.get("/api/auto-publisher/thumbnail/:projectId", optionalAuth, (req: Authenti
       res.redirect(video.thumbnailUrl);
       return;
     }
-    // Return clean dynamic SVG placeholder poster (HTTP 200) instead of throwing 404 or showing unrelated demo image
+    if (project?.compositionId === "UploadedVideo") {
+      res.status(204).end();
+      return;
+    }
     sendFallbackThumbnailSvg(res, project?.title || video?.compositionId || "Video Preview");
     return;
   }
@@ -2147,29 +2290,27 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
         res.status(400).json({ error: "Connect the selected YouTube channel before scheduling uploads." });
         return;
       }
-      let firstPublishAt: Date;
-      if (publishNow) {
-        firstPublishAt = new Date();
-      } else if (startMode === "after_last") {
-        firstPublishAt = resolveBatchFirstPublishAt({
-          workspaceId,
-          channelKey,
-          intervalMinutes,
-          startMode: "after_last",
-        });
-      } else if (startMode === "now" || !startDate) {
-        firstPublishAt = new Date(Date.now() + 15 * 60_000);
-      } else {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst)) {
+      let allocatedSlots: string[] = [];
+      if (!publishNow) {
+        if (startMode === "custom" && (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeIst))) {
           discardIncomingVideos([...thumbnails, ...analysisFrames]);
           res.status(400).json({ error: "Choose a valid first publish date and IST time." });
           return;
         }
-        const [year, month, day] = startDate.split("-").map(Number);
-        const [hour, minute] = timeIst.split(":").map(Number);
-        firstPublishAt = new Date(Date.UTC(year, month - 1, day, hour, minute) - 330 * 60_000);
+        const normalizedStartMode: "after_last" | "now" | "custom" =
+          startMode === "custom" ? "custom" : startMode === "now" ? "now" : "after_last";
+        allocatedSlots = allocateChannelScheduleSlots({
+          workspaceId,
+          channelKey,
+          count: files.length,
+          intervalMinutes,
+          startMode: normalizedStartMode,
+          startDate,
+          timeIst,
+        });
       }
 
+      const firstPublishAt = publishNow ? new Date() : new Date(allocatedSlots[0]);
       if (!publishNow && (Number.isNaN(firstPublishAt.getTime()) || firstPublishAt.getTime() < Date.now() + 2 * 60_000)) {
         discardIncomingVideos([...thumbnails, ...analysisFrames]);
         res.status(400).json({ error: "Choose a first publish time at least a few minutes ahead of current time." });
@@ -2187,7 +2328,7 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             return parsed;
           }
         }
-        return new Date(firstPublishAt.getTime() + index * intervalMinutes * 60_000);
+        return new Date(allocatedSlots[index] || firstPublishAt.getTime() + index * intervalMinutes * 60_000);
       };
 
       const uploadRoot = path.resolve(process.cwd(), "data", "uploads", workspaceId);
@@ -2373,9 +2514,8 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
               }
             }
           }
-          // Start uploading all scheduled videos to YouTube Cloud right away (private + native publishAt)
-          // so YouTube publishes them on schedule even if the computer loses internet!
-          triggerChannelPreUpload(workspaceId, channelKey, true);
+          // Strict 1-hour JIT upload: only upload jobs due within the channel's lead window (default 1h).
+          triggerDueChannelUpload(workspaceId, channelKey, true);
         })();
       } catch (error) {
         discardIncomingVideos([...files, ...thumbnails, ...analysisFrames]);
@@ -2584,8 +2724,9 @@ app.get("/api/instagram/download-stream", optionalAuth, async (req: Authenticate
 app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
-    const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
     const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates, generateThumbnail } = req.body ?? {};
+    const channelMatch = channelKey ? db.youtube_channels.find((c) => c.channelKey === String(channelKey)) : null;
+    const workspaceId = req.workspaceId || channelMatch?.workspaceId || db.workspaces[0]?._id || "ws_founder";
 
     if (!channelKey) {
       res.status(400).json({ error: "Select a target YouTube channel for scheduling." });
@@ -2691,14 +2832,14 @@ app.post("/api/publish/run/:jobId", requireAuth, async (req: AuthenticatedReques
 
 app.post("/api/publish/sync-all", requireAuth, (req: AuthenticatedRequest, res) => {
   const channelKey = typeof req.body?.channelKey === "string" && req.body.channelKey ? req.body.channelKey : undefined;
-  const result = triggerChannelPreUpload(req.workspaceId!, channelKey, true);
+  const result = triggerDueChannelUpload(req.workspaceId!, channelKey, true);
   res.json({
     success: true,
     queuedCount: result.queuedCount,
     message:
       result.queuedCount > 0
-        ? `Started pre-uploading ${result.queuedCount} scheduled video(s) to YouTube Cloud so they publish even when offline.`
-        : "All scheduled videos are already synced on YouTube Cloud.",
+        ? `Started uploading ${result.queuedCount} due video(s) within the 1-hour release window.`
+        : "No videos are within 1 hour of publish time yet. Future videos stay queued cleanly until 1 hour before release.",
   });
 });
 

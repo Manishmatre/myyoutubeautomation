@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Lock, Mail } from "lucide-react";
+import { ArrowLeft, KeyRound, Lock, Mail, User } from "lucide-react";
 import { BrandLogo } from "../BrandLogo";
 
 type AuthPageProps = {
@@ -8,39 +8,111 @@ type AuthPageProps = {
   onAuthSuccess: () => Promise<void>;
 };
 
+type AuthMode = "login" | "register" | "forgot" | "reset";
+
 export const AuthPage: React.FC<AuthPageProps> = ({
   oauthConfigured,
   onNavigate,
   onAuthSuccess,
 }) => {
+  const [mode, setMode] = useState<AuthMode>(() =>
+    window.location.pathname === "/signup" || window.location.pathname === "/register"
+      ? "register"
+      : "login",
+  );
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [resetCode, setResetCode] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   function startGoogleOAuth() {
-    const returnTo = `${window.location.origin}/dashboard`;
+    const returnTo = `${window.location.origin}/app`;
     window.location.href = `/api/auth/google/start?redirect=1&returnTo=${encodeURIComponent(returnTo)}`;
+  }
+
+  function switchMode(nextMode: AuthMode) {
+    setMode(nextMode);
+    setErrorMsg(null);
+    setNoticeMsg(null);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setNoticeMsg(null);
     setSubmitting(true);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setErrorMsg(data.error || "Authentication failed. Please verify your details.");
+      if (mode === "login") {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email, password }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          setErrorMsg(data.error || "Invalid email or password.");
+          return;
+        }
+        await onAuthSuccess();
+        onNavigate("/app");
         return;
       }
-      await onAuthSuccess();
-      onNavigate("/dashboard");
+
+      if (mode === "register") {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ name, email, password }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          setErrorMsg(data.error || "Could not create account.");
+          return;
+        }
+        await onAuthSuccess();
+        onNavigate("/app");
+        return;
+      }
+
+      if (mode === "forgot") {
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email }),
+        });
+        const data = (await res.json()) as { error?: string; message?: string };
+        if (!res.ok) {
+          setErrorMsg(data.error || "Unable to send password reset code.");
+          return;
+        }
+        setNoticeMsg(data.message || "Check your inbox for the 6-digit verification code.");
+        setMode("reset");
+        return;
+      }
+
+      if (mode === "reset") {
+        const res = await fetch("/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email, code: resetCode, newPassword: password }),
+        });
+        const data = (await res.json()) as { error?: string; message?: string };
+        if (!res.ok) {
+          setErrorMsg(data.error || "Invalid or expired reset code.");
+          return;
+        }
+        setPassword("");
+        setResetCode("");
+        setMode("login");
+        setNoticeMsg(data.message || "Password reset successfully. Sign in with your new password.");
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Network error");
     } finally {
@@ -54,35 +126,100 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       <div className="vms-auth-glow vms-auth-glow-b" aria-hidden="true" />
 
       <div className="vms-auth-topbar">
-        <span className="personal-auth-label">PERSONAL YOUTUBE STUDIO</span>
+        <span className="personal-auth-label">VIRALMOTION STUDIO</span>
       </div>
 
       <main className="vms-auth-card" aria-labelledby="auth-heading">
-        <BrandLogo size={38} animate showWordmark subtitle="Private publishing workspace" />
+        <BrandLogo size={38} animate showWordmark subtitle="YouTube Automation & Scheduling Studio" />
 
-        <h1 id="auth-heading" className="vms-auth-title">Sign in to your YouTube Studio</h1>
-        <p className="vms-auth-sub">Manage your connected channels, video uploads, and publishing calendar.</p>
+        <h1 id="auth-heading" className="vms-auth-title">
+          {mode === "register"
+            ? "Create your Studio account"
+            : mode === "forgot"
+              ? "Reset your password"
+              : mode === "reset"
+                ? "Enter verification code"
+                : "Sign in to your Studio"}
+        </h1>
+        <p className="vms-auth-sub">
+          {mode === "forgot"
+            ? "Enter your account email and we will send you a 6-digit password reset code."
+            : mode === "reset"
+              ? "Enter the 6-digit code sent to your email and choose a new password."
+              : "Manage your YouTube channels, video uploads, and automated publishing calendar."}
+        </p>
 
-        <button
-          type="button"
-          className="vms-btn vms-btn-google"
-          onClick={startGoogleOAuth}
-          disabled={!oauthConfigured}
-        >
-          <span>Continue with Google</span>
-        </button>
+        {mode === "login" || mode === "register" ? (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 10, background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(167,139,250,0.2)" }}>
+              <button
+                type="button"
+                onClick={() => switchMode("login")}
+                style={{
+                  border: 0,
+                  borderRadius: 7,
+                  padding: "8px 12px",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: 13,
+                  background: mode === "login" ? "linear-gradient(135deg, #5577F2, #4382F5)" : "transparent",
+                  color: mode === "login" ? "#fff" : "#94a3b8",
+                }}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode("register")}
+                style={{
+                  border: 0,
+                  borderRadius: 7,
+                  padding: "8px 12px",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: 13,
+                  background: mode === "register" ? "linear-gradient(135deg, #5577F2, #4382F5)" : "transparent",
+                  color: mode === "register" ? "#fff" : "#94a3b8",
+                }}
+              >
+                Create Account
+              </button>
+            </div>
 
-        {!oauthConfigured ? (
-          <p className="vms-auth-hint">
-            Google Sign-In is not configured on this server yet — email access is active below.
-          </p>
+            {oauthConfigured ? (
+              <>
+                <button
+                  type="button"
+                  className="vms-btn vms-btn-google"
+                  onClick={startGoogleOAuth}
+                >
+                  <span>Continue with Google</span>
+                </button>
+                <div className="vms-divider">
+                  <span>or continue with email</span>
+                </div>
+              </>
+            ) : null}
+          </>
         ) : null}
 
-        <div className="vms-divider">
-          <span>or continue with email</span>
-        </div>
-
         <form className="vms-auth-form" onSubmit={(e) => void handleSubmit(e)}>
+          {mode === "register" ? (
+            <label className="vms-field">
+              <span>Full Name</span>
+              <div className="vms-input-wrap">
+                <User size={15} className="vms-input-icon" />
+                <input
+                  type="text"
+                  placeholder="Your name or studio"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
+            </label>
+          ) : null}
+
           <label className="vms-field">
             <span>Email</span>
             <div className="vms-input-wrap">
@@ -97,20 +234,74 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
           </label>
 
-          <label className="vms-field">
-            <span>Password</span>
-            <div className="vms-input-wrap">
-              <Lock size={15} className="vms-input-icon" />
-              <input
-                type="password"
-                placeholder="Minimum 8 characters"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                minLength={8}
-                required
-              />
+          {mode === "reset" ? (
+            <label className="vms-field">
+              <span>6-Digit Reset Code</span>
+              <div className="vms-input-wrap">
+                <KeyRound size={15} className="vms-input-icon" />
+                <input
+                  type="text"
+                  placeholder="Enter 6-digit code"
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  maxLength={8}
+                  required
+                />
+              </div>
+            </label>
+          ) : null}
+
+          {mode === "login" || mode === "register" || mode === "reset" ? (
+            <label className="vms-field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                <span>{mode === "reset" ? "New Password" : "Password"}</span>
+                {mode === "login" ? (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("forgot")}
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      color: "#62C8D8",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                ) : null}
+              </div>
+              <div className="vms-input-wrap">
+                <Lock size={15} className="vms-input-icon" />
+                <input
+                  type="password"
+                  placeholder="Minimum 8 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={8}
+                  required
+                />
+              </div>
+            </label>
+          ) : null}
+
+          {noticeMsg ? (
+            <div
+              role="status"
+              style={{
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(16, 185, 129, 0.12)",
+                border: "1px solid rgba(16, 185, 129, 0.35)",
+                color: "#6ee7b7",
+                fontSize: 12.5,
+              }}
+            >
+              {noticeMsg}
             </div>
-          </label>
+          ) : null}
 
           {errorMsg ? (
             <div className="vms-error-box" role="alert">
@@ -125,12 +316,66 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             disabled={submitting}
           >
             {submitting
-              ? "Authenticating..."
-              : "Sign In to Studio"}
+              ? "Please wait..."
+              : mode === "register"
+                ? "Create Account & Continue"
+                : mode === "forgot"
+                  ? "Send Reset Code"
+                  : mode === "reset"
+                    ? "Reset Password"
+                    : "Sign In to Studio"}
           </button>
+
+          {mode === "forgot" || mode === "reset" ? (
+            <button
+              type="button"
+              onClick={() => switchMode("login")}
+              style={{
+                background: "transparent",
+                border: 0,
+                color: "#a78bfa",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                marginTop: 4,
+              }}
+            >
+              <ArrowLeft size={14} /> Back to Sign In
+            </button>
+          ) : null}
         </form>
 
-        <div className="vms-auth-switch"><span>Private access · video scheduling stays under your control</span></div>
+        <div className="vms-auth-switch">
+          <span>
+            {mode === "register" ? (
+              <>
+                Already have an account?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("login")}
+                  style={{ background: "transparent", border: 0, color: "#62C8D8", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                >
+                  Sign in
+                </button>
+              </>
+            ) : (
+              <>
+                New to ViralMotion Studio?{" "}
+                <button
+                  type="button"
+                  onClick={() => switchMode("register")}
+                  style={{ background: "transparent", border: 0, color: "#62C8D8", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                >
+                  Create a free account
+                </button>
+              </>
+            )}
+          </span>
+        </div>
       </main>
     </div>
   );
