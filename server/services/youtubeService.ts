@@ -863,3 +863,36 @@ export async function cancelScheduledYouTubeVideo(job: PublishingJobDoc): Promis
     requestBody: { id: job.youtubeVideoId, status: { privacyStatus: "private", selfDeclaredMadeForKids: false } },
   });
 }
+
+export async function postFirstCommentOnYouTube(
+  job: PublishingJobDoc,
+  commentText: string,
+): Promise<string | null> {
+  if (!job.youtubeVideoId || !commentText.trim()) return null;
+  const tokenDoc = readDb().youtube_tokens.find(
+    (token) => token.workspaceId === job.workspaceId && token.channelKey === job.channelKey,
+  );
+  if (!tokenDoc) return null;
+  try {
+    const oauth2Client = createOAuthClient(getYouTubeRedirectUri());
+    oauth2Client.setCredentials({ refresh_token: decryptSecret(tokenDoc.encryptedRefreshToken) });
+    const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+    const inserted = await youtube.commentThreads.insert({
+      part: ["snippet"],
+      requestBody: {
+        snippet: {
+          videoId: job.youtubeVideoId,
+          topLevelComment: {
+            snippet: {
+              textOriginal: commentText.trim().slice(0, 1000),
+            },
+          },
+        },
+      },
+    });
+    return inserted.data.id ?? null;
+  } catch (err) {
+    console.warn(`[YouTube] Auto-comment skipped for ${job.youtubeVideoId}:`, err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}

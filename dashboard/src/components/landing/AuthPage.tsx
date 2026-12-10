@@ -23,6 +23,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [referralCode, setReferralCode] = useState(() => {
+    const param = new URLSearchParams(window.location.search).get("ref")?.trim() || "";
+    if (param) {
+      try { localStorage.setItem("vms_ref", param); } catch { /* ignore storage unavailable */ }
+      return param;
+    }
+    try { return localStorage.getItem("vms_ref") || ""; } catch { return ""; }
+  });
   const [resetCode, setResetCode] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -67,7 +75,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ name, email, password }),
+          body: JSON.stringify({ name, email, password, referralCode: referralCode.trim() || undefined }),
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) {
@@ -205,19 +213,34 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
         <form className="vms-auth-form" onSubmit={(e) => void handleSubmit(e)}>
           {mode === "register" ? (
-            <label className="vms-field">
-              <span>Full Name</span>
-              <div className="vms-input-wrap">
-                <User size={15} className="vms-input-icon" />
-                <input
-                  type="text"
-                  placeholder="Your name or studio"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-            </label>
+            <>
+              <label className="vms-field">
+                <span>Full Name</span>
+                <div className="vms-input-wrap">
+                  <User size={15} className="vms-input-icon" />
+                  <input
+                    type="text"
+                    placeholder="Your name or studio"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
+              </label>
+              <label className="vms-field">
+                <span>Referral Code (optional · +15 Bonus Credits)</span>
+                <div className="vms-input-wrap">
+                  <KeyRound size={15} className="vms-input-icon" />
+                  <input
+                    type="text"
+                    placeholder="e.g. VMABCD12"
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    maxLength={16}
+                  />
+                </div>
+              </label>
+            </>
           ) : null}
 
           <label className="vms-field">

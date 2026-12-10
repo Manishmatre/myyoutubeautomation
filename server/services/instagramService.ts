@@ -6,7 +6,7 @@ import https from "node:https";
 import { spawn } from "node:child_process";
 import { readDb, updateDb } from "../db/store";
 import type { VideoProjectDoc, RenderedVideoDoc, InstagramImportDoc } from "../types/automation";
-import { allocateChannelScheduleSlots, enqueuePublishingJob, triggerDueChannelUpload } from "./queueService";
+import { allocateChannelScheduleSlots, enqueueCrossPostJobsForChannelVideo, enqueuePublishingJob, triggerDueChannelUpload } from "./queueService";
 import { renderThumbnailForProject } from "./renderService";
 import { normalizeVideoFile } from "./videoNormalization";
 
@@ -26,7 +26,7 @@ export interface InstagramImportInput {
   readonly urls?: readonly string[];
   readonly items?: readonly InstagramImportItem[];
   readonly intervalMinutes?: number;
-  readonly startMode?: "after_last" | "now" | "custom";
+  readonly startMode?: "after_last" | "now" | "custom" | "peak_hours";
   readonly startDate?: string;
   readonly timeIst?: string;
   readonly maxVideos?: number;
@@ -994,7 +994,7 @@ async function runImportWorker(
         }
 
         try {
-          await normalizeVideoFile(storedPath);
+          await normalizeVideoFile(storedPath, { uniquenessMode: channel.uniquenessMode || "subtle" });
         } catch (normErr) {
           console.warn(`[Instagram] Skipping item ${index + 1}: video normalization failed:`, normErr);
           try { fs.unlinkSync(storedPath); } catch { /* Ignore unlink */ }
@@ -1132,6 +1132,15 @@ async function runImportWorker(
           channelKey,
           projectId,
           videoId,
+          publishAt: scheduledPublishAt,
+        });
+
+        enqueueCrossPostJobsForChannelVideo({
+          workspaceId,
+          channelKey,
+          videoId,
+          title: fullTitle,
+          caption: description,
           publishAt: scheduledPublishAt,
         });
 

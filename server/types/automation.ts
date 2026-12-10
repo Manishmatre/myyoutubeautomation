@@ -70,6 +70,9 @@ export type WorkspaceDoc = {
   readonly subscriptionId: string | null;
   readonly currentPeriodEnd: string;
   readonly customDomain: string;
+  readonly referralCode?: string;
+  readonly referredByWorkspaceId?: string | null;
+  readonly referralCount?: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -143,6 +146,11 @@ export type YoutubeChannelDoc = {
   readonly uploadLeadMinutes?: number;
   readonly preferredStartTimeIst?: string;
   readonly defaultPrivacy?: "public" | "private" | "unlisted";
+  readonly schedulingStrategy?: "fixed_gap" | "peak_hours";
+  readonly uniquenessMode?: "none" | "subtle" | "boost";
+  readonly autoPinComment?: boolean;
+  readonly firstCommentTemplate?: string;
+  readonly crossPostAccountIds?: readonly string[];
   readonly connected: boolean;
   readonly oauthEmail: string | null;
   readonly brandingColor: string;
@@ -349,6 +357,13 @@ export type AutomationSettingsDoc = {
   readonly schedulerRunning: boolean;
   readonly instagramCookie?: string;
   readonly instagramCookieUpdatedAt?: string;
+  readonly viralAlerts?: {
+    readonly telegramBotToken?: string;
+    readonly telegramChatId?: string;
+    readonly emailAlerts?: boolean;
+    readonly milestoneThresholds?: readonly number[];
+    readonly alertedVideoMilestones?: Record<string, number>;
+  };
   readonly updatedAt: string;
 };
 
@@ -545,6 +560,22 @@ export type InstagramImportDoc = {
   readonly importedAt: string;
 };
 
+export type WatchedSourceDoc = {
+  readonly _id: string;
+  readonly workspaceId: string;
+  readonly handle: string;
+  readonly channelKey: string;
+  readonly intervalMinutes: number;
+  readonly maxPerRun: number;
+  readonly enabled: boolean;
+  readonly lastCheckedAt: string | null;
+  readonly lastImportedCount: number;
+  readonly totalImported: number;
+  readonly lastError: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
 export type ViralMotionDatabase = {
   users: UserDoc[];
   workspaces: WorkspaceDoc[];
@@ -565,4 +596,5 @@ export type ViralMotionDatabase = {
   automation_settings: AutomationSettingsDoc[];
   video_transformations?: VideoTransformationDoc[];
   instagram_imports?: InstagramImportDoc[];
+  watched_sources?: WatchedSourceDoc[];
 };

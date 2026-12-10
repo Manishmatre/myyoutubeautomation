@@ -51,6 +51,7 @@ import { AuthPage } from "./components/landing/AuthPage";
 import { PublishingCalendar } from "./components/PublishingCalendar";
 import { YoutubeAnalyticsDashboard } from "./components/YoutubeAnalyticsDashboard";
 import { YouTubeChannelSettings } from "./components/YouTubeChannelSettings";
+import { ViralHubView } from "./components/ViralHubView";
 import type { AuthMeResponse, StudioState } from "./types/saas";
 
 const YouTubeIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = ({ size = 18, style }) => (
@@ -71,6 +72,7 @@ type TabKey =
   | "overview"
   | "channels"
   | "channel-settings"
+  | "viral-hub"
   | "social"
   | "generator"
   | "library"
@@ -236,6 +238,7 @@ function getNavGroups(role?: string, platformOwner = false): { label: string; it
     { key: "scheduler", label: "Calendar", icon: <CalendarClock size={18} /> },
     { key: "channels", label: "Channels", icon: <Tv size={18} /> },
     { key: "channel-settings", label: "Channel Settings", icon: <Settings size={18} /> },
+    { key: "viral-hub", label: "Viral Hub", icon: <Zap size={18} /> },
     { key: "social", label: "Cross-post", icon: <Share2 size={18} /> },
   ] }];
 }
@@ -492,6 +495,15 @@ export const App: React.FC = () => {
   const [socialTitle, setSocialTitle] = useState("");
   const [socialCaption, setSocialCaption] = useState("");
   const [socialPublishAt, setSocialPublishAt] = useState("");
+  const [viralScoreReport, setViralScoreReport] = useState<{
+    project: VideoProjectDoc;
+    score: number;
+    strengthLabel: string;
+    suggestions: string[];
+    firstComment: string;
+    reasons: string[];
+  } | null>(null);
+  const [analyzingViralId, setAnalyzingViralId] = useState<string | null>(null);
 
   // Selected project for SEO Manager
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
@@ -567,6 +579,8 @@ export const App: React.FC = () => {
       setTab("channels");
     } else if (pathname === "/app/channel-settings") {
       setTab("channel-settings");
+    } else if (pathname === "/app/viral-hub") {
+      setTab("viral-hub");
     } else if (pathname === "/app/social") {
       setTab("social");
     } else if (pathname === "/app/automation") {
@@ -596,6 +610,7 @@ export const App: React.FC = () => {
       seo: "/app/projects",
       channels: "/app/channels",
       "channel-settings": "/app/channel-settings",
+      "viral-hub": "/app/viral-hub",
       social: "/app/social",
       scheduler: "/app/scheduler",
       "auto-publisher": "/app/upload-queue",
@@ -751,6 +766,11 @@ export const App: React.FC = () => {
       uploadLeadMinutes?: number;
       preferredStartTimeIst?: string;
       defaultPrivacy?: "public" | "private" | "unlisted";
+      schedulingStrategy?: "fixed_gap" | "peak_hours";
+      uniquenessMode?: "none" | "subtle" | "boost";
+      autoPinComment?: boolean;
+      firstCommentTemplate?: string;
+      crossPostAccountIds?: string[];
     }
   ) {
     setBusyMsg("Saving channel settings...");
@@ -1454,6 +1474,68 @@ export const App: React.FC = () => {
           : "",
       }
     : null;
+
+  const handleAnalyzeViralScore = async (project: VideoProjectDoc) => {
+    setAnalyzingViralId(project._id);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project._id)}/viral-score`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = (await res.json()) as {
+        score?: number;
+        strengthLabel?: string;
+        suggestions?: string[];
+        firstComment?: string;
+        reasons?: string[];
+        error?: string;
+      };
+      if (!res.ok || typeof data.score !== "number") {
+        throw new Error(data.error || "Could not analyze viral hook score.");
+      }
+      setViralScoreReport({
+        project,
+        score: data.score,
+        strengthLabel: data.strengthLabel || "Strong Hook",
+        suggestions: data.suggestions || [],
+        firstComment: data.firstComment || "",
+        reasons: data.reasons || [],
+      });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Viral analysis failed.");
+    } finally {
+      setAnalyzingViralId(null);
+    }
+  };
+
+  const handleApplyViralTitle = async (project: VideoProjectDoc, newTitle: string) => {
+    setBusyMsg("Applying viral title...");
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project._id)}/seo`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          title: newTitle.slice(0, 100),
+          description: project.seo.description,
+          tags: project.seo.tags,
+          publishAtIso: project.seo.publishAtIso,
+          privacyStatus: project.seo.privacyStatus,
+          channelKey: project.channelKey,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to apply title.");
+      setViralScoreReport(null);
+      setSocialNotice(`Viral title applied: "${newTitle.slice(0, 60)}"`);
+      setTimeout(() => setSocialNotice(null), 4000);
+      await refresh();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to update title.");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
 
   const handleGenerateTitle = async (projectId: string) => {
     setGeneratingTitleProjectId(projectId);
@@ -2166,6 +2248,11 @@ export const App: React.FC = () => {
                     const currentLeadMins = selectedCh.uploadLeadMinutes ?? 60;
                     const currentStartIst = selectedCh.preferredStartTimeIst || "09:00";
                     const currentPrivacy = selectedCh.defaultPrivacy || "public";
+                    const currentStrategy = selectedCh.schedulingStrategy || "fixed_gap";
+                    const currentUniqueness = selectedCh.uniquenessMode || "subtle";
+                    const currentAutoPin = Boolean(selectedCh.autoPinComment);
+                    const currentFirstComment = selectedCh.firstCommentTemplate || "";
+                    const currentCrossPostIds = selectedCh.crossPostAccountIds || [];
 
                     return (
                       <div style={{ display: "grid", gap: 16 }}>
@@ -2199,13 +2286,17 @@ export const App: React.FC = () => {
 
                         {/* Full Per-Channel Settings Form */}
                         <form
-                          key={`${selectedCh.channelKey}-${currentDailyLimit}-${currentGapHours}-${currentLeadMins}-${currentStartIst}-${currentPrivacy}-${selectedCh.channelTitle}-${selectedCh.niche}`}
+                          key={`${selectedCh.channelKey}-${currentDailyLimit}-${currentGapHours}-${currentLeadMins}-${currentStartIst}-${currentPrivacy}-${currentStrategy}-${currentUniqueness}-${currentAutoPin}-${selectedCh.channelTitle}-${selectedCh.niche}`}
                           className="card"
                           style={{ display: "flex", flexDirection: "column", gap: 16 }}
                           onSubmit={(e) => {
                             e.preventDefault();
                             const form = e.currentTarget;
                             const getVal = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement)?.value;
+                            const checkedCrossPost = Array.from(
+                              form.querySelectorAll<HTMLInputElement>('input[name="crossPostAccountIds"]:checked'),
+                            ).map((el) => el.value);
+                            const autoPinEl = form.elements.namedItem("autoPinComment") as HTMLInputElement | null;
                             void handleUpdateChannel(selectedCh.channelKey, {
                               channelTitle: getVal("channelTitle"),
                               brandingColor: getVal("brandingColor"),
@@ -2216,6 +2307,11 @@ export const App: React.FC = () => {
                               uploadLeadMinutes: Number(getVal("uploadLeadMinutes")) || 60,
                               preferredStartTimeIst: getVal("preferredStartTimeIst") || "09:00",
                               defaultPrivacy: getVal("defaultPrivacy") as "public" | "private" | "unlisted",
+                              schedulingStrategy: (getVal("schedulingStrategy") || "fixed_gap") as "fixed_gap" | "peak_hours",
+                              uniquenessMode: (getVal("uniquenessMode") || "subtle") as "none" | "subtle" | "boost",
+                              autoPinComment: Boolean(autoPinEl?.checked),
+                              firstCommentTemplate: getVal("firstCommentTemplate") || "",
+                              crossPostAccountIds: checkedCrossPost,
                             });
                           }}
                         >
@@ -2355,6 +2451,68 @@ export const App: React.FC = () => {
                                 <input name="brandingColor" type="color" defaultValue={selectedCh.brandingColor || "#8247FF"} style={{ width: 48, height: 38, padding: 2, cursor: "pointer" }} />
                               </div>
                             </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Smart Schedule Strategy
+                              </label>
+                              <select name="schedulingStrategy" defaultValue={currentStrategy}>
+                                <option value="fixed_gap">Fixed Hourly Gap</option>
+                                <option value="peak_hours">Peak Hours Auto-Snap (9 AM, 12:15 PM, 3:30 PM, 6:30 PM, 8:30 PM, 10 PM IST)</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                YouTube Algorithm Uniqueness Engine
+                              </label>
+                              <select name="uniquenessMode" defaultValue={currentUniqueness}>
+                                <option value="subtle">Subtle Polish (Strip Metadata + 1.02x Zoom &amp; Color - Recommended)</option>
+                                <option value="boost">Viral Boost (Strip Metadata + 1.04x Crop &amp; Crisp Pace)</option>
+                                <option value="none">Raw Passthrough (Metadata Strip Only)</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Auto-Post Engaging First Comment
+                              </label>
+                              <label className="row" style={{ gap: 8, alignItems: "center", fontSize: 13, marginBottom: 6 }}>
+                                <input type="checkbox" name="autoPinComment" defaultChecked={currentAutoPin} style={{ width: "auto" }} />
+                                <span>Post engaging question comment automatically when published</span>
+                              </label>
+                              <input
+                                name="firstCommentTemplate"
+                                defaultValue={currentFirstComment}
+                                placeholder="Optional custom CTA comment (blank = AI generated per video)"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="muted" style={{ fontSize: 12, display: "block", marginBottom: 4 }}>
+                                Auto Cross-Post to Connected Meta Accounts
+                              </label>
+                              {state.socialAccounts.length > 0 ? (
+                                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                  {state.socialAccounts.map((acc) => (
+                                    <label key={acc._id} className="row" style={{ gap: 8, alignItems: "center", fontSize: 12 }}>
+                                      <input
+                                        type="checkbox"
+                                        name="crossPostAccountIds"
+                                        value={acc._id}
+                                        defaultChecked={currentCrossPostIds.includes(acc._id)}
+                                        style={{ width: "auto" }}
+                                      />
+                                      <span>{acc.accountName} ({acc.platform === "instagram" ? "Instagram Reels" : "Facebook Page"})</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="muted" style={{ fontSize: 11 }}>
+                                  Connect Facebook / Instagram accounts in Cross-post tab to enable 1-click auto-sync.
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="row" style={{ justifyContent: "space-between", alignItems: "center", paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
@@ -2380,6 +2538,18 @@ export const App: React.FC = () => {
             </div>
           );
         })() : null}
+
+        {tab === "viral-hub" ? (
+          <ViralHubView
+            state={state}
+            onRefresh={refresh}
+            onNotice={(msg) => {
+              setSocialNotice(msg);
+              setTimeout(() => setSocialNotice(null), 4000);
+            }}
+            onError={(msg) => setErrorBanner(msg)}
+          />
+        ) : null}
 
         {tab === "social" ? (
           <div className="social-publishing-page">
@@ -2897,6 +3067,16 @@ export const App: React.FC = () => {
                                 onClick={() => void handleGenerateTitle(p._id)}
                               >
                                 <Sparkles size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ color: "#fbbf24" }}
+                                title="AI Viral Score & Hook Suggestions"
+                                disabled={analyzingViralId === p._id}
+                                onClick={() => void handleAnalyzeViralScore(p)}
+                              >
+                                <Zap size={14} />
                               </button>
                               <button
                                 type="button"
@@ -4980,6 +5160,55 @@ export const App: React.FC = () => {
             </div>
           );
         })() : null}
+
+        {viralScoreReport ? (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setViralScoreReport(null)}>
+            <section className="card" style={{ maxWidth: 540, width: "92%", display: "flex", flexDirection: "column", gap: 14 }} onClick={(e) => e.stopPropagation()}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                  <Zap size={18} style={{ color: "#fbbf24" }} />
+                  <h3 style={{ margin: 0 }}>Viral CTR Score &amp; Hook Booster</h3>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setViralScoreReport(null)} aria-label="Close">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                <span className="pill green" style={{ fontSize: 15, fontWeight: 700 }}>{viralScoreReport.score}/100</span>
+                <strong>{viralScoreReport.strengthLabel}</strong>
+              </div>
+              <div style={{ fontSize: 12 }} className="muted">
+                Current: <strong style={{ color: "#f8fafc" }}>{viralScoreReport.project.seo.title}</strong>
+              </div>
+              {viralScoreReport.reasons.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#cbd5e1" }}>
+                  {viralScoreReport.reasons.map((r, idx) => <li key={idx}>{r}</li>)}
+                </ul>
+              ) : null}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <span className="muted" style={{ fontSize: 12 }}>Click any high-CTR variation to apply immediately:</span>
+                {viralScoreReport.suggestions.map((suggestion, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="btn secondary sm"
+                    style={{ justifyContent: "flex-start", textAlign: "left", whiteSpace: "normal", height: "auto", padding: "8px 10px" }}
+                    onClick={() => void handleApplyViralTitle(viralScoreReport.project, suggestion)}
+                  >
+                    <Sparkles size={13} style={{ flexShrink: 0, color: "#a78bfa" }} />
+                    <span>{suggestion}</span>
+                  </button>
+                ))}
+              </div>
+              {viralScoreReport.firstComment ? (
+                <div style={{ fontSize: 12, padding: 10, borderRadius: 8, background: "rgba(255,255,255,0.04)" }}>
+                  <span className="muted" style={{ display: "block", marginBottom: 4 }}>Suggested Pinned First Comment:</span>
+                  <strong>{viralScoreReport.firstComment}</strong>
+                </div>
+              ) : null}
+            </section>
+          </div>
+        ) : null}
 
       </main>
       </div>

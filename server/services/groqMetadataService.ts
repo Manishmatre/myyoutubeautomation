@@ -73,3 +73,117 @@ export async function generateUploadMetadata(input: {
     clearTimeout(timeout);
   }
 }
+
+export type ViralTitleScoreResult = {
+  score: number;
+  strengthLabel: "Viral Ready" | "Strong Hook" | "Needs Punch" | "Weak";
+  suggestions: string[];
+  firstComment: string;
+  reasons: string[];
+};
+
+function computeLocalViralScore(title: string, description: string, niche: string): ViralTitleScoreResult {
+  const cleanTitle = title.replace(/#Shorts/gi, "").trim();
+  let score = 46;
+  const reasons: string[] = [];
+
+  if (cleanTitle.length >= 25 && cleanTitle.length <= 68) {
+    score += 14;
+    reasons.push("Optimal mobile Shorts title length (25-68 chars)");
+  } else {
+    reasons.push("Aim for 25-68 characters for full mobile feed visibility");
+  }
+  if (/[?!]/.test(cleanTitle)) {
+    score += 10;
+    reasons.push("Curiosity / emotional punctuation boosts CTR");
+  }
+  if (/\d/.test(cleanTitle)) {
+    score += 10;
+    reasons.push("Concrete numbers anchor viewer expectation");
+  }
+  if (/(how|why|secret|never|hidden|insane|truth|real|actually|wait|shocking|stop|watch)/i.test(cleanTitle)) {
+    score += 12;
+    reasons.push("Strong curiosity/pattern-interrupt trigger words");
+  }
+  if (/#shorts/i.test(title)) {
+    score += 6;
+  }
+
+  score = Math.min(98, Math.max(35, score));
+  const strengthLabel: ViralTitleScoreResult["strengthLabel"] =
+    score >= 82 ? "Viral Ready" : score >= 68 ? "Strong Hook" : score >= 52 ? "Needs Punch" : "Weak";
+
+  const baseTopic = cleanTitle.replace(/[?!.]+$/, "").trim() || niche || "This Moment";
+  const suggestions = [
+    `Wait Until You See What Happened Next: ${baseTopic.slice(0, 48)} #Shorts`,
+    `Nobody Expected This Ending (${baseTopic.slice(0, 45)}) #Shorts`,
+    `Why Everyone Is Watching This ${niche ? niche.split(" ")[0] : "Clip"} Right Now #Shorts`,
+  ].map((s) => s.slice(0, 100));
+
+  const firstComment =
+    description && /credit/i.test(description)
+      ? "Wait till the very last second — did you spot the twist? Drop your rating 1-10 below!"
+      : "Be honest: did you expect that ending? Comment your thoughts below!";
+
+  return { score, strengthLabel, suggestions, firstComment, reasons };
+}
+
+export async function scoreTitleAndGenerateFirstComment(input: {
+  title: string;
+  description?: string;
+  niche?: string;
+}): Promise<ViralTitleScoreResult> {
+  const fallback = computeLocalViralScore(input.title, input.description || "", input.niche || "Entertainment");
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) return fallback;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "llama-3.3-70b-versatile",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a YouTube Shorts virality strategist. Score CTR/hook potential and return JSON only: { score: number (40-98), reasons: string[], suggestions: string[] (3 high-CTR Shorts titles under 95 chars ending with #Shorts), firstComment: string (1 natural engaging question comment under 140 chars to spark replies) }.",
+          },
+          {
+            role: "user",
+            content: `Niche: ${input.niche || "Entertainment"}\nTitle: ${input.title}\nDescription: ${(input.description || "").slice(0, 400)}`,
+          },
+        ],
+        temperature: 0.5,
+        max_completion_tokens: 450,
+        response_format: { type: "json_object" },
+      }),
+    });
+    if (!response.ok) return fallback;
+    const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = data.choices?.[0]?.message?.content;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<ViralTitleScoreResult>;
+    const score = typeof parsed.score === "number" ? Math.min(99, Math.max(35, Math.round(parsed.score))) : fallback.score;
+    const suggestions = Array.isArray(parsed.suggestions)
+      ? parsed.suggestions.filter((s): s is string => typeof s === "string" && s.trim().length > 5).slice(0, 3)
+      : fallback.suggestions;
+    const firstComment =
+      typeof parsed.firstComment === "string" && parsed.firstComment.trim().length > 5
+        ? parsed.firstComment.trim().slice(0, 220)
+        : fallback.firstComment;
+    const reasons = Array.isArray(parsed.reasons) && parsed.reasons.length > 0
+      ? parsed.reasons.filter((r): r is string => typeof r === "string").slice(0, 3)
+      : fallback.reasons;
+    const strengthLabel: ViralTitleScoreResult["strengthLabel"] =
+      score >= 82 ? "Viral Ready" : score >= 68 ? "Strong Hook" : score >= 52 ? "Needs Punch" : "Weak";
+    return { score, strengthLabel, suggestions: suggestions.length ? suggestions : fallback.suggestions, firstComment, reasons };
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timeout);
+  }
+}

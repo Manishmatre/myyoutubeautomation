@@ -42,6 +42,9 @@ function createFounderWorkspace(nowIso: string, ownerUserId = "pending_owner"): 
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
     customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
+    referralCode: "FOUNDER8",
+    referredByWorkspaceId: null,
+    referralCount: 0,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -70,6 +73,7 @@ function createInitialDb(): ViralMotionDatabase {
     publishing_history: [],
     video_transformations: [],
     instagram_imports: [],
+    watched_sources: [],
   };
 }
 
@@ -128,6 +132,7 @@ function migrateLegacyDb(rawObj: Record<string, unknown>): {
     automation_settings: attachWorkspaceId(ensureArray("automation_settings")) as ViralMotionDatabase["automation_settings"],
     video_transformations: attachWorkspaceId(ensureArray("video_transformations")) as ViralMotionDatabase["video_transformations"],
     instagram_imports: attachWorkspaceId(ensureArray("instagram_imports")) as NonNullable<ViralMotionDatabase["instagram_imports"]>,
+    watched_sources: attachWorkspaceId(ensureArray("watched_sources")) as NonNullable<ViralMotionDatabase["watched_sources"]>,
   };
 
   return { db, changed };
@@ -246,6 +251,9 @@ export function provisionWorkspaceInDb(
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
     customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
+    referralCode: `VM${wsId.slice(-6).toUpperCase()}`,
+    referredByWorkspaceId: null,
+    referralCount: 0,
     createdAt: nowIso,
     updatedAt: nowIso,
   };

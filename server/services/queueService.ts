@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import { readDb, updateDb } from "../db/store";
-import type { PublishingJobDoc } from "../types/automation";
+import type { PublishingJobDoc, YoutubeChannelDoc } from "../types/automation";
 import { dispatchWorkspaceWebhook } from "./webhookService";
-import { isYouTubeVideoPublic, makeScheduledYouTubeVideoPublicNow, uploadVideoToYouTube } from "./youtubeService";
-import { runMetaPublishingJob } from "./metaService";
+import { isYouTubeVideoPublic, makeScheduledYouTubeVideoPublicNow, postFirstCommentOnYouTube, uploadVideoToYouTube } from "./youtubeService";
+import { makeSocialJob, runMetaPublishingJob } from "./metaService";
+import { scoreTitleAndGenerateFirstComment } from "./groqMetadataService";
 
 const activeChannelWorkers = new Set<string>();
 const activeMetaJobs = new Set<string>();
@@ -97,12 +98,14 @@ export function resolveBatchFirstPublishAt(opts: {
   return new Date(slots[0]);
 }
 
+const PEAK_IST_SLOTS = ["09:00", "12:15", "15:30", "18:30", "20:30", "22:00"] as const;
+
 export function allocateChannelScheduleSlots(opts: {
   workspaceId: string;
   channelKey: string;
   count: number;
   intervalMinutes: number;
-  startMode?: "after_last" | "now" | "custom";
+  startMode?: "after_last" | "now" | "custom" | "peak_hours";
   startDate?: string;
   timeIst?: string;
 }): string[] {
@@ -116,11 +119,33 @@ export function allocateChannelScheduleSlots(opts: {
   const effectiveInterval = opts.intervalMinutes || (channel?.uploadGapHours ? channel.uploadGapHours * 60 : 180);
   const gapMs = Math.max(5, effectiveInterval) * 60_000;
   const mode = opts.startMode || "after_last";
+  const usePeakHours = mode === "peak_hours" || (mode === "after_last" && channel?.schedulingStrategy === "peak_hours");
 
   const { dayCounts, lastFutureMs } = getChannelDayScheduleCounts(opts.workspaceId, opts.channelKey);
+  const total = Math.max(1, opts.count);
+
+  if (usePeakHours) {
+    const minAnchorMs = Math.max(now + 15 * 60_000, lastFutureMs > now ? lastFutureMs + 45 * 60_000 : now + 15 * 60_000);
+    const startDayKey = toIstDateKey(minAnchorMs);
+    const peakSlots: string[] = [];
+    for (let dayOffset = 0; dayOffset < 365 && peakSlots.length < total; dayOffset++) {
+      const dayKey = addDaysToDateKey(startDayKey, dayOffset);
+      if ((dayCounts.get(dayKey) || 0) >= dailyLimit) continue;
+      for (const hhmm of PEAK_IST_SLOTS) {
+        if ((dayCounts.get(dayKey) || 0) >= dailyLimit) break;
+        const candidateMs = buildIstDayTimestamp(dayKey, hhmm);
+        if (candidateMs < minAnchorMs) continue;
+        dayCounts.set(dayKey, (dayCounts.get(dayKey) || 0) + 1);
+        peakSlots.push(new Date(candidateMs).toISOString());
+        if (peakSlots.length >= total) break;
+      }
+    }
+    if (peakSlots.length === total) return peakSlots;
+  }
+
   let cursorMs: number;
 
-  if (mode === "after_last") {
+  if (mode === "after_last" || mode === "peak_hours") {
     if (lastFutureMs > now) {
       cursorMs = lastFutureMs + gapMs;
     } else {
@@ -139,7 +164,6 @@ export function allocateChannelScheduleSlots(opts: {
   }
 
   const slots: string[] = [];
-  const total = Math.max(1, opts.count);
   for (let i = 0; i < total; i++) {
     if (mode !== "now") {
       // Advance to the next IST calendar date whenever the current date already meets the channel's dailyLimit
@@ -159,6 +183,71 @@ export function allocateChannelScheduleSlots(opts: {
   }
 
   return slots;
+}
+
+export async function triggerAutoFirstComment(job: PublishingJobDoc, channel?: YoutubeChannelDoc): Promise<void> {
+  if (!channel?.autoPinComment || !job.youtubeVideoId) return;
+  try {
+    let commentText = channel.firstCommentTemplate?.trim();
+    if (!commentText) {
+      const scored = await scoreTitleAndGenerateFirstComment({
+        title: job.metadata.title,
+        description: job.metadata.description,
+        niche: channel.niche,
+      });
+      commentText = scored.firstComment;
+    }
+    if (commentText) {
+      await postFirstCommentOnYouTube(job, commentText);
+    }
+  } catch {
+    // Non-blocking best-effort comment
+  }
+}
+
+export function enqueueCrossPostJobsForChannelVideo(opts: {
+  workspaceId: string;
+  channelKey: string;
+  videoId: string;
+  title: string;
+  caption: string;
+  publishAt: string;
+}): number {
+  const db = readDb();
+  const channel = db.youtube_channels.find(
+    (c) => c.workspaceId === opts.workspaceId && c.channelKey === opts.channelKey,
+  );
+  const targetAccountIds = channel?.crossPostAccountIds || [];
+  if (targetAccountIds.length === 0) return 0;
+
+  const connectedAccounts = (db.social_accounts || []).filter(
+    (acc) => acc.workspaceId === opts.workspaceId && targetAccountIds.includes(acc._id),
+  );
+  if (connectedAccounts.length === 0) return 0;
+
+  let added = 0;
+  updateDb((draft) => {
+    draft.social_publishing_jobs ||= [];
+    for (const acc of connectedAccounts) {
+      const duplicate = draft.social_publishing_jobs.some(
+        (j) => j.workspaceId === opts.workspaceId && j.accountId === acc._id && j.videoId === opts.videoId,
+      );
+      if (duplicate) continue;
+      draft.social_publishing_jobs.unshift(
+        makeSocialJob({
+          workspaceId: opts.workspaceId,
+          accountId: acc._id,
+          platform: acc.platform,
+          videoId: opts.videoId,
+          title: opts.title.slice(0, 250),
+          caption: opts.caption.slice(0, 2200),
+          publishAt: opts.publishAt,
+        }),
+      );
+      added++;
+    }
+  });
+  return added;
 }
 
 export function enqueuePublishingJob(input: {
@@ -352,6 +441,12 @@ export async function processPublishingJob(
         youtubeUrl: result.youtubeUrl,
         simulated: result.simulated,
       });
+    if (isPublishedNow) {
+      void triggerAutoFirstComment(
+        { ...job, youtubeVideoId: result.youtubeVideoId, youtubeUrl: result.youtubeUrl },
+        channel,
+      );
+    }
 
     return readDb().publishing_jobs.find((j) => j._id === jobId)!;
   } catch (err) {
@@ -513,6 +608,7 @@ export async function publishJobNow(jobId: string, workspaceId: string): Promise
       });
     });
     void dispatchWorkspaceWebhook(workspaceId, "video.published", { jobId, channelKey: job.channelKey, youtubeVideoId: job.youtubeVideoId, youtubeUrl: job.youtubeUrl, simulated: job.simulated });
+    void triggerAutoFirstComment(immediateJob, channel);
     return readDb().publishing_jobs.find((item) => item._id === jobId && item.workspaceId === workspaceId)!;
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
@@ -636,6 +732,8 @@ export function startAutomationScheduler(): void {
           if (historyIndex >= 0) draft.publishing_history[historyIndex] = { ...draft.publishing_history[historyIndex], publishedAt };
         });
         void dispatchWorkspaceWebhook(job.workspaceId, "video.published", { jobId: job._id, channelKey: job.channelKey, youtubeVideoId: job.youtubeVideoId, youtubeUrl: job.youtubeUrl, simulated: job.simulated });
+        const publishedChannel = readDb().youtube_channels.find((c) => c.workspaceId === job.workspaceId && c.channelKey === job.channelKey);
+        void triggerAutoFirstComment(job, publishedChannel);
       }).catch((error) => console.error(`[Scheduler] Could not reconcile YouTube schedule ${job._id}:`, error))
         .finally(() => activeChannelWorkers.delete(workerLockKey(job.workspaceId, job.channelKey)));
     }

@@ -10,6 +10,7 @@ import type {
   PublishingJobDoc,
   RenderedVideoDoc,
   VideoProjectDoc,
+  WatchedSourceDoc,
   WebhookEndpointDoc,
   WorkspaceDoc,
   YoutubeChannelDoc,
@@ -110,6 +111,7 @@ export type StudioState = {
     importedAt: string;
   }>;
   instagramHistory?: InstagramHistoryView;
+  watchedSources?: WatchedSourceDoc[];
 };
 
 export type BillingOverview = {

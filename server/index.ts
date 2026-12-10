@@ -23,7 +23,7 @@ import {
   verifyPassword,
 } from "./security/crypto";
 import { generateAiVideoProject } from "./services/aiEngine";
-import { generateUploadMetadata } from "./services/groqMetadataService";
+import { generateUploadMetadata, scoreTitleAndGenerateFirstComment } from "./services/groqMetadataService";
 import {
   applyCreditPackPurchase,
   applyPlanUpgrade,
@@ -35,6 +35,7 @@ import {
 } from "./services/billingService";
 import {
   allocateChannelScheduleSlots,
+  enqueueCrossPostJobsForChannelVideo,
   enqueuePublishingJob,
   getChannelDayScheduleCounts,
   publishJobNow,
@@ -43,6 +44,13 @@ import {
   toIstDateKey,
   triggerDueChannelUpload,
 } from "./services/queueService";
+import {
+  applyWorkspaceReferralBonus,
+  runWatchedSourceSync,
+  sendTelegramAlert,
+  splitProjectIntoViralShorts,
+  startViralGrowthSchedulers,
+} from "./services/viralGrowthService";
 import {
   getRenderProgress,
   renderProjectVideo,
@@ -465,6 +473,7 @@ app.get("/api/auth/google/start", (req, res) => {
   res.json(result);
 });
 
+
 async function handleUnifiedGoogleOAuthCallback(req: Request, res: Response) {
   const code = String(req.query.code ?? "");
   const rawState = String(req.query.state ?? "");
@@ -538,10 +547,11 @@ app.get("/api/auth/google/callback", handleUnifiedGoogleOAuthCallback);
 app.get("/api/youtube/oauth/callback", handleUnifiedGoogleOAuthCallback);
 
 app.post("/api/auth/register", rateLimitAuth, (req, res) => {
-  const { email, password, name } = req.body as {
+  const { email, password, name, referralCode } = req.body as {
     email?: string;
     password?: string;
     name?: string;
+    referralCode?: string;
   };
   const cleanEmail = email?.trim().toLowerCase() ?? "";
   const cleanName = name?.trim() || cleanEmail.split("@")[0] || "Creator";
@@ -586,6 +596,12 @@ app.post("/api/auth/register", rateLimitAuth, (req, res) => {
     };
     db.users.push(createdUser);
   });
+
+  if (referralCode) {
+    applyWorkspaceReferralBonus(createdWorkspace._id, referralCode);
+    const refreshedWs = readDb().workspaces.find((w) => w._id === createdWorkspace._id);
+    if (refreshedWs) createdWorkspace = refreshedWs;
+  }
 
   const token = createSessionToken(createdUser._id, createdWorkspace._id);
   setSessionCookie(req, res, token);
@@ -1151,6 +1167,7 @@ app.get("/api/state", requireAuth, (req: AuthenticatedRequest, res) => {
     automationRuns: [],
     instagramImports: [],
     instagramHistory: getInstagramImportHistory(wsId),
+    watchedSources: (db.watched_sources || []).filter((s) => s.workspaceId === wsId),
   };
 
   const jsonBuffer = Buffer.from(JSON.stringify(payload), "utf8");
@@ -1223,6 +1240,7 @@ app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response
   });
   res.json(result);
 });
+
 
 app.post("/api/channels/sync", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1330,6 +1348,11 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
     uploadLeadMinutes,
     preferredStartTimeIst,
     defaultPrivacy,
+    schedulingStrategy,
+    uniquenessMode,
+    autoPinComment,
+    firstCommentTemplate,
+    crossPostAccountIds,
   } = req.body as {
     channelTitle?: string;
     niche?: string;
@@ -1341,6 +1364,11 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
     uploadLeadMinutes?: number;
     preferredStartTimeIst?: string;
     defaultPrivacy?: "public" | "private" | "unlisted";
+    schedulingStrategy?: "fixed_gap" | "peak_hours";
+    uniquenessMode?: "none" | "subtle" | "boost";
+    autoPinComment?: boolean;
+    firstCommentTemplate?: string;
+    crossPostAccountIds?: string[];
   };
 
   const db = readDb();
@@ -1370,6 +1398,11 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
       uploadLeadMinutes: parsedLeadMins ?? ch.uploadLeadMinutes ?? 60,
       preferredStartTimeIst: preferredStartTimeIst || ch.preferredStartTimeIst || "09:00",
       defaultPrivacy: defaultPrivacy || ch.defaultPrivacy || "public",
+      schedulingStrategy: schedulingStrategy || ch.schedulingStrategy || "fixed_gap",
+      uniquenessMode: uniquenessMode || ch.uniquenessMode || "subtle",
+      autoPinComment: autoPinComment !== undefined ? Boolean(autoPinComment) : (ch.autoPinComment ?? false),
+      firstCommentTemplate: firstCommentTemplate !== undefined ? firstCommentTemplate.trim().slice(0, 500) : ch.firstCommentTemplate,
+      crossPostAccountIds: Array.isArray(crossPostAccountIds) ? crossPostAccountIds.map((id) => String(id)) : ch.crossPostAccountIds,
       updatedAt: nowIso,
     };
 
@@ -1461,11 +1494,13 @@ app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res
   res.json(result);
 });
 
+
 app.get("/api/meta/oauth/start", requireAuth, (req: AuthenticatedRequest, res) => {
   const result = getMetaAuthUrl(req.workspaceId!, req.authUser!._id);
   if (!result.configured) { res.status(503).json({ error: "Meta connection is not configured. Set META_APP_ID and META_APP_SECRET in the server environment." }); return; }
   res.json(result);
 });
+
 
 app.delete("/api/meta/accounts/:id", requireAuth, (req: AuthenticatedRequest, res) => {
   updateDb((db) => {
@@ -2008,12 +2043,21 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
       videoId: string;
       publishAt?: string;
     };
+    const scheduledAt = publishAt ?? new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const job = enqueuePublishingJob({
       workspaceId: req.workspaceId!,
       channelKey,
       projectId,
       videoId,
-      publishAt: publishAt ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      publishAt: scheduledAt,
+    });
+    enqueueCrossPostJobsForChannelVideo({
+      workspaceId: req.workspaceId!,
+      channelKey,
+      videoId,
+      title: job.metadata.title,
+      caption: job.metadata.description,
+      publishAt: scheduledAt,
     });
     res.status(201).json(job);
   } catch (err) {
@@ -2335,7 +2379,7 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
       fs.mkdirSync(uploadRoot, { recursive: true });
       const createdProjects: VideoProjectDoc[] = [];
       const createdVideos: Array<{ projectId: string; videoId: string; originalName: string }> = [];
-        const deferredAiTasks: Array<() => Promise<void>> = [];
+      const deferredAiTasks: Array<() => Promise<void>> = [];
       const autoGenerateThumbnail = String(req.body.autoGenerateThumbnail ?? "false").toLowerCase() === "true";
       try {
         for (const [index, file] of files.entries()) {
@@ -2490,6 +2534,15 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
         createdVideos.forEach((video, index) => {
           const publishAt = getPublishAtForIndex(index).toISOString();
           enqueuePublishingJob({ workspaceId, channelKey, projectId: video.projectId, videoId: video.videoId, publishAt });
+          const proj = createdProjects.find((p) => p._id === video.projectId);
+          enqueueCrossPostJobsForChannelVideo({
+            workspaceId,
+            channelKey,
+            videoId: video.videoId,
+            title: proj?.seo.title || proj?.title || "Short Video",
+            caption: proj?.seo.description || "",
+            publishAt,
+          });
         });
 
         // Respond immediately to browser; process AI metadata, optional thumbnails & immediate YouTube Cloud pre-upload asynchronously
@@ -2951,6 +3004,7 @@ app.post("/api/portal/test-email", requireAuth, async (req: AuthenticatedRequest
   res.json(result);
 });
 
+
 app.post("/api/portal/test-cloudinary", requireAuth, async (req: AuthenticatedRequest, res) => {
   if (!isPlatformOwner(req.authUser)) {
     res.status(403).json({ error: "Access denied. Owner authorization required." });
@@ -2966,6 +3020,234 @@ app.post("/api/portal/test-cloudinary", requireAuth, async (req: AuthenticatedRe
     publicId: "portal_test_asset",
   });
   res.json(result);
+});
+
+
+// ---------------- VIRAL GROWTH ENGINE ROUTES ----------------
+
+app.post("/api/projects/:id/viral-score", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const id = String(req.params.id);
+    const db = readDb();
+    const project = db.video_projects.find((p) => p._id === id && p.workspaceId === wsId);
+    if (!project) {
+      res.status(404).json({ error: "Video project not found." });
+      return;
+    }
+    const result = await scoreTitleAndGenerateFirstComment({
+      title: project.seo.title || project.title,
+      description: project.seo.description,
+      niche: project.niche,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not analyze title score." });
+  }
+});
+
+app.post("/api/projects/:id/split-clips", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const wsId = req.workspaceId!;
+    const projectId = String(req.params.id);
+    const { channelKey, clipCount, clipDurationSec } = req.body as {
+      channelKey?: string;
+      clipCount?: number;
+      clipDurationSec?: number;
+    };
+    const result = await splitProjectIntoViralShorts({
+      workspaceId: wsId,
+      projectId,
+      channelKey,
+      clipCount: Math.min(8, Math.max(1, Number(clipCount) || 4)),
+      clipDurationSec: Math.min(58, Math.max(15, Number(clipDurationSec) || 42)),
+    });
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Failed to split video into viral clips." });
+  }
+});
+
+app.post("/api/projects/:id/cross-post", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const wsId = req.workspaceId!;
+  const projectId = String(req.params.id);
+  const db = readDb();
+  const project = db.video_projects.find((p) => p._id === projectId && p.workspaceId === wsId);
+  const video = db.rendered_videos.find((v) => v.projectId === projectId && v.workspaceId === wsId);
+  if (!project || !video) {
+    res.status(404).json({ error: "Project or rendered video not found." });
+    return;
+  }
+  const { publishAt } = req.body as { publishAt?: string };
+  const added = enqueueCrossPostJobsForChannelVideo({
+    workspaceId: wsId,
+    channelKey: project.channelKey,
+    videoId: video._id,
+    title: project.seo.title || project.title,
+    caption: project.seo.description || project.title,
+    publishAt: publishAt || project.seo.publishAtIso || new Date(Date.now() + 5 * 60_000).toISOString(),
+  });
+  res.json({
+    success: true,
+    queuedCount: added,
+    message: added > 0
+      ? `Queued cross-post onto ${added} linked Instagram/Facebook account(s).`
+      : "No linked Meta accounts configured on this channel (or already queued).",
+  });
+});
+
+app.get("/api/viral/watch-sources", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const sources = (readDb().watched_sources || []).filter((s) => s.workspaceId === req.workspaceId);
+  res.json({ sources });
+});
+
+app.post("/api/viral/watch-sources", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const { handle, channelKey, intervalMinutes = 360, maxPerRun = 5 } = req.body as {
+    handle?: string;
+    channelKey?: string;
+    intervalMinutes?: number;
+    maxPerRun?: number;
+  };
+  const cleanHandle = (handle || "")
+    .trim()
+    .replace(/^@/, "")
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .split("/")[0]
+    .split("?")[0]
+    .trim()
+    .toLowerCase();
+  if (!cleanHandle || !channelKey) {
+    res.status(400).json({ error: "Instagram handle and target channel are required." });
+    return;
+  }
+  const db = readDb();
+  const duplicate = (db.watched_sources || []).find(
+    (s) => s.workspaceId === req.workspaceId && s.handle === cleanHandle && s.channelKey === channelKey,
+  );
+  if (duplicate) {
+    res.status(409).json({ error: `@${cleanHandle} is already watched for this channel.` });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const doc = {
+    _id: `watch_${crypto.randomUUID().slice(0, 8)}`,
+    workspaceId: req.workspaceId!,
+    handle: cleanHandle,
+    channelKey,
+    intervalMinutes: Math.max(60, Math.min(1440, Number(intervalMinutes) || 360)),
+    maxPerRun: Math.max(1, Math.min(25, Number(maxPerRun) || 5)),
+    enabled: true,
+    lastCheckedAt: null,
+    lastImportedCount: 0,
+    totalImported: 0,
+    lastError: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  updateDb((draft) => {
+    draft.watched_sources ||= [];
+    draft.watched_sources.unshift(doc);
+  });
+  res.status(201).json({ source: doc });
+});
+
+app.patch("/api/viral/watch-sources/:id", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const { enabled, intervalMinutes, maxPerRun } = req.body as {
+    enabled?: boolean;
+    intervalMinutes?: number;
+    maxPerRun?: number;
+  };
+  let updated = null;
+  updateDb((draft) => {
+    const idx = draft.watched_sources?.findIndex((s) => s._id === id && s.workspaceId === req.workspaceId) ?? -1;
+    if (idx >= 0 && draft.watched_sources) {
+      const prev = draft.watched_sources[idx];
+      draft.watched_sources[idx] = {
+        ...prev,
+        enabled: enabled !== undefined ? Boolean(enabled) : prev.enabled,
+        intervalMinutes: intervalMinutes !== undefined ? Math.max(60, Math.min(1440, Number(intervalMinutes) || 360)) : prev.intervalMinutes,
+        maxPerRun: maxPerRun !== undefined ? Math.max(1, Math.min(25, Number(maxPerRun) || 5)) : prev.maxPerRun,
+        updatedAt: new Date().toISOString(),
+      };
+      updated = draft.watched_sources[idx];
+    }
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Watched source not found." });
+    return;
+  }
+  res.json({ source: updated });
+});
+
+app.post("/api/viral/watch-sources/:id/run", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await runWatchedSourceSync(String(req.params.id), req.workspaceId!);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "Auto-Watch sync failed." });
+  }
+});
+
+app.delete("/api/viral/watch-sources/:id", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  updateDb((draft) => {
+    draft.watched_sources = (draft.watched_sources || []).filter(
+      (s) => !(s._id === String(req.params.id) && s.workspaceId === req.workspaceId),
+    );
+  });
+  res.json({ ok: true });
+});
+
+app.patch("/api/viral/alerts", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const { telegramBotToken, telegramChatId, emailAlerts, milestoneThresholds } = req.body as {
+    telegramBotToken?: string;
+    telegramChatId?: string;
+    emailAlerts?: boolean;
+    milestoneThresholds?: number[];
+  };
+  const nowIso = new Date().toISOString();
+  updateDb((draft) => {
+    const idx = draft.automation_settings.findIndex((s) => s.workspaceId === req.workspaceId);
+    if (idx >= 0) {
+      const prev = draft.automation_settings[idx].viralAlerts || {};
+      draft.automation_settings[idx] = {
+        ...draft.automation_settings[idx],
+        viralAlerts: {
+          ...prev,
+          telegramBotToken: telegramBotToken !== undefined ? telegramBotToken.trim() : prev.telegramBotToken,
+          telegramChatId: telegramChatId !== undefined ? telegramChatId.trim() : prev.telegramChatId,
+          emailAlerts: emailAlerts !== undefined ? Boolean(emailAlerts) : (prev.emailAlerts ?? true),
+          milestoneThresholds: Array.isArray(milestoneThresholds) && milestoneThresholds.length > 0
+            ? milestoneThresholds.map((n) => Math.max(100, Number(n) || 1000))
+            : (prev.milestoneThresholds || [1000, 10000, 100000]),
+        },
+        updatedAt: nowIso,
+      };
+    }
+  });
+  res.json({ success: true, message: "Viral alert settings saved." });
+});
+
+app.post("/api/viral/alerts/test", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const settings = readDb().automation_settings.find((s) => s.workspaceId === req.workspaceId);
+  const alerts = settings?.viralAlerts;
+  const body = req.body as { telegramBotToken?: string; telegramChatId?: string };
+  const botToken = (body.telegramBotToken ?? alerts?.telegramBotToken ?? "").trim();
+  const chatId = (body.telegramChatId ?? alerts?.telegramChatId ?? "").trim();
+  if (!botToken || !chatId) {
+    res.status(400).json({ error: "Enter both a Telegram Bot Token and Chat ID first." });
+    return;
+  }
+  const result = await sendTelegramAlert(
+    botToken,
+    chatId,
+    "<b>ViralMotion Studio Test Alert</b>\nYour viral milestone & publish notifications are live!",
+  );
+  if (!result.sent) {
+    res.status(400).json({ error: result.error || "Telegram delivery failed." });
+    return;
+  }
+  res.json({ success: true, message: "Test alert sent to Telegram!" });
 });
 
 // ---------------- SERVE BUILT SAAS FRONTEND IN PRODUCTION ----------------
@@ -2989,6 +3271,7 @@ if (fs.existsSync(DASHBOARD_DIST)) {
 
 startAutomationScheduler();
 startDailyAutomationScheduler();
+startViralGrowthSchedulers();
 
 hydrateFromMongo(readDb())
   .then(() => {
