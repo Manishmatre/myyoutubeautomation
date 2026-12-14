@@ -3279,7 +3279,7 @@ app.post("/api/viral/alerts/test", requireAuth, async (req: AuthenticatedRequest
 
 const DASHBOARD_DIST = path.resolve(process.cwd(), "dashboard", "dist");
 if (fs.existsSync(DASHBOARD_DIST)) {
-  app.get(["/admin", "/admin/*"], (_req, res) => {
+  app.get(/^\/admin(?:\/.*)?$/, (_req, res) => {
     res.sendFile(path.join(DASHBOARD_DIST, "admin.html"));
   });
   app.use((req, res, next) => {
