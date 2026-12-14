@@ -3,7 +3,7 @@
   if (window.__viralmotion_injected) return;
   window.__viralmotion_injected = true;
 
-  console.log("[MyYTStudio v1.4] Content script initialized on:", window.location.href);
+  console.log("[MyYTStudio v1.4.1] Content script initialized on:", window.location.href);
 
   function isGarbageTitle(str) {
     if (!str) return true;

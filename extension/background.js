@@ -1,9 +1,10 @@
 // MyYTStudio Background Service Worker (Manifest V3 — non-stop even when popup closes or tab switches)
 const KEEPALIVE_ALARM = "vms_bg_keepalive";
 const DEFAULT_SERVER_URL = "https://myytstudio.arionextech.in";
+const cancelRequestedTaskIds = new Set();
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log("[MyYTStudio] Extension v1.4 installed.");
+  console.log("[MyYTStudio] Extension v1.4.1 installed.");
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -32,6 +33,53 @@ async function getStudioHeaders(serverUrl) {
   const headers = { "Content-Type": "application/json" };
   if (sessionCookie?.value) headers["Authorization"] = `Bearer ${sessionCookie.value}`;
   return headers;
+}
+
+async function isCancellationRequested(taskId) {
+  if (cancelRequestedTaskIds.has(taskId)) return true;
+  const { activeBackgroundTask } = await chrome.storage.local.get("activeBackgroundTask");
+  return activeBackgroundTask?.taskId === taskId && Boolean(activeBackgroundTask.cancelRequested);
+}
+
+async function cancelServerImportJob(importJobId, serverUrl = DEFAULT_SERVER_URL) {
+  const headers = await getStudioHeaders(serverUrl);
+  const response = await fetch(`${serverUrl}/api/instagram/import-status/${encodeURIComponent(importJobId)}/cancel`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.success) throw new Error(data.error || `Stop request failed (HTTP ${response.status}).`);
+  return data;
+}
+
+async function requestBackgroundImportCancellation() {
+  const { activeBackgroundTask } = await chrome.storage.local.get("activeBackgroundTask");
+  const activeStatuses = new Set(["harvesting", "resolving", "uploading", "polling", "cancelling"]);
+  if (!activeBackgroundTask || activeBackgroundTask.type !== "import" || !activeStatuses.has(activeBackgroundTask.status)) {
+    return { success: false, error: "There is no active scheduling task to stop." };
+  }
+
+  cancelRequestedTaskIds.add(activeBackgroundTask.taskId);
+  await updateBackgroundTask({
+    cancelRequested: true,
+    status: "cancelling",
+    message: activeBackgroundTask.importJobId
+      ? "Stop requested. Finishing in-progress downloads and stopping the remaining queue..."
+      : "Stop requested. The extension will not send this batch to Studio.",
+  });
+
+  if (activeBackgroundTask.importJobId) {
+    try {
+      await cancelServerImportJob(activeBackgroundTask.importJobId, activeBackgroundTask.serverUrl || DEFAULT_SERVER_URL);
+    } catch (error) {
+      await updateBackgroundTask({
+        message: `Stop requested; waiting for the server response. ${error instanceof Error ? error.message : ""}`.trim(),
+      });
+    }
+  }
+  return { success: true };
 }
 
 async function getIgAuthHeaders() {
@@ -105,7 +153,8 @@ async function resolveReelInBackground(item, sourceTabId, igHeaders) {
   return item;
 }
 
-async function harvestIgProfileReelsPaginated(username, maxVideos, allowDuplicates, importedSet) {
+async function harvestIgProfileReelsPaginated(username, maxVideos, allowDuplicates, importedSet, taskId) {
+  if (await isCancellationRequested(taskId)) return [];
   const igHeaders = await getIgAuthHeaders();
   const collected = [];
   const seenCodes = new Set();
@@ -142,7 +191,7 @@ async function harvestIgProfileReelsPaginated(username, maxVideos, allowDuplicat
   const targetUserId = user?.id;
   if (targetUserId && collected.length < maxVideos * 2) {
     let maxId = "";
-    for (let page = 0; page < 12 && collected.length < maxVideos * 2; page++) {
+    for (let page = 0; page < 12 && collected.length < maxVideos * 2 && !(await isCancellationRequested(taskId)); page++) {
       try {
         const form = new URLSearchParams({
           target_user_id: String(targetUserId),
@@ -233,6 +282,7 @@ async function runBackgroundImportTask(req) {
       total: Array.isArray(initialItems) ? initialItems.length : maxVideos,
       processed: 0,
       imported: 0,
+      cancelRequested: false,
       skipped: 0,
       failed: 0,
       error: null,
@@ -246,7 +296,7 @@ async function runBackgroundImportTask(req) {
     // 1. If handle/profile provided without pre-scanned items (or fewer than requested), harvest paginated reels in Chrome
     if (handle && workingItems.length === 0) {
       try {
-        workingItems = await harvestIgProfileReelsPaginated(handle, maxVideos, allowDuplicates, importedSet);
+        workingItems = await harvestIgProfileReelsPaginated(handle, maxVideos, allowDuplicates, importedSet, taskId);
       } catch (e) {
         console.warn("[Background] IG API harvest notice:", e);
       }
@@ -259,6 +309,15 @@ async function runBackgroundImportTask(req) {
           }
         } catch {}
       }
+    }
+
+    if (await isCancellationRequested(taskId)) {
+      await updateBackgroundTask({
+        status: "cancelled",
+        imported: 0,
+        message: "Stopped before any videos were sent to MyYTStudio.",
+      });
+      return;
     }
 
     // 2. Resolve any non-direct Instagram reel links in parallel batches of 5 inside Chrome before sending to VPS
@@ -276,7 +335,7 @@ async function runBackgroundImportTask(req) {
         let resolvedDone = 0;
         let cursor = 0;
         const worker = async () => {
-          while (cursor < workingItems.length) {
+          while (cursor < workingItems.length && !(await isCancellationRequested(taskId))) {
             const idx = cursor++;
             workingItems[idx] = await resolveReelInBackground(workingItems[idx], sourceTabId, igHeaders);
             resolvedDone++;
@@ -289,6 +348,15 @@ async function runBackgroundImportTask(req) {
         };
         await Promise.all(Array.from({ length: Math.min(5, workingItems.length) }, () => worker()));
       }
+    }
+
+    if (await isCancellationRequested(taskId)) {
+      await updateBackgroundTask({
+        status: "cancelled",
+        imported: 0,
+        message: "Stopped before any videos were sent to MyYTStudio.",
+      });
+      return;
     }
 
     if (workingItems.length === 0 && !handle && (!urls || urls.length === 0)) {
@@ -332,6 +400,14 @@ async function runBackgroundImportTask(req) {
 
     if (data.async && data.importJobId) {
       const jobId = data.importJobId;
+      await updateBackgroundTask({ importJobId: jobId, status: "polling" });
+      if (await isCancellationRequested(taskId)) {
+        try {
+          await cancelServerImportJob(jobId, serverUrl);
+        } catch (error) {
+          await updateBackgroundTask({ message: `Stop requested; retrying the server stop request. ${error instanceof Error ? error.message : ""}`.trim() });
+        }
+      }
       while (true) {
         await new Promise((r) => setTimeout(r, 1500));
         const statusRes = await fetch(`${serverUrl}/api/instagram/import-status/${encodeURIComponent(jobId)}`, {
@@ -343,6 +419,27 @@ async function runBackgroundImportTask(req) {
           throw new Error(`Lost connection while tracking background job (HTTP ${statusRes.status}).`);
         }
         const job = await statusRes.json();
+
+        if (await isCancellationRequested(taskId) && job.status !== "cancelling" && job.status !== "cancelled" && job.status !== "completed" && job.status !== "failed") {
+          try {
+            await cancelServerImportJob(jobId, serverUrl);
+          } catch (error) {
+            await updateBackgroundTask({ message: `Stop requested; retrying the server stop request. ${error instanceof Error ? error.message : ""}`.trim() });
+          }
+        }
+
+        if (job.status === "cancelled") {
+          await updateBackgroundTask({
+            status: "cancelled",
+            total: job.totalRequested,
+            processed: job.processedCount,
+            imported: job.importedCount,
+            skipped: job.skippedCount,
+            failed: job.failedCount,
+            message: job.currentMessage || `Stopped. ${job.importedCount || 0} video(s) were already scheduled.`,
+          });
+          return;
+        }
 
         if (job.status === "completed") {
           const skippedMsg = job.skippedCount > 0 ? ` (${job.skippedCount} duplicates skipped)` : "";
@@ -364,7 +461,7 @@ async function runBackgroundImportTask(req) {
         }
 
         await updateBackgroundTask({
-          status: "polling",
+          status: job.status === "cancelling" ? "cancelling" : "polling",
           total: job.totalRequested,
           processed: job.processedCount,
           imported: job.importedCount,
@@ -382,12 +479,20 @@ async function runBackgroundImportTask(req) {
       });
     }
   } catch (err) {
-    await updateBackgroundTask({
-      status: "failed",
-      error: err instanceof Error ? err.message : String(err),
-      message: err instanceof Error ? err.message : "Import failed.",
-    });
+    if (await isCancellationRequested(taskId)) {
+      await updateBackgroundTask({
+        status: "cancelled",
+        message: "Stopped. Any videos already scheduled remain in your channel calendar.",
+      });
+    } else {
+      await updateBackgroundTask({
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+        message: err instanceof Error ? err.message : "Import failed.",
+      });
+    }
   } finally {
+    cancelRequestedTaskIds.delete(taskId);
     await chrome.alarms.clear(KEEPALIVE_ALARM);
   }
 }
@@ -486,6 +591,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "START_BACKGROUND_IMPORT") {
     void runBackgroundImportTask(message);
     sendResponse({ started: true });
+    return true;
+  }
+
+  if (message.type === "CANCEL_BACKGROUND_IMPORT") {
+    void requestBackgroundImportCancellation()
+      .then((result) => sendResponse(result))
+      .catch((error) => sendResponse({ success: false, error: error instanceof Error ? error.message : "Could not stop scheduling." }));
     return true;
   }
 

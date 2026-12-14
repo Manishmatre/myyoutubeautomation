@@ -333,6 +333,15 @@ input:focus, select:focus, textarea:focus {
   background: rgba(255, 255, 255, 0.14);
 }
 
+.btn.danger {
+  background: rgba(239, 68, 68, .12);
+  border: 1px solid rgba(248, 113, 113, .42);
+  color: #fecaca;
+}
+
+.btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, .22); }
+.stop-schedule-btn { width: auto; min-height: 30px; padding: 5px 10px; margin-top: 9px; font-size: 11px; }
+
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -536,6 +545,12 @@ input:focus, select:focus, textarea:focus {
   background: var(--accent-light);
   border: 1px solid var(--border);
   color: #c4b5fd;
+}
+
+.result-box.cancelled {
+  background: rgba(245, 158, 11, .1);
+  border: 1px solid rgba(245, 158, 11, .28);
+  color: #fcd34d;
 }
 
 .footer {

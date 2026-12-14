@@ -807,7 +807,7 @@ function setActionButtonsDisabled(disabled) {
 
 function renderBackgroundTaskState(task) {
   if (!task) return;
-  const activeStates = new Set(["harvesting", "resolving", "uploading", "polling", "downloading"]);
+  const activeStates = new Set(["harvesting", "resolving", "uploading", "polling", "downloading", "cancelling"]);
   const isRunning = activeStates.has(task.status);
   setActionButtonsDisabled(isRunning);
 
@@ -824,9 +824,23 @@ function renderBackgroundTaskState(task) {
     showResult(
       `${progressText}<br>` +
       `<span style="font-size:11px; color:#cbd5e1;">${task.message || "Working..."}</span><br>` +
-      `<span style="font-size:10px; color:#94a3b8;">Runs non-stop even if you minimize this popup or switch tabs.</span>`,
+      `<span style="font-size:10px; color:#94a3b8;">Runs in the background if you close this popup or switch tabs.</span>` +
+      (task.type === "import" && !task.cancelRequested
+        ? `<button type="button" id="stopScheduleBtn" class="btn danger stop-schedule-btn">Stop scheduling</button>`
+        : ""),
       "loading",
     );
+    document.getElementById("stopScheduleBtn")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Stopping…";
+      try {
+        const response = await chrome.runtime.sendMessage({ type: "CANCEL_BACKGROUND_IMPORT" });
+        if (!response?.success) throw new Error(response?.error || "Could not stop scheduling.");
+      } catch (error) {
+        showResult(error instanceof Error ? error.message : "Could not stop scheduling. Try again.", "error");
+      }
+    });
     return;
   }
 
@@ -851,6 +865,13 @@ function renderBackgroundTaskState(task) {
     }
   } else if (task.status === "failed") {
     showResult(`<strong>Error:</strong> ${task.error || task.message || "Background task failed."}`, "error");
+  } else if (task.status === "cancelled") {
+    const scheduled = Number(task.imported || 0);
+    showResult(
+      `<strong>Scheduling stopped.</strong><br>${task.message || `${scheduled} video(s) were already scheduled.`}<br>` +
+      `<span style="font-size:11px; color:#cbd5e1;">Already scheduled videos remain in the channel calendar.</span>`,
+      "cancelled",
+    );
   }
 }
 

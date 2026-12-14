@@ -86,6 +86,7 @@ import {
   getImportedUrlsSet,
   getWorkspaceImportJobs,
   isValidMp4File,
+  requestInstagramImportCancellation,
   resolveReelFromEmbed,
   saveInstagramCookie,
   startAsyncInstagramImport,
@@ -2852,6 +2853,16 @@ app.get("/api/instagram/import-status/:importJobId", requireAuth, (req: Authenti
     return;
   }
   res.json(job);
+});
+
+app.post("/api/instagram/import-status/:importJobId/cancel", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const job = requestInstagramImportCancellation(String(req.params.importJobId), req.workspaceId!);
+  if (!job) {
+    res.status(404).json({ error: "Import job not found." });
+    return;
+  }
+  const terminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
+  res.json({ success: true, accepted: !terminal, job });
 });
 
 app.get("/api/instagram/import-status", requireAuth, (req: AuthenticatedRequest, res: Response) => {

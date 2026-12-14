@@ -46,7 +46,8 @@ export interface AsyncImportJobState {
   readonly importJobId: string;
   readonly workspaceId: string;
   readonly channelKey: string;
-  status: "fetching" | "downloading" | "completed" | "failed";
+  status: "fetching" | "downloading" | "cancelling" | "cancelled" | "completed" | "failed";
+  cancelRequested?: boolean;
   totalRequested: number;
   processedCount: number;
   importedCount: number;
@@ -754,7 +755,7 @@ const asyncImportJobs = new Map<string, AsyncImportJobState>();
 function pruneOldImportJobs(): void {
   const cutoff = Date.now() - 6 * 60 * 60_000;
   for (const [id, job] of asyncImportJobs.entries()) {
-    if ((job.status === "completed" || job.status === "failed") && Date.parse(job.updatedAt) < cutoff) {
+    if ((job.status === "completed" || job.status === "failed" || job.status === "cancelled") && Date.parse(job.updatedAt) < cutoff) {
       asyncImportJobs.delete(id);
     }
   }
@@ -764,6 +765,17 @@ export function getInstagramImportJob(importJobId: string, workspaceId?: string)
   const job = asyncImportJobs.get(importJobId);
   if (!job) return null;
   if (workspaceId && job.workspaceId !== workspaceId) return null;
+  return job;
+}
+
+export function requestInstagramImportCancellation(importJobId: string, workspaceId: string): AsyncImportJobState | null {
+  const job = getInstagramImportJob(importJobId, workspaceId);
+  if (!job) return null;
+  if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") return job;
+  job.cancelRequested = true;
+  job.status = "cancelling";
+  job.currentMessage = "Stop requested. Finishing in-progress downloads before stopping...";
+  job.updatedAt = new Date().toISOString();
   return job;
 }
 
@@ -841,6 +853,13 @@ async function runImportWorker(
     allowDuplicates = false,
     generateThumbnail = false,
   } = input;
+  const cancellationRequested = () => Boolean(jobState?.cancelRequested);
+  const markCancelled = () => {
+    if (!jobState) return;
+    jobState.status = "cancelled";
+    jobState.currentMessage = `Stopped by user. ${jobState.importedCount} video(s) already scheduled; remaining videos were not queued.`;
+    jobState.updatedAt = new Date().toISOString();
+  };
 
   const db = readDb();
   const channel = db.youtube_channels.find((c) => c.workspaceId === workspaceId && c.channelKey === channelKey);
@@ -868,6 +887,11 @@ async function runImportWorker(
           candidates.push(item);
         }
       }
+    }
+
+    if (cancellationRequested()) {
+      markCancelled();
+      return { success: false, importedCount: jobState?.importedCount || 0, skippedCount, projects: [] };
     }
 
     if (candidates.length === 0) {
@@ -944,7 +968,7 @@ async function runImportWorker(
   });
 
   const processNext = async (): Promise<void> => {
-    while (true) {
+    while (!cancellationRequested()) {
       const index = nextItemIndex++;
       if (index >= batchItems.length) break;
 
@@ -1007,6 +1031,11 @@ async function runImportWorker(
           continue;
         }
 
+        if (cancellationRequested()) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          return;
+        }
+
         const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
 
         let storedThumbnailPath: string | null = null;
@@ -1022,6 +1051,14 @@ async function runImportWorker(
           } catch {
             // Keep thumbnail unset if download fails
           }
+        }
+
+        if (cancellationRequested()) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          if (storedThumbnailPath && fs.existsSync(storedThumbnailPath)) {
+            try { fs.unlinkSync(storedThumbnailPath); } catch { /* ignore */ }
+          }
+          return;
         }
 
         const rawCaption = (itemCaption || "").trim();
@@ -1174,6 +1211,11 @@ async function runImportWorker(
   };
 
   await Promise.all(Array.from({ length: CONCURRENCY }, () => processNext()));
+
+  if (cancellationRequested()) {
+    markCancelled();
+    return { success: false, importedCount: jobState?.importedCount || 0, skippedCount, projects: createdProjects };
+  }
 
   if (createdProjects.length === 0) {
     const errMsg = `Could not download videos from the provided source.${skippedCount > 0 ? ` ${skippedCount} videos were already imported previously.` : ""}`;
