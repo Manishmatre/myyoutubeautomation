@@ -80,9 +80,7 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 function isSecureRequest(req: Request): boolean {
   if (req.secure) return true;
   const proto = String(req.headers["x-forwarded-proto"] ?? "");
-  if (proto.toLowerCase().includes("https")) return true;
-  const publicUrl = process.env.PUBLIC_APP_URL ?? "";
-  return publicUrl.startsWith("https://");
+  return proto.split(",")[0].trim().toLowerCase() === "https";
 }
 
 export function setSessionCookie(
@@ -100,6 +98,8 @@ export function setSessionCookie(
   if (isSecureRequest(req)) {
     parts.push("Secure");
   }
+  const cookieDomain = process.env.COOKIE_DOMAIN?.trim();
+  if (cookieDomain && /^\.?[a-z0-9.-]+$/i.test(cookieDomain)) parts.push(`Domain=${cookieDomain}`);
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 

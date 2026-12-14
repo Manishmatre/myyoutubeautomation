@@ -106,7 +106,7 @@ export const ThumbnailComposition: React.FC<ThumbnailProps> = ({
             color: "#F8F6F0",
           }}
         >
-          VIRALMOTION STUDIO
+          IIRALYOTION STUDIO
         </span>
       </div>
     </AbsoluteFill>

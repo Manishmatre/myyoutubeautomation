@@ -4,6 +4,29 @@ import type { ViralMotionDatabase } from "../types/automation";
 
 let isSyncing = false;
 
+const TENANT_COLLECTIONS = [
+  "vms_video_projects", "vms_rendered_videos", "vms_youtube_channels",
+  "vms_youtube_tokens", "vms_social_accounts", "vms_social_publishing_jobs",
+  "vms_daily_automation_runs", "vms_channel_schedules", "vms_publishing_jobs",
+  "vms_publishing_history", "vms_credit_transactions", "vms_billing_invoices",
+  "vms_api_keys", "vms_webhook_endpoints", "vms_automation_settings",
+] as const;
+
+async function ensureIndexes(): Promise<void> {
+  const mongo = getMongoDb();
+  if (!mongo) return;
+  const existing = new Set((await mongo.listCollections({}, { nameOnly: true }).toArray()).map((item) => item.name));
+  const indexIfPresent = (name: string, key: Record<string, 1 | -1>, options?: { unique?: boolean }) =>
+    existing.has(name) ? mongo.collection(name).createIndex(key, options) : Promise.resolve();
+  await Promise.all([
+    ...TENANT_COLLECTIONS.map((name) => indexIfPresent(name, { workspaceId: 1, _id: 1 })),
+    indexIfPresent("vms_users", { email: 1 }, { unique: true }),
+    indexIfPresent("vms_workspaces", { ownerUserId: 1 }),
+    indexIfPresent("vms_youtube_tokens", { workspaceId: 1, channelKey: 1 }, { unique: true }),
+    indexIfPresent("vms_publishing_jobs", { workspaceId: 1, status: 1, publishAt: 1 }),
+  ]);
+}
+
 export async function syncDbToMongo(db: ViralMotionDatabase): Promise<void> {
   const mongo = getMongoDb();
   if (!mongo) return;
@@ -60,6 +83,7 @@ export async function hydrateFromMongo(
   }
 
   try {
+    await ensureIndexes();
     const workspaces = await mongo.collection("vms_workspaces").find().toArray();
 
     // If MongoDB has workspaces, load them and related collections

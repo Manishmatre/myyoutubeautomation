@@ -59,6 +59,7 @@ export const PublishingCalendar: React.FC<{
         <button type="button" className="btn secondary sm" aria-label="Next month" onClick={() => { const next = new Date(year, month + 1, 1); setCursor(next); setSelectedDay(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-01`); }}><ChevronRight size={16} /></button>
       </div>
     </div>
+    <div className="calendar-month-scroll" role="region" aria-label="Monthly publishing calendar" tabIndex={0}>
     <div className="calendar-month-grid">
       {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((weekday) => <div className="calendar-weekday" key={weekday}>{weekday}</div>)}
       {cells.map((day, index) => {
@@ -74,6 +75,7 @@ export const PublishingCalendar: React.FC<{
           </span>
         </button>;
       })}
+    </div>
     </div>
     <div className="calendar-day-detail">
       <h3>{new Date(`${selectedDay}T12:00:00`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", month: "long", day: "numeric" })}</h3>

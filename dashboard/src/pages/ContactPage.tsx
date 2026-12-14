@@ -75,7 +75,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                     </div>
                     <h2>Inquiry Received</h2>
                     <p>
-                      Thank you for contacting ViralMotionStudio, <strong>{name}</strong>. Our engineering and
+                      Thank you for contacting MyYTStudio, <strong>{name}</strong>. Our engineering and
                       creator operations team will follow up at <strong>{email}</strong> within 24 hours.
                     </p>
                     <button

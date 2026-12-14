@@ -1,4 +1,4 @@
-const DEFAULT_SERVER_URL = "https://myyoutube.arionextech.in";
+const DEFAULT_SERVER_URL = "https://myytstudio.arionextech.in";
 
 // Elements
 const statusBadge = document.getElementById("statusBadge");
@@ -332,15 +332,15 @@ async function syncInstagramSession() {
           dsUserId: userCookie?.value,
         }),
       });
-      console.log("[ViralMotion] Instagram session cookie synced to Studio.");
+      console.log("[MyYTStudio] Instagram session cookie synced to Studio.");
     }
   } catch (err) {
-    console.debug("[ViralMotion] Cookie sync notice:", err);
+    console.debug("[MyYTStudio] Cookie sync notice:", err);
   }
 }
 
 async function fetchChannelsAndHistory() {
-  const serverUrl = (serverUrlInput?.value?.trim() || "https://myyoutube.arionextech.in").replace(/\/+$/, "");
+  const serverUrl = (serverUrlInput?.value?.trim() || "https://myytstudio.arionextech.in").replace(/\/+$/, "");
   statusBadge.textContent = "Connecting...";
   statusBadge.className = "status-badge";
   channelSelect.innerHTML = `<option value="" disabled selected>Loading channels...</option>`;
@@ -865,7 +865,7 @@ function renderBackgroundTaskState(task) {
     void fetchChannelsAndHistory();
     if (task.type === "download") {
       showResult(
-        `<strong>Download Complete!</strong><br>${task.message || "Videos downloaded to Downloads/ViralMotion_Videos."}`,
+        `<strong>Download Complete!</strong><br>${task.message || "Videos downloaded to Downloads/MyYTStudio_Videos."}`,
         "success",
       );
     } else {

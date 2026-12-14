@@ -17,15 +17,15 @@ const FAQS = [
   },
   {
     q: "Are the motion previews on this page created with the actual engine?",
-    a: "Yes. Every looping video preview in the Hero, Video Showcase, and Format Comparison is a real 30 FPS HD video exported by the ViralMotionStudio 3D scene engine, neural voiceover, and sound mix pipeline.",
+    a: "Yes. Every looping video preview in the Hero, Video Showcase, and Format Comparison is a real 30 FPS HD video exported by the MyYTStudio 3D scene engine, neural voiceover, and sound mix pipeline.",
   },
   {
     q: "How are render credits counted for Shorts vs. Long-form videos?",
     a: "Each 9:16 vertical Short (1080×1920, 30 FPS) uses 1 render credit, and each 16:9 Long-form documentary (1920×1080) uses 3 render credits. Failed renders refund credits automatically.",
   },
   {
-    q: "Can I host and run ViralMotionStudio on my own domain?",
-    a: "Yes. Your studio runs cleanly behind TLS on custom domains such as viralmotionstudio.toolio.tech with verified Google Sign-In and YouTube OAuth callback routing.",
+    q: "Can I host and run MyYTStudio on my own domain?",
+    a: "Yes. Your studio runs cleanly behind TLS on custom domains such as myytstudio.arionextech.in with verified Google Sign-In and YouTube OAuth callback routing.",
   },
   {
     q: "How do plan upgrades and credit packs work?",
@@ -304,7 +304,7 @@ export const PricingFaqFooterSection: React.FC<PricingFaqFooterProps> = ({
         </div>
 
         <div className="vms-container vms-footer-bottom">
-          <span>© 2026 ViralMotionStudio · {appDomain}</span>
+          <span>© 2026 MyYTStudio · {appDomain}</span>
           <span>Vibrant Creative Futurism · 3D Motion &amp; YouTube Data API v3</span>
         </div>
       </footer>

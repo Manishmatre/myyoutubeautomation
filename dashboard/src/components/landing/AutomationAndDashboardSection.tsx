@@ -169,7 +169,7 @@ export const AutomationAndDashboardSection: React.FC<
             <div>
               <span className="vms-kicker">PRODUCT INTERFACE PREVIEW</span>
               <h2 className="vms-h2">
-                Inside the ViralMotionStudio Creative Workspace
+                Inside the MyYTStudio Creative Workspace
               </h2>
             </div>
             <p className="vms-sub-side">

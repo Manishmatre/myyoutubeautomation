@@ -74,7 +74,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {showWordmark ? (
         <span className="vms-logo-wordmark">
           <strong>
-            Viral<span className="vms-logo-accent">Motion</span>Studio
+            My<span className="vms-logo-accent">YT</span>Studio
           </strong>
           {subtitle ? <small>{subtitle}</small> : null}
         </span>

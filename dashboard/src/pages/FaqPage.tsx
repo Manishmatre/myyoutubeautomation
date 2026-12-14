@@ -12,8 +12,8 @@ type FaqPageProps = {
 
 const FAQ_ITEMS = [
   {
-    q: "What is ViralMotionStudio and how does it differ from traditional video editors?",
-    a: "ViralMotionStudio is an autonomous AI-powered motion graphics and YouTube publishing engine. Instead of manually cutting clips or arranging text on a timeline in Premiere or CapCut, ViralMotionStudio turns a single topic or prompt into an AI script, visual storyboard, neural voiceover, and deterministic Remotion motion graphics video at 30 FPS. It then publishes or schedules directly to your YouTube channel via official OAuth 2.0.",
+    q: "What is MyYTStudio and how does it differ from traditional video editors?",
+    a: "MyYTStudio is an autonomous AI-powered motion graphics and YouTube publishing engine. Instead of manually cutting clips or arranging text on a timeline in Premiere or CapCut, MyYTStudio turns a single topic or prompt into an AI script, visual storyboard, neural voiceover, and deterministic Remotion motion graphics video at 30 FPS. It then publishes or schedules directly to your YouTube channel via official OAuth 2.0.",
   },
   {
     q: "How does the AI video generation pipeline work?",
@@ -21,7 +21,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can I create 9:16 vertical Shorts and 16:9 widescreen long-form videos?",
-    a: "Yes. ViralMotionStudio supports both formats natively. 9:16 Shorts (1080×1920, 30 FPS) are calibrated for high-retention feeds like YouTube Shorts and TikTok (using 1 credit). 16:9 Long-Form videos (1920×1080, 30 FPS) are designed for in-depth business essays, documentaries, and explainers (using 3 credits).",
+    a: "Yes. MyYTStudio supports both formats natively. 9:16 Shorts (1080×1920, 30 FPS) are calibrated for high-retention feeds like YouTube Shorts and TikTok (using 1 credit). 16:9 Long-Form videos (1920×1080, 30 FPS) are designed for in-depth business essays, documentaries, and explainers (using 3 credits).",
   },
   {
     q: "Can I customize the neural voiceover and vocal narrator?",
@@ -33,7 +33,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "How does automated publishing and IST scheduling work?",
-    a: "ViralMotionStudio features three publishing modes: Manual (you trigger uploads with 1 click), Semi-Automatic (system renders and prepares drafts for approval), and Fully-Automatic (system generates, renders, and publishes at your configured IST daily slots). All uploads use YouTube's resumable upload API and include cryptographic duplicate protection.",
+    a: "MyYTStudio features three publishing modes: Manual (you trigger uploads with 1 click), Semi-Automatic (system renders and prepares drafts for approval), and Fully-Automatic (system generates, renders, and publishes at your configured IST daily slots). All uploads use YouTube's resumable upload API and include cryptographic duplicate protection.",
   },
   {
     q: "Can I review videos before they are published to YouTube?",
@@ -45,7 +45,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Are the videos created with real motion graphics or static slideshows?",
-    a: "ViralMotionStudio uses real programmatic motion graphics powered by Remotion. This includes 2.5D optical camera sweeps, open architectural spline charts, geodesic shipping arcs, kinetic Space Grotesk typography, and photorealistic 35mm photographic backdrops — zero generic slideshow cuts or cartoon stickers.",
+    a: "MyYTStudio uses real programmatic motion graphics powered by Remotion. This includes 2.5D optical camera sweeps, open architectural spline charts, geodesic shipping arcs, kinetic Space Grotesk typography, and photorealistic 35mm photographic backdrops — zero generic slideshow cuts or cartoon stickers.",
   },
   {
     q: "Is my channel authentication secure?",
@@ -88,7 +88,7 @@ export const FaqPage: React.FC<FaqPageProps> = ({
                 Frequently Asked Questions
               </h1>
               <p className="vms-sub" style={{ margin: "0 auto 32px" }}>
-                Everything you need to know about the ViralMotionStudio creative engine, Remotion rendering,
+                Everything you need to know about the MyYTStudio creative engine, Remotion rendering,
                 neural audio mixing, and YouTube Data API v3 automation.
               </p>
 

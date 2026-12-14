@@ -28,8 +28,8 @@ function createFounderWorkspace(nowIso: string, ownerUserId = "pending_owner"): 
   const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   return {
     _id: FOUNDER_WORKSPACE_ID,
-    name: "ViralMotionStudio HQ",
-    slug: "viralmotionstudio-hq",
+    name: "MyYTStudio HQ",
+    slug: "myytstudio-hq",
     ownerUserId,
     planId: "creator",
     subscriptionStatus: "active",
@@ -41,7 +41,7 @@ function createFounderWorkspace(nowIso: string, ownerUserId = "pending_owner"): 
     billingCustomerId: null,
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
-    customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
+    customDomain: process.env.APP_DOMAIN || "myytstudio.arionextech.in",
     referralCode: "FOUNDER8",
     referredByWorkspaceId: null,
     referralCount: 0,
@@ -250,7 +250,7 @@ export function provisionWorkspaceInDb(
     billingCustomerId: null,
     subscriptionId: null,
     currentPeriodEnd: periodEnd,
-    customDomain: process.env.APP_DOMAIN || "myyoutube.arionextech.in",
+    customDomain: process.env.APP_DOMAIN || "myytstudio.arionextech.in",
     referralCode: `VM${wsId.slice(-6).toUpperCase()}`,
     referredByWorkspaceId: null,
     referralCount: 0,

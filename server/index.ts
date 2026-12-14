@@ -73,7 +73,7 @@ import {
 } from "./services/youtubeService";
 import { getMongoStatus } from "./db/mongoClient";
 import { hydrateFromMongo, syncDbToMongo } from "./db/mongoSync";
-import { getCloudinaryStatus, uploadMediaToCloudinary } from "./services/cloudinaryService";
+import { getCloudinaryStatus, uploadLargeMediaToCloudinary, uploadMediaToCloudinary } from "./services/cloudinaryService";
 import { startDailyAutomationRun, startDailyAutomationScheduler } from "./services/dailyAutomationService";
 import { isDailyStoryAgentConfigured } from "./services/dailyStoryAgents";
 import { getMetaAuthUrl, handleMetaOAuthCallback, makeSocialJob, runMetaPublishingJob } from "./services/metaService";
@@ -96,7 +96,9 @@ import type { BillingInterval, PlanId, RenderedVideoDoc, UserDoc, VideoProjectDo
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 5000);
-const APP_DOMAIN = process.env.APP_DOMAIN || "myyoutube.arionextech.in";
+const APP_DOMAIN = process.env.APP_DOMAIN || "myytstudio.arionextech.in";
+const ADMIN_DOMAIN = process.env.ADMIN_DOMAIN?.trim().toLowerCase() || "";
+let serverReady = false;
 const INCOMING_DIR = path.resolve(process.cwd(), "data", "incoming");
 try {
   fs.mkdirSync(INCOMING_DIR, { recursive: true });
@@ -160,7 +162,7 @@ app.use((_req, res, next) => {
 const allowedOrigins = new Set(
   (
     process.env.CORS_ORIGINS ||
-    `https://${APP_DOMAIN},https://ViralMotionStudio.toolio.tech,http://localhost:5173,http://localhost:5000`
+    `https://${APP_DOMAIN},https://MyYTStudio.toolio.tech,http://localhost:5173,http://localhost:5000`
   )
     .split(",")
     .map((s) => s.trim())
@@ -342,6 +344,11 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.get("/api/ready", (_req, res) => {
+  if (!serverReady) { res.status(503).json({ ready: false, reason: "Application startup or database hydration is incomplete." }); return; }
+  res.json({ ready: true, timestamp: new Date().toISOString() });
+});
+
 app.get("/api/public/showcase", (req, res) => {
   const outDir = path.resolve(process.cwd(), "out");
   const thumbPng = path.join(outDir, "thumbnails", "RichestCompanies-16x9.png");
@@ -410,7 +417,7 @@ app.get("/api/public/showcase", (req, res) => {
     }));
 
   res.json({
-    brand: "ViralMotionStudio",
+    brand: "MyYTStudio",
     appDomain: APP_DOMAIN,
     publicAppUrl: getRequestPublicOrigin(req),
     oauthConfigured: isGoogleOAuthConfigured(),
@@ -524,7 +531,14 @@ async function handleUnifiedGoogleOAuthCallback(req: Request, res: Response) {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).send(`OAuth callback failed: ${msg}`);
+    console.error("[Google OAuth] Callback failed:", msg);
+    const fallback = getRequestPublicOrigin(req);
+    const returnTo = verifiedState?.returnTo || fallback;
+    let target: URL;
+    try { target = new URL(returnTo, fallback); } catch { target = new URL(fallback); }
+    target.pathname = "/login";
+    target.searchParams.set("authError", msg.slice(0, 240));
+    res.redirect(resolveSafeRedirectTarget(target.toString()));
   }
 }
 
@@ -814,7 +828,7 @@ app.post("/api/billing/checkout", requireAuth, async (req: AuthenticatedRequest,
         mode: "subscription",
         itemId: plan.id,
         amountUsd,
-        label: `ViralMotionStudio ${plan.name} (${billingInterval})`,
+        label: `MyYTStudio ${plan.name} (${billingInterval})`,
         successUrl: `${origin}/?billing=success`,
         cancelUrl: `${origin}/?billing=cancel`,
         metadata: {
@@ -863,7 +877,7 @@ app.post("/api/billing/credits/topup", requireAuth, async (req: AuthenticatedReq
         mode: "payment",
         itemId: pack.id,
         amountUsd: pack.priceUsd,
-        label: `ViralMotionStudio ${pack.name}`,
+        label: `MyYTStudio ${pack.name}`,
         successUrl: `${origin}/?billing=success`,
         cancelUrl: `${origin}/?billing=cancel`,
         metadata: {
@@ -907,7 +921,7 @@ app.post("/api/billing/razorpay/order", requireAuth, async (req: AuthenticatedRe
     if (planId && PLANS[planId]) {
       const plan = getPlanDefinition(planId);
       amountUsd = billingInterval === "yearly" ? plan.priceYearlyMonthlyUsd * 12 : plan.priceMonthlyUsd;
-      label = `ViralMotionStudio ${plan.name} (${billingInterval})`;
+      label = `MyYTStudio ${plan.name} (${billingInterval})`;
     } else if (packId) {
       const pack = CREDIT_PACKS.find((p) => p.id === packId);
       if (!pack) {
@@ -915,7 +929,7 @@ app.post("/api/billing/razorpay/order", requireAuth, async (req: AuthenticatedRe
         return;
       }
       amountUsd = pack.priceUsd;
-      label = `ViralMotionStudio ${pack.name}`;
+      label = `MyYTStudio ${pack.name}`;
     } else {
       res.status(400).json({ error: "Missing planId or packId" });
       return;
@@ -1748,7 +1762,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
   let updatedProject = null;
   updateDb((db) => {
     const idx = db.video_projects.findIndex(
-      (p) => p._id === id && (p.workspaceId === req.workspaceId || p.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !p.workspaceId),
+      (p) => p._id === id && p.workspaceId === req.workspaceId,
     );
     if (idx >= 0) {
       db.video_projects[idx] = {
@@ -1765,7 +1779,7 @@ app.patch("/api/projects/:id/seo", requireAuth, async (req: AuthenticatedRequest
 
     db.publishing_jobs = db.publishing_jobs.map((job) => {
       if (job.projectId !== id || !["scheduled", "ready", "failed"].includes(job.status)) return job;
-      if (job.workspaceId !== req.workspaceId && job.workspaceId !== "ws_founder" && req.workspaceId !== "ws_founder") return job;
+      if (job.workspaceId !== req.workspaceId) return job;
       return {
         ...job,
         ...(targetChannelKey ? { channelKey: targetChannelKey } : {}),
@@ -1805,7 +1819,7 @@ app.post("/api/projects/:id/generate-title", requireAuth, async (req: Authentica
     const wsId = req.workspaceId!;
     const id = String(req.params.id);
     const db = readDb();
-    const project = db.video_projects.find((p) => p._id === id && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+    const project = db.video_projects.find((p) => p._id === id && p.workspaceId === wsId);
     if (!project) {
       res.status(404).json({ error: "Project not found." });
       return;
@@ -1825,7 +1839,7 @@ app.post("/api/projects/:id/generate-title", requireAuth, async (req: Authentica
 
     let updatedProject = project;
     updateDb((draft) => {
-      const idx = draft.video_projects.findIndex((p) => p._id === id && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+      const idx = draft.video_projects.findIndex((p) => p._id === id && p.workspaceId === wsId);
       if (idx >= 0) {
         draft.video_projects[idx] = {
           ...draft.video_projects[idx],
@@ -1839,7 +1853,7 @@ app.post("/api/projects/:id/generate-title", requireAuth, async (req: Authentica
       }
 
       draft.publishing_jobs = draft.publishing_jobs.map((job) => {
-        if ((job.workspaceId !== wsId && job.workspaceId !== "ws_founder") || job.projectId !== id) return job;
+        if (job.workspaceId !== wsId || job.projectId !== id) return job;
         return {
           ...job,
           metadata: {
@@ -1851,7 +1865,7 @@ app.post("/api/projects/:id/generate-title", requireAuth, async (req: Authentica
       });
 
       if (draft.instagram_imports) {
-        const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === id && (imp.workspaceId === wsId || imp.workspaceId === "ws_founder"));
+        const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === id && imp.workspaceId === wsId);
         if (impIdx >= 0) {
           draft.instagram_imports[impIdx] = {
             ...draft.instagram_imports[impIdx],
@@ -1880,7 +1894,7 @@ app.post("/api/projects/bulk-generate-titles", requireAuth, async (req: Authenti
     const updatedTitles: Record<string, string> = {};
 
     for (const pid of projectIds) {
-      const project = db.video_projects.find((p) => p._id === pid && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+      const project = db.video_projects.find((p) => p._id === pid && p.workspaceId === wsId);
       if (!project) continue;
       const channel = db.youtube_channels.find((c) => c.channelKey === project.channelKey);
       const importDoc = db.instagram_imports?.find((imp) => imp.projectId === pid);
@@ -1899,7 +1913,7 @@ app.post("/api/projects/bulk-generate-titles", requireAuth, async (req: Authenti
 
     updateDb((draft) => {
       for (const [pid, newTitle] of Object.entries(updatedTitles)) {
-        const idx = draft.video_projects.findIndex((p) => p._id === pid && (p.workspaceId === wsId || p.workspaceId === "ws_founder"));
+        const idx = draft.video_projects.findIndex((p) => p._id === pid && p.workspaceId === wsId);
         if (idx >= 0) {
           draft.video_projects[idx] = {
             ...draft.video_projects[idx],
@@ -1911,7 +1925,7 @@ app.post("/api/projects/bulk-generate-titles", requireAuth, async (req: Authenti
           };
         }
         draft.publishing_jobs = draft.publishing_jobs.map((job) => {
-          if ((job.workspaceId !== wsId && job.workspaceId !== "ws_founder") || job.projectId !== pid) return job;
+          if (job.workspaceId !== wsId || job.projectId !== pid) return job;
           return {
             ...job,
             metadata: {
@@ -1922,7 +1936,7 @@ app.post("/api/projects/bulk-generate-titles", requireAuth, async (req: Authenti
           };
         });
         if (draft.instagram_imports) {
-          const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === pid && (imp.workspaceId === wsId || imp.workspaceId === "ws_founder"));
+          const impIdx = draft.instagram_imports.findIndex((imp) => imp.projectId === pid && imp.workspaceId === wsId);
           if (impIdx >= 0) {
             draft.instagram_imports[impIdx] = {
               ...draft.instagram_imports[impIdx],
@@ -1963,9 +1977,9 @@ app.patch("/api/projects/:id/script", requireAuth, (req: AuthenticatedRequest, r
 app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
   const projectId = String(req.params.id);
   const db = readDb();
-  const project = db.video_projects.find((item) => item._id === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId));
+  const project = db.video_projects.find((item) => item._id === projectId && item.workspaceId === req.workspaceId);
   if (!project) { res.status(404).json({ error: "Video not found." }); return; }
-  const projectJobs = db.publishing_jobs.filter((job) => (job.workspaceId === req.workspaceId || job.workspaceId === "ws_founder" || req.workspaceId === "ws_founder") && job.projectId === projectId);
+  const projectJobs = db.publishing_jobs.filter((job) => job.workspaceId === req.workspaceId && job.projectId === projectId);
   if (projectJobs.some((job) => job.status === "uploading")) { res.status(409).json({ error: "This video is currently uploading. Wait for it to finish before removing it." }); return; }
   try {
     for (const job of projectJobs.filter((item) => item.status === "scheduled" && item.youtubeVideoId)) {
@@ -1974,7 +1988,7 @@ app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, r
   } catch (error) {
     console.warn(`[Project Delete] Could not cancel on YouTube for project ${projectId}, proceeding with local deletion:`, error);
   }
-  const video = db.rendered_videos.find((item) => (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder") && item.projectId === projectId);
+  const video = db.rendered_videos.find((item) => item.workspaceId === req.workspaceId && item.projectId === projectId);
   for (const filePath of [video?.mp4Path, video?.thumbnailPath]) {
     if (!filePath) continue;
     try {
@@ -1984,9 +1998,9 @@ app.delete("/api/projects/:id", requireAuth, async (req: AuthenticatedRequest, r
     }
   }
   updateDb((draft) => {
-    draft.video_projects = draft.video_projects.filter((item) => !(item._id === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
-    draft.rendered_videos = draft.rendered_videos.filter((item) => !(item.projectId === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
-    draft.publishing_jobs = draft.publishing_jobs.filter((item) => !(item.projectId === projectId && (item.workspaceId === req.workspaceId || item.workspaceId === "ws_founder" || req.workspaceId === "ws_founder" || !item.workspaceId)));
+    draft.video_projects = draft.video_projects.filter((item) => !(item._id === projectId && item.workspaceId === req.workspaceId));
+    draft.rendered_videos = draft.rendered_videos.filter((item) => !(item.projectId === projectId && item.workspaceId === req.workspaceId));
+    draft.publishing_jobs = draft.publishing_jobs.filter((item) => !(item.projectId === projectId && item.workspaceId === req.workspaceId));
   });
   res.json({ ok: true });
 });
@@ -2067,7 +2081,7 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
   }
 });
 
-app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/auto-publisher/media/:projectId", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
@@ -2082,11 +2096,14 @@ app.get("/api/auto-publisher/media/:projectId", optionalAuth, (req: Authenticate
   const projectId = String(req.params.projectId);
   const wsId = req.workspaceId;
 
-  const video =
-    db.rendered_videos.find((item) => item.projectId === projectId && (!wsId || item.workspaceId === wsId)) ||
-    db.rendered_videos.find((item) => item.projectId === projectId);
+  const video = db.rendered_videos.find((item) => item.projectId === projectId && item.workspaceId === wsId);
+  if (!video) { res.status(404).json({ error: "Video not found." }); return; }
+  if ((!video.mp4Path || !fs.existsSync(video.mp4Path)) && video.cloudinaryUrl) {
+    res.redirect(302, video.cloudinaryUrl);
+    return;
+  }
 
-  const project = db.video_projects.find((p) => p._id === projectId);
+  const project = db.video_projects.find((p) => p._id === projectId && p.workspaceId === wsId);
 
   // Multi-candidate file path resolution to withstand docker mounts, path separators, or migrations
   let filePath = video?.mp4Path || "";
@@ -2415,6 +2432,12 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
 
           safeMoveFileSync(file.path, storedPath);
           if (thumbnail && storedThumbnailPath) safeMoveFileSync(thumbnail.path, storedThumbnailPath);
+          const cloudMedia = await uploadLargeMediaToCloudinary(storedPath, {
+            folder: `myytstudio/${workspaceId}/videos`,
+            resourceType: "video",
+            publicId: projectId,
+          });
+          if (!cloudMedia.success) console.warn(`[Cloudinary] Media mirror failed for ${projectId}: ${cloudMedia.error}`);
           const fileSizeMb = Number((fs.statSync(storedPath).size / (1024 * 1024)).toFixed(2));
           const nowIso = new Date().toISOString();
           const project: VideoProjectDoc = {
@@ -2448,6 +2471,8 @@ app.post("/api/auto-publisher/upload", requireAuth, (req: AuthenticatedRequest, 
             format,
             mp4Path: storedPath,
             mp4Url: `/api/auto-publisher/media/${projectId}`,
+            cloudinaryUrl: cloudMedia.secureUrl ?? null,
+            cloudinaryPublicId: cloudMedia.publicId ?? null,
             thumbnailPath: storedThumbnailPath,
             thumbnailUrl: storedThumbnailPath ? `/api/auto-publisher/thumbnail/${projectId}` : null,
             fileSizeMb,
@@ -2743,7 +2768,7 @@ app.get("/api/instagram/download-stream", optionalAuth, async (req: Authenticate
       return;
     }
 
-    const sanitizedTitle = rawTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 50) || "ViralMotion_Video";
+    const sanitizedTitle = rawTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 50) || "MyYTStudio_Video";
     const cacheKey = crypto.createHash("md5").update(rawUrl).digest("hex").slice(0, 12);
     const tempDir = path.resolve(process.cwd(), "data", "temp");
     if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
@@ -2764,7 +2789,7 @@ app.get("/api/instagram/download-stream", optionalAuth, async (req: Authenticate
 
     const stat = fs.statSync(tempFile);
     res.setHeader("Content-Type", "video/mp4");
-    res.setHeader("Content-Disposition", `attachment; filename="ViralMotion_${sanitizedTitle}.mp4"`);
+    res.setHeader("Content-Disposition", `attachment; filename="MyYTStudio_${sanitizedTitle}.mp4"`);
     res.setHeader("Content-Length", stat.size);
     res.setHeader("Accept-Ranges", "bytes");
 
@@ -2997,9 +3022,9 @@ app.post("/api/portal/test-email", requireAuth, async (req: AuthenticatedRequest
   const { to = "arionextech@gmail.com" } = req.body as { to?: string };
   const result = await sendEmail({
     to,
-    subject: "ViralMotionStudio Diagnostic Email",
-    text: "Diagnostic check: Brevo SMTP is operational on ViralMotionStudio.",
-    html: "<p>Diagnostic check: <strong>Brevo SMTP</strong> is configured and operational on <strong>ViralMotionStudio</strong>.</p>",
+    subject: "MyYTStudio Diagnostic Email",
+    text: "Diagnostic check: Brevo SMTP is operational on MyYTStudio.",
+    html: "<p>Diagnostic check: <strong>Brevo SMTP</strong> is configured and operational on <strong>MyYTStudio</strong>.</p>",
   });
   res.json(result);
 });
@@ -3016,7 +3041,7 @@ app.post("/api/portal/test-cloudinary", requireAuth, async (req: AuthenticatedRe
     return;
   }
   const result = await uploadMediaToCloudinary(thumbPng, {
-    folder: "viralmotionstudio/tests",
+    folder: "myytstudio/tests",
     publicId: "portal_test_asset",
   });
   res.json(result);
@@ -3241,7 +3266,7 @@ app.post("/api/viral/alerts/test", requireAuth, async (req: AuthenticatedRequest
   const result = await sendTelegramAlert(
     botToken,
     chatId,
-    "<b>ViralMotion Studio Test Alert</b>\nYour viral milestone & publish notifications are live!",
+    "<b>MyYTStudio Test Alert</b>\nYour viral milestone & publish notifications are live!",
   );
   if (!result.sent) {
     res.status(400).json({ error: result.error || "Telegram delivery failed." });
@@ -3254,6 +3279,17 @@ app.post("/api/viral/alerts/test", requireAuth, async (req: AuthenticatedRequest
 
 const DASHBOARD_DIST = path.resolve(process.cwd(), "dashboard", "dist");
 if (fs.existsSync(DASHBOARD_DIST)) {
+  app.get(["/admin", "/admin/*"], (_req, res) => {
+    res.sendFile(path.join(DASHBOARD_DIST, "admin.html"));
+  });
+  app.use((req, res, next) => {
+    const host = (req.hostname || "").toLowerCase();
+    if (ADMIN_DOMAIN && host === ADMIN_DOMAIN && !req.path.startsWith("/api/") && !req.path.startsWith("/media/") && !req.path.startsWith("/assets/")) {
+      res.sendFile(path.join(DASHBOARD_DIST, "admin.html"));
+      return;
+    }
+    next();
+  });
   app.use("/assets", express.static(path.join(DASHBOARD_DIST, "assets"), { maxAge: "30d", immutable: true }));
   app.use(express.static(DASHBOARD_DIST, { maxAge: "1h" }));
   app.use((req, res, next) => {
@@ -3269,20 +3305,33 @@ if (fs.existsSync(DASHBOARD_DIST)) {
   });
 }
 
-startAutomationScheduler();
-startDailyAutomationScheduler();
-startViralGrowthSchedulers();
-
-hydrateFromMongo(readDb())
-  .then(() => {
-    console.log("[Boot] Initialized cloud persistence with MongoDB Atlas.");
-  })
-  .catch((err) => {
-    console.warn("[Boot] MongoDB initial sync deferred:", err instanceof Error ? err.message : String(err));
+async function startServer(): Promise<void> {
+  const hydrated = await hydrateFromMongo(readDb());
+  const requireMongo = process.env.NODE_ENV === "production" || process.env.REQUIRE_MONGODB === "true";
+  if (requireMongo && !hydrated.loadedFromMongo) {
+    throw new Error("MongoDB is required but unavailable. Refusing to start in non-persistent mode.");
+  }
+  console.info(hydrated.loadedFromMongo ? "[Boot] MongoDB persistence initialized." : "[Boot] Development mode using local persistence.");
+  startAutomationScheduler();
+  startDailyAutomationScheduler();
+  startViralGrowthSchedulers();
+  const server = app.listen(PORT, () => {
+    serverReady = true;
+    console.log(`MyYTStudio server listening on port ${PORT} (${APP_DOMAIN}).`);
   });
+  const shutdown = (signal: string) => {
+    serverReady = false;
+    server.close((error) => {
+      if (error) { console.error(`[Shutdown] ${signal}:`, error); process.exitCode = 1; }
+      process.exit();
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+}
 
-app.listen(PORT, () => {
-  console.log(
-    `ViralMotionStudio SaaS Server listening on http://localhost:${PORT} (domain: ${APP_DOMAIN})`,
-  );
+void startServer().catch((error) => {
+  console.error("[Boot] Application startup failed:", error instanceof Error ? error.message : error);
+  process.exitCode = 1;
 });

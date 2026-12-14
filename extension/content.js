@@ -1,9 +1,9 @@
-// ViralMotion Enhanced Content Script & Instagram Harvester
+// MyYTStudio Enhanced Content Script & Instagram Harvester
 (() => {
   if (window.__viralmotion_injected) return;
   window.__viralmotion_injected = true;
 
-  console.log("[ViralMotion v1.3] Content script initialized on:", window.location.href);
+  console.log("[MyYTStudio v1.3] Content script initialized on:", window.location.href);
 
   function isGarbageTitle(str) {
     if (!str) return true;
@@ -221,7 +221,7 @@
             }
           }
         } catch (err) {
-          console.debug("[ViralMotion] In-page API notice:", err);
+          console.debug("[MyYTStudio] In-page API notice:", err);
         }
       }
 
@@ -529,7 +529,7 @@
               }
             }
           } catch (err) {
-            console.debug("[ViralMotion] Reel JSON fetch notice:", err);
+            console.debug("[MyYTStudio] Reel JSON fetch notice:", err);
           }
         }
 
@@ -558,7 +558,7 @@
             }
           }
         } catch (err) {
-          console.debug("[ViralMotion] GraphQL notice:", err);
+          console.debug("[MyYTStudio] GraphQL notice:", err);
         }
 
         // 3. Inspect in-page mounted video elements

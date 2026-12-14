@@ -458,7 +458,7 @@ export const ViralHubView: React.FC<ViralHubProps> = ({
               <Gift size={16} style={{ color: "#f472b6" }} /> Creator Invite &amp; Referral Program
             </h3>
             <span className="muted" style={{ fontSize: 12 }}>
-              Share ViralMotion Studio with fellow creators. You earn <strong>+25 bonus credits</strong> and they get <strong>+15 credits</strong> upon signup.
+              Share MyYTStudio with fellow creators. You earn <strong>+25 bonus credits</strong> and they get <strong>+15 credits</strong> upon signup.
             </span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

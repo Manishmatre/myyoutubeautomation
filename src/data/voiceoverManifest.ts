@@ -1664,7 +1664,7 @@ export const VOICEOVER_MANIFEST: Record<
             "confidence": 1
           },
           {
-            "text": " ViralMotionStudio",
+            "text": " MyYTStudio",
             "startMs": 1371,
             "endMs": 2421,
             "timestampMs": 1896,
@@ -2035,7 +2035,7 @@ export const VOICEOVER_MANIFEST: Record<
             "confidence": 1
           },
           {
-            "text": " ViralMotionStudio",
+            "text": " MyYTStudio",
             "startMs": 2491,
             "endMs": 3588,
             "timestampMs": 3040,

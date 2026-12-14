@@ -196,7 +196,7 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
                 Built For Creators Who Want Cinematic Motion, Not Text Slides.
               </h1>
               <p className="vms-sub" style={{ margin: "0 auto 32px" }}>
-                Explore the five integrated systems powering ViralMotionStudio: AI content intelligence,
+                Explore the five integrated systems powering MyYTStudio: AI content intelligence,
                 Remotion motion graphics, neural audio synthesis, dual-format video compilation, and autonomous YouTube distribution.
               </p>
               <div className="vms-hero-cta-row" style={{ justifyContent: "center" }}>

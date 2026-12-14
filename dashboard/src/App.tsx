@@ -11,6 +11,8 @@ import {
   Clock,
   Cloud,
   Copy,
+  CreditCard,
+  Code2,
   Download,
   Edit3,
   ExternalLink,
@@ -49,6 +51,9 @@ import { BrandLogo } from "./components/BrandLogo";
 import { StudioLoader } from "./components/StudioLoader";
 import { AuthPage } from "./components/landing/AuthPage";
 import { PublishingCalendar } from "./components/PublishingCalendar";
+import { BillingView } from "./components/BillingView";
+import { DeveloperView } from "./components/DeveloperView";
+import { notifyToast } from "./components/ToastViewport";
 import { YoutubeAnalyticsDashboard } from "./components/YoutubeAnalyticsDashboard";
 import { YouTubeChannelSettings } from "./components/YouTubeChannelSettings";
 import { ViralHubView } from "./components/ViralHubView";
@@ -82,8 +87,7 @@ type TabKey =
   | "auto-publisher"
   | "history"
   | "billing"
-  | "developer"
-  | "portal";
+  | "developer";
 
 type NavItem = {
   key: TabKey;
@@ -227,10 +231,8 @@ async function makeVideoThumbnail(file: File): Promise<{ thumbnail: File | null;
   }
 }
 
-function getNavGroups(role?: string, platformOwner = false): { label: string; items: NavItem[] }[] {
-  void role;
-  void platformOwner;
-  return [{ label: "Studio", items: [
+function getNavGroups(developerAccess = false): { label: string; items: NavItem[] }[] {
+  const groups: { label: string; items: NavItem[] }[] = [{ label: "Studio", items: [
     { key: "overview", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
     { key: "library", label: "Content", icon: <Film size={18} /> },
     { key: "auto-publisher", label: "Upload & Import", icon: <Upload size={18} /> },
@@ -240,7 +242,11 @@ function getNavGroups(role?: string, platformOwner = false): { label: string; it
     { key: "channel-settings", label: "Channel Settings", icon: <Settings size={18} /> },
     { key: "viral-hub", label: "Viral Hub", icon: <Zap size={18} /> },
     { key: "social", label: "Cross-post", icon: <Share2 size={18} /> },
+  ] }, { label: "Workspace", items: [
+    { key: "billing", label: "Plans & billing", icon: <CreditCard size={18} /> },
   ] }];
+  if (developerAccess) groups[1].items.push({ key: "developer", label: "API & webhooks", icon: <Code2 size={18} /> });
+  return groups;
 }
 
 function getChannelDisplay(
@@ -286,11 +292,12 @@ export const App: React.FC = () => {
     authenticated: false,
     oauthConfigured: true,
     stripeConfigured: false,
-    appDomain: "myyoutube.arionextech.in",
+    appDomain: "myytstudio.arionextech.in",
     plans: [],
     creditPacks: [],
   });
   const [authChecked, setAuthChecked] = useState(false);
+  const [authLoadError, setAuthLoadError] = useState<string | null>(null);
   const [state, setState] = useState<StudioState | null>(null);
   const [tab, setTab] = useState<TabKey>("overview");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -615,9 +622,8 @@ export const App: React.FC = () => {
       scheduler: "/app/scheduler",
       "auto-publisher": "/app/upload-queue",
       history: "/app/publishing",
-      billing: "/app/dashboard",
-      developer: "/app/dashboard",
-      portal: "/app/dashboard",
+      billing: "/app/settings",
+      developer: "/app/developer",
     };
     const target = pathMap[nextTab] || "/app";
     if (window.location.pathname !== target) {
@@ -626,21 +632,21 @@ export const App: React.FC = () => {
   }, []);
 
   const refresh = useCallback(async () => {
-    const [meRes, stateRes] = await Promise.all([
-      fetch("/api/auth/me", { credentials: "include" }),
-      fetch("/api/state", { credentials: "include" }),
-    ]);
-    const meData = (await meRes.json()) as AuthMeResponse;
-    setAuth(meData);
-    setAuthChecked(true);
+    try {
+      setAuthLoadError(null);
+      const meRes = await fetch("/api/auth/me", { credentials: "include" });
+      const meData = await meRes.json() as AuthMeResponse;
+      setAuth(meData);
+      setAuthChecked(true);
+      if (!meRes.ok) throw new Error((meData as { error?: string }).error || `Unable to verify your session (${meRes.status}).`);
+      if (!meData.authenticated) { setState(null); return; }
 
-    if (!meData.authenticated || !stateRes.ok) {
-      if (!meData.authenticated) setState(null);
-      return;
-    }
-
-    const data = (await stateRes.json()) as StudioState;
-    setState(data);
+      const stateRes = await fetch("/api/state", { credentials: "include" });
+      const stateData = await stateRes.json().catch(() => ({})) as StudioState & { error?: string };
+      if (!stateRes.ok) throw new Error(stateData.error || `Workspace data could not be loaded (${stateRes.status}).`);
+      const data = stateData as StudioState;
+      setState(data);
+      setErrorBanner(null);
     const linkedChannels = data.channels.filter((channel) => channel.connected && channel.hasToken);
     if (linkedChannels.length > 0 && !linkedChannels.some((c) => c.channelKey === channelKey)) {
       setChannelKey(linkedChannels[0].channelKey);
@@ -654,9 +660,19 @@ export const App: React.FC = () => {
       setSeoPrivacyStatus(p.seo.privacyStatus);
       setSeoPublishAt(p.seo.publishAtIso ? toLocalDateTimeValue(new Date(p.seo.publishAtIso)) : "");
     }
+    } catch (error) {
+      setAuthChecked(true);
+      const message = error instanceof Error ? error.message : "The app could not load your account.";
+      setAuthLoadError(message);
+      setErrorBanner(message);
+    }
   }, [channelKey, selectedProjectId]);
 
   const hasUploadingJobs = Boolean(state?.jobs.some((j) => j.status === "uploading"));
+
+  useEffect(() => {
+    if (errorBanner) notifyToast(errorBanner.replace(/^⚠️\s*/, ""), "error");
+  }, [errorBanner]);
 
   useEffect(() => {
     void refresh();
@@ -1353,15 +1369,21 @@ export const App: React.FC = () => {
       navigate("/app");
     } else if (pathname === "/" && auth.authenticated && state) {
       navigate("/app");
-    } else if ((pathname.startsWith("/dashboard") || pathname.startsWith("/app")) && !auth.authenticated) {
+    } else if ((pathname.startsWith("/dashboard") || pathname.startsWith("/app")) && !auth.authenticated && !authLoadError) {
       navigate("/login");
     }
-  }, [authChecked, auth, state, pathname, navigate]);
+  }, [authChecked, auth, authLoadError, state, pathname, navigate]);
 
   const isAppRoute = pathname.startsWith("/dashboard") || pathname.startsWith("/app");
 
+  if (pathname === "/admin") { window.location.replace("/admin.html"); return <StudioLoader label="Opening company control center…" />; }
+
   if (isAppRoute && !authChecked) {
     return <StudioLoader label="Restoring Creative Studio..." />;
+  }
+
+  if (isAppRoute && authLoadError) {
+    return <main className="admin-gate"><section><h1>Could not verify your sign-in</h1><p>{authLoadError}</p><button className="btn" onClick={() => void refresh()}>Retry</button><button className="btn secondary" onClick={() => navigate("/login")}>Go to sign in</button></section></main>;
   }
 
   if (isAppRoute && !auth.authenticated) {
@@ -1813,7 +1835,7 @@ export const App: React.FC = () => {
           </div>
 
           <nav className="nav" aria-label="Studio workspace navigation">
-            {getNavGroups(state.user.role, auth.authenticated && auth.platformOwner).map((group) => (
+            {getNavGroups(auth.authenticated && auth.plan.allowApiAndWebhooks).map((group) => (
               <div key={group.label} className="nav-group">
                 {group.items.map((item) => (
                   <button
@@ -1908,6 +1930,18 @@ export const App: React.FC = () => {
               </button>
             </div>
           </div>
+        ) : null}
+
+        {tab === "billing" ? (
+          <BillingView onWorkspaceUpdated={refresh} setBusyMsg={setBusyMsg} />
+        ) : null}
+
+        {tab === "developer" && auth.authenticated && auth.plan.allowApiAndWebhooks ? (
+          <DeveloperView
+            appDomain={auth.appDomain}
+            oauthConfigured={auth.oauthConfigured}
+            stripeConfigured={auth.stripeConfigured}
+          />
         ) : null}
 
         {tab === "overview" ? (

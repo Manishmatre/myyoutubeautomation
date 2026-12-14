@@ -102,7 +102,7 @@ export const Footer: React.FC<FooterProps> = ({ appDomain, onNavigate }) => {
             <ul>
               <li>
                 <a href="/about" onClick={(e) => handleNav(e, "/about")}>
-                  About ViralMotionStudio
+                  About MyYTStudio
                 </a>
               </li>
               <li>
@@ -137,7 +137,7 @@ export const Footer: React.FC<FooterProps> = ({ appDomain, onNavigate }) => {
 
         <div className="vms-footer-bottom">
           <div className="vms-footer-copy">
-            &copy; {new Date().getFullYear()} ViralMotionStudio. Built for creators and visual storytellers.
+            &copy; {new Date().getFullYear()} MyYTStudio. Built for creators and visual storytellers.
           </div>
           <div className="vms-footer-meta">
             <span className="vms-footer-status">

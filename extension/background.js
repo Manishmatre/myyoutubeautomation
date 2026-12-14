@@ -1,8 +1,8 @@
-// ViralMotion Background Service Worker (Manifest V3 — non-stop even when popup closes or tab switches)
+// MyYTStudio Background Service Worker (Manifest V3 — non-stop even when popup closes or tab switches)
 const KEEPALIVE_ALARM = "vms_bg_keepalive";
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log("[ViralMotion] Extension v1.3 installed.");
+  console.log("[MyYTStudio] Extension v1.3 installed.");
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -433,10 +433,10 @@ async function runBackgroundDownloadTask(req) {
           ? rawUrl
           : `${serverUrl}/api/instagram/download-stream?url=${encodeURIComponent(resolved.postUrl || rawUrl)}&title=${encodeURIComponent(cleanTitle)}`;
 
-        const filename = `ViralMotion_${cleanTitle}_${Date.now()}_${i + 1}.mp4`;
+        const filename = `MyYTStudio_${cleanTitle}_${Date.now()}_${i + 1}.mp4`;
         await chrome.downloads.download({
           url: downloadUrl,
-          filename: `ViralMotion_Videos/${filename}`,
+          filename: `MyYTStudio_Videos/${filename}`,
           saveAs: false,
         });
         successCount++;
@@ -454,7 +454,7 @@ async function runBackgroundDownloadTask(req) {
     await updateBackgroundTask({
       status: "completed",
       imported: successCount,
-      message: `Downloaded ${successCount} of ${videos.length} MP4 video(s) to Downloads/ViralMotion_Videos!`,
+      message: `Downloaded ${successCount} of ${videos.length} MP4 video(s) to Downloads/MyYTStudio_Videos!`,
     });
   } catch (err) {
     await updateBackgroundTask({
@@ -471,10 +471,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "OPEN_VIRALMOTION_POPUP") {
     if (chrome.action && chrome.action.openPopup) {
       chrome.action.openPopup().catch(() => {
-        chrome.tabs.create({ url: "https://myyoutube.arionextech.in" });
+        chrome.tabs.create({ url: "https://myytstudio.arionextech.in" });
       });
     } else {
-      chrome.tabs.create({ url: "https://myyoutube.arionextech.in" });
+      chrome.tabs.create({ url: "https://myytstudio.arionextech.in" });
     }
     sendResponse({ received: true });
     return true;
@@ -502,7 +502,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     (async () => {
       try {
         const stored = await chrome.storage.local.get(["serverUrl", "lastChannelKey", "lastGapHours"]);
-        const serverUrl = (stored.serverUrl || "https://myyoutube.arionextech.in").replace(/\/+$/, "");
+        const serverUrl = (stored.serverUrl || "https://myytstudio.arionextech.in").replace(/\/+$/, "");
         let channelKey = stored.lastChannelKey;
         const gapHours = Number(stored.lastGapHours) || 3;
 

@@ -571,7 +571,7 @@ const MultiChannelPublishScene: React.FC = () => {
 };
 
 /**
- * Stage 4 (Requirement 14): Cinematic ViralMotionStudio Brand Reveal.
+ * Stage 4 (Requirement 14): Cinematic MyYTStudio Brand Reveal.
  */
 const ExplainerBrandRevealScene: React.FC = () => {
   const frame = useCurrentFrame();
@@ -609,7 +609,7 @@ const ExplainerBrandRevealScene: React.FC = () => {
             textAlign: "center",
           }}
         >
-          Viral<span style={{ color: "#A78BFA" }}>Motion</span>
+          My<span style={{ color: "#A78BFA" }}>YT</span>
           <span style={{ color: "#22D3EE" }}>Studio</span>
         </div>
 
@@ -635,7 +635,7 @@ const ExplainerBrandRevealScene: React.FC = () => {
             borderRadius: 999,
           }}
         >
-          VIRALMOTIONSTUDIO.TOOLIO.TECH
+          MYYTSTUDIO.ARIONEXTECH.IN
         </div>
       </div>
     </ExplainerStage>

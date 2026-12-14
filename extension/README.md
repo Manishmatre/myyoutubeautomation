@@ -1,4 +1,4 @@
-# ViralMotion Chrome Extension
+# MyYTStudio Chrome Extension
 
 One-click auto-downloader and auto-scheduler for Instagram reels and web videos straight to your connected YouTube channels with customizable 3-hour staggered releases.
 
@@ -14,17 +14,17 @@ One-click auto-downloader and auto-scheduler for Instagram reels and web videos 
 3. Click the **"Load unpacked"** button in the top-left corner.
 4. Select the folder:
    ```text
-   c:\Users\Pc\Desktop\anitvideos\ViralMotionStudio\extension
+   c:\Users\Pc\Desktop\anitvideos\MyYTStudio\extension
    ```
-5. Click **Select Folder**. The **ViralMotion** icon ⚡ will now appear in your Chrome toolbar!
-6. Click the extension puzzle icon 🧩 in Chrome and pin **ViralMotion Studio**.
+5. Click **Select Folder**. The **MyYTStudio** icon ⚡ will now appear in your Chrome toolbar!
+6. Click the extension puzzle icon 🧩 in Chrome and pin **MyYTStudio**.
 
 ---
 
 ## ⚡ How to Use
 
 ### Method 1: Using the Extension Popup
-1. Click the **ViralMotion** ⚡ icon in Chrome.
+1. Click the **MyYTStudio** ⚡ icon in Chrome.
 2. Select your connected **Target YouTube Channel**.
 3. Type an Instagram username (e.g. `@your_brand`) or paste any Reel link.
    *(If you are already on an Instagram profile or Reel, it auto-detects it for you!)*
@@ -41,6 +41,6 @@ One-click auto-downloader and auto-scheduler for Instagram reels and web videos 
 ## ⚙️ Configuration
 By default, the extension connects to your live VPS at:
 ```text
-https://myyoutube.arionextech.in
+https://myytstudio.arionextech.in
 ```
 If you run locally, open the extension popup &rarr; expand **Studio Server Settings** &rarr; change URL to `http://localhost:5100`.

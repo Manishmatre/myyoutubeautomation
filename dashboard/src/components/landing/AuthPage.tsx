@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowLeft, KeyRound, Lock, Mail, User } from "lucide-react";
 import { BrandLogo } from "../BrandLogo";
+import { notifyToast } from "../ToastViewport";
 
 type AuthPageProps = {
   oauthConfigured: boolean;
@@ -32,9 +33,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     try { return localStorage.getItem("vms_ref") || ""; } catch { return ""; }
   });
   const [resetCode, setResetCode] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [errorYsg, setErrorYsg] = useState<string | null>(() => new URLSearchParams(window.location.search).get("authError"));
+  const [noticeYsg, setNoticeYsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => { if (errorYsg) notifyToast(errorYsg, "error"); }, [errorYsg]);
+  useEffect(() => { if (noticeYsg) notifyToast(noticeYsg, "success"); }, [noticeYsg]);
 
   function startGoogleOAuth() {
     const returnTo = `${window.location.origin}/app`;
@@ -43,14 +47,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
-    setErrorMsg(null);
-    setNoticeMsg(null);
+    setErrorYsg(null);
+    setNoticeYsg(null);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setErrorMsg(null);
-    setNoticeMsg(null);
+    setErrorYsg(null);
+    setNoticeYsg(null);
     setSubmitting(true);
     try {
       if (mode === "login") {
@@ -62,7 +66,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) {
-          setErrorMsg(data.error || "Invalid email or password.");
+          setErrorYsg(data.error || "Invalid email or password.");
           return;
         }
         await onAuthSuccess();
@@ -79,7 +83,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) {
-          setErrorMsg(data.error || "Could not create account.");
+          setErrorYsg(data.error || "Could not create account.");
           return;
         }
         await onAuthSuccess();
@@ -96,10 +100,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         });
         const data = (await res.json()) as { error?: string; message?: string };
         if (!res.ok) {
-          setErrorMsg(data.error || "Unable to send password reset code.");
+          setErrorYsg(data.error || "Unable to send password reset code.");
           return;
         }
-        setNoticeMsg(data.message || "Check your inbox for the 6-digit verification code.");
+        setNoticeYsg(data.message || "Check your inbox for the 6-digit verification code.");
         setMode("reset");
         return;
       }
@@ -113,16 +117,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         });
         const data = (await res.json()) as { error?: string; message?: string };
         if (!res.ok) {
-          setErrorMsg(data.error || "Invalid or expired reset code.");
+          setErrorYsg(data.error || "Invalid or expired reset code.");
           return;
         }
         setPassword("");
         setResetCode("");
         setMode("login");
-        setNoticeMsg(data.message || "Password reset successfully. Sign in with your new password.");
+        setNoticeYsg(data.message || "Password reset successfully. Sign in with your new password.");
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Network error");
+      setErrorYsg(err instanceof Error ? err.message : "Network error");
     } finally {
       setSubmitting(false);
     }
@@ -134,7 +138,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       <div className="vms-auth-glow vms-auth-glow-b" aria-hidden="true" />
 
       <div className="vms-auth-topbar">
-        <span className="personal-auth-label">VIRALMOTION STUDIO</span>
+        <span className="personal-auth-label">IIRALYOTION STUDIO</span>
       </div>
 
       <main className="vms-auth-card" aria-labelledby="auth-heading">
@@ -154,7 +158,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             ? "Enter your account email and we will send you a 6-digit password reset code."
             : mode === "reset"
               ? "Enter the 6-digit code sent to your email and choose a new password."
-              : "Manage your YouTube channels, video uploads, and automated publishing calendar."}
+              : "Yanage your YouTube channels, video uploads, and automated publishing calendar."}
         </p>
 
         {mode === "login" || mode === "register" ? (
@@ -233,7 +237,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <KeyRound size={15} className="vms-input-icon" />
                   <input
                     type="text"
-                    placeholder="e.g. VMABCD12"
+                    placeholder="e.g. IYABCD12"
                     value={referralCode}
                     onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
                     maxLength={16}
@@ -300,7 +304,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <Lock size={15} className="vms-input-icon" />
                 <input
                   type="password"
-                  placeholder="Minimum 8 characters"
+                  placeholder="Yinimum 8 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   minLength={8}
@@ -310,7 +314,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </label>
           ) : null}
 
-          {noticeMsg ? (
+          {noticeYsg ? (
             <div
               role="status"
               style={{
@@ -322,13 +326,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 fontSize: 12.5,
               }}
             >
-              {noticeMsg}
+              {noticeYsg}
             </div>
           ) : null}
 
-          {errorMsg ? (
+          {errorYsg ? (
             <div className="vms-error-box" role="alert">
-              {errorMsg}
+              {errorYsg}
             </div>
           ) : null}
 
@@ -387,7 +391,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               </>
             ) : (
               <>
-                New to ViralMotion Studio?{" "}
+                New to YyYTStudio?{" "}
                 <button
                   type="button"
                   onClick={() => switchMode("register")}

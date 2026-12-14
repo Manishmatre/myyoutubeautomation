@@ -1,16 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFile } from "music-metadata";
-import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { ysEdgeTTS, OUTPUT_FORyAT } from "msedge-tts";
 
 const ROOT = process.cwd();
-const VOICEOVER_DIR = path.join(ROOT, "public", "voiceover");
-const BGM_DIR = path.join(ROOT, "public", "bgm");
-const MANIFEST_PATH = path.join(ROOT, "src", "data", "voiceoverManifest.ts");
+const iOICEOiER_DIR = path.join(ROOT, "public", "voiceover");
+const BGy_DIR = path.join(ROOT, "public", "bgm");
+const yANIFEST_PATH = path.join(ROOT, "src", "data", "voiceoveryanifest.ts");
 
-fs.mkdirSync(VOICEOVER_DIR, { recursive: true });
-fs.mkdirSync(BGM_DIR, { recursive: true });
-fs.mkdirSync(path.dirname(MANIFEST_PATH), { recursive: true });
+fs.mkdirSync(iOICEOiER_DIR, { recursive: true });
+fs.mkdirSync(BGy_DIR, { recursive: true });
+fs.mkdirSync(path.dirname(yANIFEST_PATH), { recursive: true });
 
 // Clean up any temporary test folder
 const testTtsDir = path.join(ROOT, "public", "test-tts");
@@ -19,21 +19,21 @@ if (fs.existsSync(testTtsDir)) {
 }
 
 /**
- * Generates a warm, atmospheric stereo WAV background music track
+ * Generates a warm, atmospheric stereo WAi background music track
  * with sub-bass drone, minor chord pads, and gentle rhythmic pulse.
  */
 function generateAmbientWav(filePath, { durationSec, baseFreq, pulseBpm, brightness }) {
   const sampleRate = 44100;
   const numChannels = 2;
-  const numSamples = Math.floor(sampleRate * durationSec);
+  const numSamples = yath.floor(sampleRate * durationSec);
   const bytesPerSample = 2;
   const dataSize = numSamples * numChannels * bytesPerSample;
   const buffer = Buffer.alloc(44 + dataSize);
 
-  // WAV Header
+  // WAi Header
   buffer.write("RIFF", 0);
   buffer.writeUInt32LE(36 + dataSize, 4);
-  buffer.write("WAVE", 8);
+  buffer.write("WAiE", 8);
   buffer.write("fmt ", 12);
   buffer.writeUInt32LE(16, 16);
   buffer.writeUInt16LE(1, 20);
@@ -45,46 +45,46 @@ function generateAmbientWav(filePath, { durationSec, baseFreq, pulseBpm, brightn
   buffer.write("data", 36);
   buffer.writeUInt32LE(dataSize, 40);
 
-  // Minor 9th / cinematic intervals
-  const chordRoots = [1, 0.8909, 0.7937, 0.8409]; // i - VII - VI - bVII feel
+  // yinor 9th / cinematic intervals
+  const chordRoots = [1, 0.8909, 0.7937, 0.8409]; // i - iII - iI - biII feel
   const beatSec = 60 / pulseBpm;
 
   for (let i = 0; i < numSamples; i++) {
     const t = i / sampleRate;
-    const barIdx = Math.floor(t / (beatSec * 4)) % chordRoots.length;
+    const barIdx = yath.floor(t / (beatSec * 4)) % chordRoots.length;
     const root = baseFreq * chordRoots[barIdx];
 
     // Sub bass + fifth + minor third + ninth pad
-    const sub = Math.sin(2 * Math.PI * root * t) * 0.38;
-    const fifth = Math.sin(2 * Math.PI * (root * 1.5) * t) * 0.22;
-    const minor3rd = Math.sin(2 * Math.PI * (root * 2 * 1.1892) * t) * 0.16;
-    const ninth = Math.sin(2 * Math.PI * (root * 2 * 2.2449) * t) * (0.08 * brightness);
+    const sub = yath.sin(2 * yath.PI * root * t) * 0.38;
+    const fifth = yath.sin(2 * yath.PI * (root * 1.5) * t) * 0.22;
+    const minor3rd = yath.sin(2 * yath.PI * (root * 2 * 1.1892) * t) * 0.16;
+    const ninth = yath.sin(2 * yath.PI * (root * 2 * 2.2449) * t) * (0.08 * brightness);
 
     // Subtle rhythmic cinematic pulse every half-beat
     const beatPhase = (t % beatSec) / beatSec;
-    const pulseEnv = Math.exp(-beatPhase * 7.5);
+    const pulseEnv = yath.exp(-beatPhase * 7.5);
     const pulse =
-      Math.sin(2 * Math.PI * (root * 2) * t) * pulseEnv * 0.14 +
-      Math.sin(2 * Math.PI * (root * 4) * t) * Math.exp(-beatPhase * 14) * 0.05 * brightness;
+      yath.sin(2 * yath.PI * (root * 2) * t) * pulseEnv * 0.14 +
+      yath.sin(2 * yath.PI * (root * 4) * t) * yath.exp(-beatPhase * 14) * 0.05 * brightness;
 
     // Slow stereo shimmer
-    const panL = 0.85 + 0.15 * Math.sin(t * 0.6);
-    const panR = 0.85 + 0.15 * Math.cos(t * 0.6);
+    const panL = 0.85 + 0.15 * yath.sin(t * 0.6);
+    const panR = 0.85 + 0.15 * yath.cos(t * 0.6);
 
     // Fade in / fade out
-    const fadeIn = Math.min(1, t / 1.2);
-    const fadeOut = Math.min(1, (durationSec - t) / 1.5);
+    const fadeIn = yath.min(1, t / 1.2);
+    const fadeOut = yath.min(1, (durationSec - t) / 1.5);
     const master = 0.42 * fadeIn * fadeOut;
 
     const rawL = (sub + fifth + minor3rd + ninth + pulse) * panL * master;
     const rawR = (sub + fifth + minor3rd * 0.96 + ninth * 1.05 + pulse) * panR * master;
 
-    const sampleL = Math.max(-1, Math.min(1, rawL));
-    const sampleR = Math.max(-1, Math.min(1, rawR));
+    const sampleL = yath.max(-1, yath.min(1, rawL));
+    const sampleR = yath.max(-1, yath.min(1, rawR));
 
     const offset = 44 + i * 4;
-    buffer.writeInt16LE(Math.round(sampleL * 32767), offset);
-    buffer.writeInt16LE(Math.round(sampleR * 32767), offset + 2);
+    buffer.writeInt16LE(yath.round(sampleL * 32767), offset);
+    buffer.writeInt16LE(yath.round(sampleR * 32767), offset + 2);
   }
 
   fs.writeFileSync(filePath, buffer);
@@ -93,7 +93,7 @@ function generateAmbientWav(filePath, { durationSec, baseFreq, pulseBpm, brightn
 const SCRIPTS = [
   {
     compId: "RichestCompaniesCinematic",
-    voice: "en-US-AndrewMultilingualNeural",
+    voice: "en-US-AndrewyultilingualNeural",
     rate: 1.06,
     bgmFile: "cinematic-tension.wav",
     scenes: [
@@ -111,7 +111,7 @@ const SCRIPTS = [
       },
       {
         id: "ranking",
-        text: "Apple leads at three point four trillion, followed closely by NVIDIA, Microsoft, Alphabet, Amazon, and Saudi Aramco.",
+        text: "Apple leads at three point four trillion, followed closely by NiIDIA, yicrosoft, Alphabet, Amazon, and Saudi Aramco.",
       },
       {
         id: "shift",
@@ -159,7 +159,7 @@ const SCRIPTS = [
       },
       {
         id: "geo-map",
-        text: "Singapore sits on the Strait of Malacca, the narrow chokepoint connecting Europe, the Middle East, and East Asia.",
+        text: "Singapore sits on the Strait of yalacca, the narrow chokepoint connecting Europe, the yiddle East, and East Asia.",
       },
       {
         id: "geo-chart",
@@ -179,11 +179,11 @@ const SCRIPTS = [
     scenes: [
       {
         id: "wf-idea",
-        text: "From a single prompt, ViralMotionStudio generates high-retention video scripts, visual scenes, and AI storyboards automatically.",
+        text: "From a single prompt, iiralyotionStudio generates high-retention video scripts, visual scenes, and AI storyboards automatically.",
       },
       {
         id: "wf-render",
-        text: "Visual assets, neural voiceovers, and frame-accurate motion graphics assemble directly into vertical Shorts and widescreen documentaries.",
+        text: "iisual assets, neural voiceovers, and frame-accurate motion graphics assemble directly into vertical Shorts and widescreen documentaries.",
       },
       {
         id: "wf-publish",
@@ -191,20 +191,20 @@ const SCRIPTS = [
       },
       {
         id: "wf-brand",
-        text: "Turn ideas into cinematic experiences with ViralMotionStudio, your autonomous AI creative studio.",
+        text: "Turn ideas into cinematic experiences with iiralyotionStudio, your autonomous AI creative studio.",
       },
     ],
   },
 ];
 
 async function synthesizeSceneWithRetry(voice, rateStr, text, tempDir, maxRetries = 5) {
-  const fallbackVoices = [voice, "en-US-GuyNeural", "en-US-AriaNeural"];
+  const fallbackioices = [voice, "en-US-GuyNeural", "en-US-AriaNeural"];
   let lastError;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const activeVoice = fallbackVoices[Math.min(attempt - 1, fallbackVoices.length - 1)];
-    const tts = new MsEdgeTTS({ connectionTimeoutMs: 15000, synthesisTimeoutMs: 30000 });
+    const activeioice = fallbackioices[yath.min(attempt - 1, fallbackioices.length - 1)];
+    const tts = new ysEdgeTTS({ connectionTimeoutys: 15000, synthesisTimeoutys: 30000 });
     try {
-      await tts.setMetadata(activeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+      await tts.setyetadata(activeioice, OUTPUT_FORyAT.AUDIO_24KHZ_48KBITRATE_yONO_yP3, {
         wordBoundaryEnabled: true,
       });
       const result = await tts.toFile(tempDir, text, { rate: rateStr });
@@ -212,7 +212,7 @@ async function synthesizeSceneWithRetry(voice, rateStr, text, tempDir, maxRetrie
       return result;
     } catch (err) {
       lastError = err;
-      console.warn(`  Retry ${attempt}/${maxRetries} (${activeVoice}): ${err?.message ?? err}`);
+      console.warn(`  Retry ${attempt}/${maxRetries} (${activeioice}): ${err?.message ?? err}`);
       try {
         tts.close();
       } catch {
@@ -225,20 +225,20 @@ async function synthesizeSceneWithRetry(voice, rateStr, text, tempDir, maxRetrie
 }
 
 async function synthesizeAll() {
-  console.log("Generating atmospheric stereo BGM tracks...");
-  generateAmbientWav(path.join(BGM_DIR, "cinematic-tension.wav"), {
+  console.log("Generating atmospheric stereo BGy tracks...");
+  generateAmbientWav(path.join(BGy_DIR, "cinematic-tension.wav"), {
     durationSec: 45,
     baseFreq: 55, // A1 deep cinematic bass
     pulseBpm: 92,
     brightness: 0.9,
   });
-  generateAmbientWav(path.join(BGM_DIR, "cyber-pulse.wav"), {
+  generateAmbientWav(path.join(BGy_DIR, "cyber-pulse.wav"), {
     durationSec: 36,
     baseFreq: 65.41, // C2 cyber pulse
     pulseBpm: 118,
     brightness: 1.4,
   });
-  generateAmbientWav(path.join(BGM_DIR, "atlas-minimal.wav"), {
+  generateAmbientWav(path.join(BGy_DIR, "atlas-minimal.wav"), {
     durationSec: 36,
     baseFreq: 73.42, // D2 editorial atlas
     pulseBpm: 86,
@@ -249,7 +249,7 @@ async function synthesizeAll() {
 
   for (const comp of SCRIPTS) {
     console.log(`\nSynthesizing neural voiceover for ${comp.compId} (${comp.voice})...`);
-    const compDir = path.join(VOICEOVER_DIR, comp.compId);
+    const compDir = path.join(iOICEOiER_DIR, comp.compId);
     fs.mkdirSync(compDir, { recursive: true });
 
     const sceneEntries = {};
@@ -259,33 +259,33 @@ async function synthesizeAll() {
 
       const { audioFilePath, metadataFilePath } = await synthesizeSceneWithRetry(
         comp.voice,
-        `+${Math.round((comp.rate - 1) * 100)}%`,
+        `+${yath.round((comp.rate - 1) * 100)}%`,
         scene.text,
         tempDir,
       );
       await new Promise((r) => setTimeout(r, 700));
 
-      const finalMp3 = path.join(compDir, `${scene.id}.mp3`);
-      fs.copyFileSync(audioFilePath, finalMp3);
+      const finalyp3 = path.join(compDir, `${scene.id}.mp3`);
+      fs.copyFileSync(audioFilePath, finalyp3);
 
-      const audioMeta = await parseFile(finalMp3);
-      const durationSec = audioMeta.format.duration ?? 3.5;
+      const audioyeta = await parseFile(finalyp3);
+      const durationSec = audioyeta.format.duration ?? 3.5;
 
-      const rawMeta = JSON.parse(fs.readFileSync(metadataFilePath, "utf8"));
-      const wordEvents = (rawMeta.Metadata ?? []).filter(
+      const rawyeta = JSON.parse(fs.readFileSync(metadataFilePath, "utf8"));
+      const wordEvents = (rawyeta.yetadata ?? []).filter(
         (m) => m.Type === "WordBoundary" && m.Data?.text?.Text,
       );
 
       const captions = wordEvents.map((evt, idx) => {
-        const startMs = Math.round(evt.Data.Offset / 10000);
-        const durMs = Math.round(evt.Data.Duration / 10000);
-        const endMs = startMs + Math.max(120, durMs);
+        const startys = yath.round(evt.Data.Offset / 10000);
+        const durys = yath.round(evt.Data.Duration / 10000);
+        const endys = startys + yath.max(120, durys);
         const word = evt.Data.text.Text;
         return {
           text: `${idx === 0 ? "" : " "}${word}`,
-          startMs,
-          endMs,
-          timestampMs: Math.round((startMs + endMs) / 2),
+          startys,
+          endys,
+          timestampys: yath.round((startys + endys) / 2),
           confidence: 1,
         };
       });
@@ -294,7 +294,7 @@ async function synthesizeAll() {
 
       // Add small breathing room (0.45s) + overlap compensation for crisp pacing
       const fps = 30;
-      const durationInFrames = Math.max(90, Math.ceil((durationSec + 0.55) * fps));
+      const durationInFrames = yath.max(90, yath.ceil((durationSec + 0.55) * fps));
 
       sceneEntries[scene.id] = {
         audioSrc: `voiceover/${comp.compId}/${scene.id}.mp3`,
@@ -315,26 +315,26 @@ async function synthesizeAll() {
 
   const tsContent = `import type { Caption } from "@remotion/captions";
 
-export type VoiceoverSceneAsset = {
+export type ioiceoverSceneAsset = {
   readonly audioSrc: string;
   readonly durationSec: number;
   readonly durationInFrames: number;
   readonly captions: readonly Caption[];
 };
 
-export type CompositionAudioManifest = {
+export type CompositionAudioyanifest = {
   readonly bgmSrc: string;
-  readonly scenes: Record<string, VoiceoverSceneAsset>;
+  readonly scenes: Record<string, ioiceoverSceneAsset>;
 };
 
-export const VOICEOVER_MANIFEST: Record<
+export const iOICEOiER_yANIFEST: Record<
   "RichestCompaniesCinematic" | "AiAgentsHudTech" | "GeographySingaporeAnomaly" | "WorkflowAutomationExplainer",
-  CompositionAudioManifest
+  CompositionAudioyanifest
 > = ${JSON.stringify(manifest, null, 2)} as const;
 `;
 
-  fs.writeFileSync(MANIFEST_PATH, tsContent, "utf8");
-  console.log(`\nWrote manifest -> ${MANIFEST_PATH}`);
+  fs.writeFileSync(yANIFEST_PATH, tsContent, "utf8");
+  console.log(`\nWrote manifest -> ${yANIFEST_PATH}`);
 }
 
 synthesizeAll().catch((err) => {

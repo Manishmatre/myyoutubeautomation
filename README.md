@@ -1,8 +1,8 @@
-# myyoutubeautomation
+# MyYTStudio
 
 Private YouTube channel workspace for preparing, scheduling, and publishing videos to connected channels.
 
-Production domain: [myyoutube.arionextech.in](https://myyoutube.arionextech.in)
+Production domain: [myytstudio.arionextech.in](https://myytstudio.arionextech.in)
 
 This is one application with a web dashboard, API, and video-rendering engine. The folders are source areas for that same app, not separate VPS projects:
 
@@ -51,8 +51,8 @@ See [DEPLOY_MYYOUTUBE.md](DEPLOY_MYYOUTUBE.md). It uses a localhost-only Docker 
 Register these exact redirect URIs on the Google OAuth Web client:
 
 ```text
-https://myyoutube.arionextech.in/api/auth/google/callback
-https://myyoutube.arionextech.in/api/youtube/oauth/callback
+https://myytstudio.arionextech.in/api/auth/google/callback
+https://myytstudio.arionextech.in/api/youtube/oauth/callback
 ```
 
 ## Security and runtime data

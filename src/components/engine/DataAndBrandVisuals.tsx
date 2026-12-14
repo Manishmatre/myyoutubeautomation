@@ -414,7 +414,7 @@ export const CompanyLogoReveal: React.FC<CompanyLogoRevealProps> = ({
     alphabet: { title: "GOOGL", color: "#F59E0B" },
     amazon: { title: "AMZN", color: "#FB923C" },
     aramco: { title: "2222.SR", color: "#A78BFA" },
-    viralmotion: { title: "VIRALMOTION", color: "#22D3EE" },
+    viralmotion: { title: "MY YT STUDIO", color: "#22D3EE" },
   };
   const info = brandMeta[brand];
   const color = accentColor || info.color;

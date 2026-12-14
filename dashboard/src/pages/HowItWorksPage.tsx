@@ -32,7 +32,7 @@ const STEP_DETAILS = [
     icon: Sparkles,
     accent: "#8247FF",
     headline: "Curate a high-CTR topic in high-retention niches",
-    body: "Enter a custom 1-sentence prompt or pick from curated niches including Business stories, Tech monopolies, Global financial geography, or Wealth compounding. ViralMotionStudio identifies curiosity gaps that keep viewers watching beyond the first swipe.",
+    body: "Enter a custom 1-sentence prompt or pick from curated niches including Business stories, Tech monopolies, Global financial geography, or Wealth compounding. MyYTStudio identifies curiosity gaps that keep viewers watching beyond the first swipe.",
     inputLabel: "USER PROMPT INPUT",
     sampleInput: "How 5 tech corporations command more valuation than entire continents combined ($15.2T)",
     outputLabel: "VALIDATED TOPIC THESIS",
@@ -83,7 +83,7 @@ const STEP_DETAILS = [
     icon: Image,
     accent: "#22D3EE",
     headline: "Photorealistic plates, clean silicon macros & vector maps",
-    body: "Rather than cartoonish floating stickers, ViralMotionStudio pairs real 35mm photographic backdrops (blue-hour dusk skylines, cleanroom silicon wafer macros, offshore deep-sea platforms, institutional trading atriums) with 2.5D optical parallax depth.",
+    body: "Rather than cartoonish floating stickers, MyYTStudio pairs real 35mm photographic backdrops (blue-hour dusk skylines, cleanroom silicon wafer macros, offshore deep-sea platforms, institutional trading atriums) with 2.5D optical parallax depth.",
     inputLabel: "ASSET SELECTION",
     sampleInput: "Match scene concepts with high-resolution photographic and architectural vector elements.",
     outputLabel: "RESOLVED SCENE PLATES",
@@ -227,7 +227,7 @@ export const HowItWorksPage: React.FC<HowItWorksProps> = ({
                 From A Raw Idea To A Published YouTube Video in 10 Steps
               </h1>
               <p className="vms-sub" style={{ margin: "0 auto 32px" }}>
-                Explore the complete production journey. Every single step runs inside ViralMotionStudio
+                Explore the complete production journey. Every single step runs inside MyYTStudio
                 without manual third-party tools, timeline exports, or opening YouTube Studio.
               </p>
             </div>

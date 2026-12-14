@@ -34,12 +34,12 @@ export const VIRAL_TEMPLATES: readonly ViralTemplate[] = [
     creditCost: 3,
     durationLabel: "33s · 30 FPS",
     prompt: "Autonomous AI production pipeline from raw idea to scheduled YouTube release",
-    hook: "From a single prompt, ViralMotionStudio generates scripts, voiceovers, and auto-publishes to YouTube.",
+    hook: "From a single prompt, MyYTStudio generates scripts, voiceovers, and auto-publishes to YouTube.",
     scenes: [
       { id: "idea", label: "01 Prompt & Script", visualDirection: "Idea node sweep -> AI script generation -> 4-beat storyboard", durationSec: 9 },
       { id: "render", label: "02 Multi-Format Render", visualDirection: "Visual assets + voiceover waveform -> 9:16 Shorts & 16:9 Long-form", durationSec: 9 },
       { id: "publish", label: "03 YouTube Auto-Publish", visualDirection: "OAuth 2.0 API conduits -> Multi-channel scheduled release", durationSec: 8 },
-      { id: "brand", label: "04 Studio Reveal", visualDirection: "ViralMotionStudio brand reveal & autonomous channel dispatch", durationSec: 7 },
+      { id: "brand", label: "04 Studio Reveal", visualDirection: "MyYTStudio brand reveal & autonomous channel dispatch", durationSec: 7 },
     ],
   },
   {

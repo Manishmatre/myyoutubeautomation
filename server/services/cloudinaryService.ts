@@ -37,7 +37,7 @@ export async function uploadMediaToCloudinary(
 
   try {
     const res: UploadApiResponse = await cloudinary.uploader.upload(localFilePath, {
-      folder: options.folder || "viralmotionstudio",
+      folder: options.folder || "myytstudio",
       resource_type: options.resourceType || "auto",
       public_id: options.publicId,
       overwrite: true,
@@ -55,6 +55,27 @@ export async function uploadMediaToCloudinary(
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[Cloudinary Upload Error]:", msg);
     return { success: false, error: msg };
+  }
+}
+
+/** Upload a media file to Cloudinary using a stream so large videos do not have to be buffered in RAM. */
+export async function uploadLargeMediaToCloudinary(
+  localFilePath: string,
+  options: { folder?: string; resourceType?: "image" | "video" | "auto" | "raw"; publicId?: string } = {},
+): Promise<{ success: boolean; secureUrl?: string; publicId?: string; bytes?: number; error?: string }> {
+  if (!fs.existsSync(localFilePath)) return { success: false, error: "Media file not found." };
+  if (!cloudName || !apiKey || !apiSecret) return { success: false, error: "Cloudinary credentials are not configured." };
+  try {
+    const result = await cloudinary.uploader.upload_large(localFilePath, {
+        folder: options.folder || "myytstudio",
+        resource_type: options.resourceType || "video",
+        public_id: options.publicId,
+        overwrite: true,
+        chunk_size: 20_000_000,
+      }) as UploadApiResponse;
+    return { success: true, secureUrl: result.secure_url, publicId: result.public_id, bytes: result.bytes };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

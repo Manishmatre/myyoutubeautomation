@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Cloud,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "../components/layout/Navbar";
 import { Footer } from "../components/layout/Footer";
+import { notifyToast } from "../components/ToastViewport";
 
 type PortalOverviewData = {
   ok: boolean;
@@ -131,20 +132,28 @@ type PortalPageProps = {
   appDomain: string;
   systemHealthy: boolean;
   onNavigate: (path: string) => void;
+  adminMode?: boolean;
+  refreshKey?: number;
 };
+
+const PORTAL_TAB_IDS = ["overview", "database", "infrastructure", "media", "channels", "billing"] as const;
 
 export const PortalPage: React.FC<PortalPageProps> = ({
   authenticated,
   appDomain,
   systemHealthy,
   onNavigate,
+  adminMode = false,
+  refreshKey = 0,
 }) => {
   const [data, setData] = useState<PortalOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"overview" | "database" | "media" | "channels" | "billing">("overview");
+  const tabFromHash = useCallback((): typeof PORTAL_TAB_IDS[number] => PORTAL_TAB_IDS.includes(window.location.hash.slice(1) as typeof PORTAL_TAB_IDS[number]) ? window.location.hash.slice(1) as typeof PORTAL_TAB_IDS[number] : "overview", []);
+  const [activeTab, setActiveTab] = useState<typeof PORTAL_TAB_IDS[number]>(tabFromHash);
   const [syncingMongo, setSyncingMongo] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [testEmailRecipient, setTestEmailRecipient] = useState("");
+  useEffect(() => { if (adminMode && actionFeedback) notifyToast(actionFeedback, /failed|error|offline/i.test(actionFeedback) ? "error" : "success"); }, [adminMode, actionFeedback]);
 
   async function fetchOverview() {
     try {
@@ -163,7 +172,13 @@ export const PortalPage: React.FC<PortalPageProps> = ({
 
   useEffect(() => {
     fetchOverview();
-  }, []);
+  }, [tabFromHash, refreshKey]);
+
+  useEffect(() => {
+    const syncTab = () => setActiveTab(tabFromHash());
+    window.addEventListener("hashchange", syncTab);
+    return () => window.removeEventListener("hashchange", syncTab);
+  }, [tabFromHash]);
 
   async function handleSyncMongo() {
     setSyncingMongo(true);
@@ -220,13 +235,13 @@ export const PortalPage: React.FC<PortalPageProps> = ({
 
   return (
     <div className="vms-landing-root">
-      <Navbar
+      {!adminMode ? <Navbar
         currentPath="/portal"
         authenticated={authenticated}
         appDomain={appDomain}
         systemHealthy={systemHealthy}
         onNavigate={onNavigate}
-      />
+      /> : null}
 
       <main style={{ minHeight: "85vh", padding: "100px 0 60px" }}>
         <div className="vms-container">
@@ -280,10 +295,10 @@ export const PortalPage: React.FC<PortalPageProps> = ({
           {/* Top 6 KPI Health Cards */}
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
               gap: 16,
-              marginBottom: 32,
+              marginBottom: 24,
+              display: activeTab === "infrastructure" ? "grid" : "none",
             }}
           >
             {/* MongoDB Atlas Card */}
@@ -298,7 +313,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({
                 </span>
               </div>
               <p className="vms-muted-sm" style={{ marginBottom: 12 }}>
-                Database: <strong>{data?.system.mongo.database || "arioFinance"}</strong>
+                Database: <strong>{data?.system.mongo.database || "MyytStudio"}</strong>
                 {data?.system.mongo.pingMs ? ` (${data.system.mongo.pingMs}ms latency)` : ""}
               </p>
               <div style={{ display: "flex", gap: 8, marginTop: "auto" }}>
@@ -446,6 +461,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({
             {[
               { id: "overview", label: "Studio Overview", icon: Activity },
               { id: "database", label: `Workspaces & Users (${data?.counts.users ?? 0})`, icon: Users },
+              { id: "infrastructure", label: "Infrastructure", icon: Cloud },
               { id: "media", label: `Rendered Media (${data?.counts.renderedVideos ?? 0})`, icon: Film },
               { id: "channels", label: `YouTube Channels (${data?.counts.totalChannels ?? 0})`, icon: Tv },
               { id: "billing", label: "Credit Transactions", icon: CreditCard },
@@ -456,7 +472,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                  onClick={() => { setActiveTab(tab.id as typeof activeTab); if (adminMode) window.history.replaceState(null, "", `#${tab.id}`); }}
                   className={`vms-btn ${isActive ? "vms-btn-primary" : "vms-btn-ghost"}`}
                   style={{ padding: "8px 16px", fontSize: 13, gap: 6 }}
                 >
@@ -486,6 +502,15 @@ export const PortalPage: React.FC<PortalPageProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {activeTab === "infrastructure" && (
+            <div className="vms-price-card" style={{ padding: 18, marginTop: 16 }}>
+              <h3>Service diagnostics</h3>
+              <p className="vms-muted-sm">MongoDB: {data?.system.mongo.connected ? "Connected" : "Disconnected"} · Cloudinary: {data?.system.cloudinary.connected ? "Connected" : "Not configured"} · SMTP: {data?.system.smtp.configured ? "Configured" : "Not configured"} · YouTube OAuth: {data?.system.youtubeOAuth.configured ? "Configured" : "Not configured"}</p>
+              {data?.system.mongo.error ? <p className="vms-pack-bonus">MongoDB: {data.system.mongo.error}</p> : null}
+              {data?.system.cloudinary.error ? <p className="vms-pack-bonus">Cloudinary: {data.system.cloudinary.error}</p> : null}
             </div>
           )}
 
@@ -651,7 +676,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({
         </div>
       </main>
 
-      <Footer appDomain={appDomain} onNavigate={onNavigate} />
+      {!adminMode ? <Footer appDomain={appDomain} onNavigate={onNavigate} /> : null}
     </div>
   );
 };

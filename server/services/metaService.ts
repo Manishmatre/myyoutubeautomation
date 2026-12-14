@@ -76,7 +76,7 @@ export async function publishMetaJob(job: SocialPublishingJobDoc): Promise<{ pos
   const account = db.social_accounts?.find((item) => item.workspaceId === job.workspaceId && item._id === job.accountId);
   const video = db.rendered_videos.find((item) => item.workspaceId === job.workspaceId && item._id === job.videoId);
   if (!account || !video) throw new Error("Connected Meta account or source video was not found in this workspace.");
-  const hosted = await uploadMediaToCloudinary(video.mp4Path, { folder: `viralmotionstudio/${job.workspaceId}/social`, resourceType: "video", publicId: `post-${job._id}` });
+  const hosted = await uploadMediaToCloudinary(video.mp4Path, { folder: `myytstudio/${job.workspaceId}/social`, resourceType: "video", publicId: `post-${job._id}` });
   if (!hosted.success || !hosted.secureUrl) throw new Error(hosted.error || "Could not create the public video URL required by Meta. Configure Cloudinary in the server environment.");
   const token = decryptSecret(account.encryptedAccessToken);
   if (job.platform === "facebook") {

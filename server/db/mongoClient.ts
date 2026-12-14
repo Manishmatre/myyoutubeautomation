@@ -10,6 +10,16 @@ const MONGODB_URI =
   process.env.MONGO_URI ||
   process.env.MONGODB_URI ||
   "";
+const DATABASE_NAME = process.env.MONGODB_DATABASE?.trim() || (() => {
+  // Prefer an explicit database; otherwise use the database path in the URI.
+  try {
+    const uri = new URL(MONGODB_URI);
+    const database = decodeURIComponent(uri.pathname.replace(/^\//, "").split("/")[0] || "");
+    return database || "MyytStudio";
+  } catch {
+    return "MyytStudio";
+  }
+})();
 
 export async function initMongo(): Promise<Db | null> {
   if (!MONGODB_URI) {
@@ -28,11 +38,11 @@ export async function initMongo(): Promise<Db | null> {
     });
 
     await client.connect();
-    dbInstance = client.db("arioFinance");
+    dbInstance = client.db(DATABASE_NAME);
     isConnected = true;
     lastPingMs = Date.now() - start;
     lastError = null;
-    console.log(`[MongoDB Atlas] Connected to 'arioFinance' in ${lastPingMs}ms`);
+    console.log(`[MongoDB Atlas] Connected to '${DATABASE_NAME}' in ${lastPingMs}ms`);
     return dbInstance;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -68,10 +78,10 @@ export async function getMongoStatus(): Promise<{
       const start = Date.now();
       const collections = await dbInstance.listCollections().toArray();
       const ping = Date.now() - start;
-      return {
+    return {
         connected: true,
         pingMs: ping,
-        database: "arioFinance",
+        database: dbInstance.databaseName,
         collectionsCount: collections.length,
         error: null,
       };
@@ -79,7 +89,7 @@ export async function getMongoStatus(): Promise<{
       return {
         connected: false,
         pingMs: 0,
-        database: "arioFinance",
+        database: dbInstance.databaseName,
         error: err instanceof Error ? err.message : String(err),
       };
     }
@@ -88,7 +98,7 @@ export async function getMongoStatus(): Promise<{
   return {
     connected: false,
     pingMs: lastPingMs,
-    database: "arioFinance",
+    database: DATABASE_NAME,
     error: lastError,
   };
 }

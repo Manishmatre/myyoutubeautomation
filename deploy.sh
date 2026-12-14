@@ -2,9 +2,9 @@
 set -e
 
 # ========================================================
-# ViralMotionStudio Deployment Script for myyoutube.arionextech.in
+# MyYTStudio Deployment Script for myytstudio.arionextech.in
 # Target Port: 5100
-# Target Domain: myyoutube.arionextech.in
+# Target Domain: myytstudio.arionextech.in
 # ========================================================
 
 echo "=== [1/5] Checking Environment & Pre-requisites ==="
@@ -24,38 +24,38 @@ if [ ! -f .env ]; then
   fi
 fi
 
-# Ensure domain and port configurations are set
-export APP_HOST_PORT=5100
-export APP_DOMAIN="myyoutube.arionextech.in"
-export PUBLIC_APP_URL="https://myyoutube.arionextech.in"
+# Preserve the port already assigned to this app in its private .env.
+APP_HOST_PORT="${APP_HOST_PORT:-$(sed -n 's/^APP_HOST_PORT=//p' .env | head -n 1)}"
+APP_HOST_PORT="${APP_HOST_PORT:-5100}"
+export APP_HOST_PORT
+export APP_DOMAIN="myytstudio.arionextech.in"
+export PUBLIC_APP_URL="https://myytstudio.arionextech.in"
 
-# Update .env if values are missing or default
-if grep -q "APP_HOST_PORT=" .env; then
-  sed -i 's/^APP_HOST_PORT=.*/APP_HOST_PORT=5100/' .env
+if grep -q "^APP_HOST_PORT=" .env; then
+  sed -i "s/^APP_HOST_PORT=.*/APP_HOST_PORT=${APP_HOST_PORT}/" .env
 else
-  echo "APP_HOST_PORT=5100" >> .env
+  echo "APP_HOST_PORT=${APP_HOST_PORT}" >> .env
 fi
 
-if grep -q "APP_DOMAIN=" .env; then
-  sed -i 's/^APP_DOMAIN=.*/APP_DOMAIN=myyoutube.arionextech.in/' .env
-else
-  echo "APP_DOMAIN=myyoutube.arionextech.in" >> .env
-fi
-
-if grep -q "PUBLIC_APP_URL=" .env; then
-  sed -i 's|^PUBLIC_APP_URL=.*|PUBLIC_APP_URL=https://myyoutube.arionextech.in|' .env
-else
-  echo "PUBLIC_APP_URL=https://myyoutube.arionextech.in" >> .env
-fi
-
-echo "Configuration:"
-echo "  - Subdomain: $APP_DOMAIN"
-echo "  - Local Port: $APP_HOST_PORT"
-echo "  - Container Port: 5000"
+for setting in \
+  "APP_DOMAIN=myytstudio.arionextech.in" \
+  "PUBLIC_APP_URL=https://myytstudio.arionextech.in" \
+  "ADMIN_DOMAIN=admin.myytstudio.arionextech.in" \
+  "COOKIE_DOMAIN=.arionextech.in" \
+  "CORS_ORIGINS=https://myytstudio.arionextech.in,https://admin.myytstudio.arionextech.in" \
+  "GOOGLE_REDIRECT_URI=https://myytstudio.arionextech.in/api/youtube/oauth/callback" \
+  "GOOGLE_AUTH_REDIRECT_URI=https://myytstudio.arionextech.in/api/auth/google/callback" \
+  "META_REDIRECT_URI=https://myytstudio.arionextech.in/api/meta/oauth/callback"; do
+  key="${setting%%=*}"
+  if grep -q "^${key}=" .env; then
+    sed -i "s|^${key}=.*|${setting}|" .env
+  else
+    echo "$setting" >> .env
+  fi
+done
 
 echo ""
 echo "=== [2/5] Building & Launching Docker Container ==="
-docker compose down 2>/dev/null || true
 docker compose up -d --build
 
 echo ""
@@ -66,8 +66,8 @@ docker compose ps
 echo ""
 echo "=== [4/5] Testing Local Health Endpoint ==="
 for i in {1..12}; do
-  if curl -fsS "http://127.0.0.1:5100/api/health" &> /dev/null; then
-    echo "Success: Container is healthy and responding on http://127.0.0.1:5100/api/health"
+  if curl -fsS "http://127.0.0.1:${APP_HOST_PORT}/api/health" &> /dev/null; then
+    echo "Success: Container is healthy and responding on http://127.0.0.1:${APP_HOST_PORT}/api/health"
     break
   fi
   echo "Waiting for service to become responsive (attempt $i/12)..."
@@ -81,22 +81,22 @@ if command -v caddy &> /dev/null || systemctl is-active --quiet caddy 2>/dev/nul
   echo "Add the following snippet to your /etc/caddy/Caddyfile:"
   echo ""
   echo "----------------------------------------"
-  echo "myyoutube.arionextech.in {"
-  echo "    reverse_proxy 127.0.0.1:5100"
+  echo "myytstudio.arionextech.in, admin.myytstudio.arionextech.in {"
+  echo "    reverse_proxy 127.0.0.1:${APP_HOST_PORT}"
   echo "}"
   echo "----------------------------------------"
   echo ""
   echo "Then run: sudo caddy validate && sudo systemctl reload caddy"
 elif command -v nginx &> /dev/null || systemctl is-active --quiet nginx 2>/dev/null; then
   echo "Nginx detected on this VPS!"
-  echo "Add the following server block to /etc/nginx/sites-available/myyoutube.arionextech.in:"
+  echo "Add the following server block to /etc/nginx/sites-available/myytstudio.arionextech.in:"
   echo ""
   echo "----------------------------------------"
   echo "server {"
-  echo "    server_name myyoutube.arionextech.in;"
+  echo "    server_name myytstudio.arionextech.in admin.myytstudio.arionextech.in;"
   echo "    client_max_body_size 500M;"
   echo "    location / {"
-  echo "        proxy_pass http://127.0.0.1:5100;"
+  echo "        proxy_pass http://127.0.0.1:${APP_HOST_PORT};"
   echo "        proxy_http_version 1.1;"
   echo "        proxy_set_header Upgrade \$http_upgrade;"
   echo "        proxy_set_header Connection 'upgrade';"
@@ -113,10 +113,11 @@ elif command -v nginx &> /dev/null || systemctl is-active --quiet nginx 2>/dev/n
   echo "}"
   echo "----------------------------------------"
   echo ""
-  echo "Then run: sudo ln -sf /etc/nginx/sites-available/myyoutube.arionextech.in /etc/nginx/sites-enabled/"
+  echo "Then run: sudo ln -sf /etc/nginx/sites-available/myytstudio.arionextech.in /etc/nginx/sites-enabled/"
   echo "And reload: sudo nginx -t && sudo systemctl reload nginx"
-  echo "Obtain SSL certificate: sudo certbot --nginx -d myyoutube.arionextech.in"
+  echo "Obtain SSL certificate: sudo certbot --nginx -d myytstudio.arionextech.in -d admin.myytstudio.arionextech.in"
 fi
 
 echo ""
-echo "Deployment complete! Visit: https://myyoutube.arionextech.in"
+echo "Studio: https://myytstudio.arionextech.in"
+echo "Admin:  https://admin.myytstudio.arionextech.in"

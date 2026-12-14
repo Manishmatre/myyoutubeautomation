@@ -283,6 +283,8 @@ export type RenderedVideoDoc = {
   readonly format: VideoFormat;
   readonly mp4Path: string;
   readonly mp4Url: string;
+  readonly cloudinaryUrl?: string | null;
+  readonly cloudinaryPublicId?: string | null;
   readonly thumbnailPath: string | null;
   readonly thumbnailUrl: string | null;
   readonly fileSizeMb: number;

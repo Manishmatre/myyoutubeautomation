@@ -36,7 +36,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 Why Programmatic Motion Design Beats Static Slideshows
               </h1>
               <p className="vms-sub" style={{ margin: "0 auto 32px" }}>
-                ViralMotionStudio was born from a simple realization: the internet does not need more
+                MyYTStudio was born from a simple realization: the internet does not need more
                 generic text-on-black slides. Viewers demand cinematic visual storytelling, real depth,
                 and animated infographics that command attention.
               </p>
@@ -69,7 +69,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 </span>
                 <h3>Deterministic Remotion Compositing</h3>
                 <p>
-                  We treat video production as software engineering. Every frame in ViralMotionStudio is
+                  We treat video production as software engineering. Every frame in MyYTStudio is
                   compiled deterministically using React and Remotion. Charts grow via spring equations,
                   camera moves use smooth Bezier interpolation, and subtitles lock to exact audio transients
                   at 30 FPS without dropped frames.
