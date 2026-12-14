@@ -17,7 +17,7 @@ The extension connects to `https://myytstudio.arionextech.in` automatically. The
 From the repository root in PowerShell:
 
 ```powershell
-$releaseZip = Join-Path $PWD "myytstudio-extension-1.4.1.zip"
+$releaseZip = Join-Path $PWD "myytstudio-extension-1.4.2.zip"
 Compress-Archive -Path ".\extension\*" -DestinationPath $releaseZip -Force
 ```
 

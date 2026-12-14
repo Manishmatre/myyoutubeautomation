@@ -100,7 +100,7 @@ export function isValidMp4File(filePath: string): boolean {
   }
 }
 
-function downloadFileToDisk(url: string, destination: string, redirectCount = 0): Promise<number> {
+function downloadFileToDisk(url: string, destination: string, redirectCount = 0, signal?: AbortSignal): Promise<number> {
   if (redirectCount > 5) {
     return Promise.reject(new Error("Too many redirects while downloading video."));
   }
@@ -129,7 +129,7 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           const redirectUrl = new URL(res.headers.location, url).toString();
-          downloadFileToDisk(redirectUrl, destination, redirectCount + 1).then(resolve).catch(reject);
+          downloadFileToDisk(redirectUrl, destination, redirectCount + 1, signal).then(resolve).catch(reject);
           return;
         }
         if (res.statusCode !== 200) {
@@ -185,10 +185,17 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
       },
     );
 
+    const abortRequest = () => request.destroy(new Error("Video download cancelled."));
     request.on("error", (err) => {
+      signal?.removeEventListener("abort", abortRequest);
       try { fs.unlinkSync(destination); } catch { /* Ignore unlink */ }
       reject(err);
     });
+    if (signal?.aborted) {
+      abortRequest();
+      return;
+    }
+    signal?.addEventListener("abort", abortRequest, { once: true });
 
     request.setTimeout(35_000, () => {
       request.destroy();
@@ -198,13 +205,14 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0)
   });
 }
 
-async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 2): Promise<number> {
+async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 2, signal?: AbortSignal): Promise<number> {
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await downloadFileToDisk(url, destination);
+      return await downloadFileToDisk(url, destination, 0, signal);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
+      if (signal?.aborted) throw lastError;
       console.warn(`[Download] Attempt ${attempt}/${maxAttempts} failed for ${url.slice(0, 80)}: ${lastError.message}`);
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 600 * attempt));
@@ -217,7 +225,7 @@ async function downloadFileWithRetry(url: string, destination: string, maxAttemp
 /**
  * Downloads a video using standalone yt-dlp binary if available.
  */
-export async function downloadWithYtDlp(url: string, destination: string, cookie?: string): Promise<boolean> {
+export async function downloadWithYtDlp(url: string, destination: string, cookie?: string, signal?: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
     const args = [
       "--no-warnings",
@@ -232,6 +240,16 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
 
     try {
       const proc = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "ignore"] });
+      const abortProcess = () => {
+        try { proc.kill("SIGKILL"); } catch { /* ignore kill error */ }
+        try { fs.unlinkSync(destination); } catch { /* ignore */ }
+        resolve(false);
+      };
+      if (signal?.aborted) {
+        abortProcess();
+        return;
+      }
+      signal?.addEventListener("abort", abortProcess, { once: true });
       const timer = setTimeout(() => {
         try { proc.kill("SIGKILL"); } catch { /* ignore kill error */ }
         resolve(false);
@@ -239,6 +257,7 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
 
       proc.on("close", (code) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abortProcess);
         if (code === 0 && isValidMp4File(destination)) {
           resolve(true);
         } else {
@@ -247,6 +266,7 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
       });
       proc.on("error", () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abortProcess);
         resolve(false);
       });
     } catch {
@@ -259,19 +279,20 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
  * Universal video resolver & downloader:
  * Tries direct download, embed shortcode resolution, yt-dlp, and normalization.
  */
-export async function downloadAnyVideoStream(url: string, destination: string, cookie?: string): Promise<boolean> {
+export async function downloadAnyVideoStream(url: string, destination: string, cookie?: string, signal?: AbortSignal): Promise<boolean> {
   try {
     const effectiveShortcode = extractShortcode(url);
 
     // 1. If direct MP4 or CDN URL, try direct download
     if (url.includes(".mp4") || url.includes("scontent") || url.includes("fbcdn")) {
       try {
-        await downloadFileWithRetry(url, destination);
+        await downloadFileWithRetry(url, destination, 2, signal);
         if (isValidMp4File(destination)) {
           await normalizeVideoFile(destination);
           return true;
         }
       } catch {
+        if (signal?.aborted) return false;
         // Fall through
       }
     }
@@ -281,19 +302,21 @@ export async function downloadAnyVideoStream(url: string, destination: string, c
       const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
       if (resolved?.url) {
         try {
-          await downloadFileWithRetry(resolved.url, destination);
+        await downloadFileWithRetry(resolved.url, destination, 2, signal);
           if (isValidMp4File(destination)) {
             await normalizeVideoFile(destination);
             return true;
           }
         } catch {
+          if (signal?.aborted) return false;
           // Fall through
         }
       }
     }
 
     // 3. Fallback: yt-dlp download
-    const ytSuccess = await downloadWithYtDlp(url, destination, cookie);
+    if (signal?.aborted) return false;
+    const ytSuccess = await downloadWithYtDlp(url, destination, cookie, signal);
     if (ytSuccess && isValidMp4File(destination)) {
       await normalizeVideoFile(destination);
       return true;
@@ -302,7 +325,7 @@ export async function downloadAnyVideoStream(url: string, destination: string, c
     // 4. Final attempt: direct fetch on original url if not tried yet
     if (!url.includes(".mp4")) {
       try {
-        await downloadFileWithRetry(url, destination);
+        await downloadFileWithRetry(url, destination, 2, signal);
         if (isValidMp4File(destination)) {
           await normalizeVideoFile(destination);
           return true;
@@ -751,6 +774,7 @@ export function getImportedUrlsSet(workspaceId: string, channelKey?: string): Se
 }
 
 const asyncImportJobs = new Map<string, AsyncImportJobState>();
+const asyncImportAbortControllers = new Map<string, AbortController>();
 
 function pruneOldImportJobs(): void {
   const cutoff = Date.now() - 6 * 60 * 60_000;
@@ -774,8 +798,9 @@ export function requestInstagramImportCancellation(importJobId: string, workspac
   if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") return job;
   job.cancelRequested = true;
   job.status = "cancelling";
-  job.currentMessage = "Stop requested. Finishing in-progress downloads before stopping...";
+  job.currentMessage = "Stop requested. Cancelling active downloads and stopping the remaining queue...";
   job.updatedAt = new Date().toISOString();
+  asyncImportAbortControllers.get(importJobId)?.abort(new Error("Import cancelled by user."));
   return job;
 }
 
@@ -840,6 +865,7 @@ async function runImportWorker(
   initialUnimported: InstagramImportItem[] | null,
   initialSkippedCount: number,
   jobState?: AsyncImportJobState,
+  abortSignal?: AbortSignal,
 ): Promise<InstagramImportResult> {
   const {
     workspaceId,
@@ -853,7 +879,7 @@ async function runImportWorker(
     allowDuplicates = false,
     generateThumbnail = false,
   } = input;
-  const cancellationRequested = () => Boolean(jobState?.cancelRequested);
+  const cancellationRequested = () => Boolean(jobState?.cancelRequested || abortSignal?.aborted);
   const markCancelled = () => {
     if (!jobState) return;
     jobState.status = "cancelled";
@@ -995,7 +1021,7 @@ async function runImportWorker(
 
         let downloaded = false;
         try {
-          await downloadFileWithRetry(downloadUrl, storedPath);
+          await downloadFileWithRetry(downloadUrl, storedPath, 2, abortSignal);
           if (isValidMp4File(storedPath)) downloaded = true;
         } catch {
           // Fall back to universal downloader
@@ -1003,7 +1029,12 @@ async function runImportWorker(
 
         if (!downloaded) {
           const cookie = getInstagramCookie(workspaceId);
-          downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie);
+          downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie, abortSignal);
+        }
+
+        if (cancellationRequested()) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          return;
         }
 
         if (!downloaded || !isValidMp4File(storedPath)) {
@@ -1196,6 +1227,10 @@ async function runImportWorker(
           jobState.updatedAt = new Date().toISOString();
         }
       } catch (downloadErr) {
+        if (cancellationRequested()) {
+          try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          return;
+        }
         console.warn(`[Instagram] Failed to import ${item.url}:`, downloadErr instanceof Error ? downloadErr.message : downloadErr);
         if (fs.existsSync(storedPath)) {
           try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
@@ -1298,14 +1333,18 @@ export async function startAsyncInstagramImport(input: InstagramImportInput): Pr
   };
 
   asyncImportJobs.set(importJobId, jobState);
+  const abortController = new AbortController();
+  asyncImportAbortControllers.set(importJobId, abortController);
 
-  void runImportWorker(input, unimported, skippedCount, jobState).catch((err) => {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    jobState.status = "failed";
-    jobState.error = errMsg;
-    jobState.currentMessage = errMsg;
-    jobState.updatedAt = new Date().toISOString();
-  });
+  void runImportWorker(input, unimported, skippedCount, jobState, abortController.signal)
+    .catch((err) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      jobState.status = "failed";
+      jobState.error = errMsg;
+      jobState.currentMessage = errMsg;
+      jobState.updatedAt = new Date().toISOString();
+    })
+    .finally(() => asyncImportAbortControllers.delete(importJobId));
 
   return jobState;
 }

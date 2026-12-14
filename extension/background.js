@@ -4,13 +4,19 @@ const DEFAULT_SERVER_URL = "https://myytstudio.arionextech.in";
 const cancelRequestedTaskIds = new Set();
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log("[MyYTStudio] Extension v1.4.1 installed.");
+  console.log("[MyYTStudio] Extension v1.4.2 installed.");
+  void recoverBackgroundImportTask();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void recoverBackgroundImportTask();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === KEEPALIVE_ALARM) {
-    // Keeps service worker active while an import/download task is running
-    void chrome.storage.local.get("activeBackgroundTask");
+    // MV3 workers can be suspended between awaits. Reconcile import progress from the
+    // server independently so the popup never remains stuck on a stale local counter.
+    void reconcileBackgroundImportTask();
   }
 });
 
@@ -54,6 +60,57 @@ async function cancelServerImportJob(importJobId, serverUrl = DEFAULT_SERVER_URL
   return data;
 }
 
+async function reconcileBackgroundImportTask() {
+  const { activeBackgroundTask: task } = await chrome.storage.local.get("activeBackgroundTask");
+  if (!task || task.type !== "import" || !task.importJobId) return;
+
+  const serverUrl = task.serverUrl || DEFAULT_SERVER_URL;
+  const headers = await getStudioHeaders(serverUrl);
+  try {
+    if (task.cancelRequested) {
+      await cancelServerImportJob(task.importJobId, serverUrl);
+    }
+    const response = await fetch(`${serverUrl}/api/instagram/import-status/${encodeURIComponent(task.importJobId)}`, {
+      headers,
+      credentials: "include",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 404) {
+      await updateBackgroundTask({
+        status: "failed",
+        error: "The server no longer has this import job (it may have restarted). Check the scheduled videos in Studio before starting again.",
+        message: "Import tracking stopped because the server job is unavailable. Check Studio to avoid scheduling duplicates.",
+      });
+      return;
+    }
+    if (!response.ok) return;
+    const job = await response.json();
+    const terminal = ["cancelled", "completed", "failed"].includes(job.status);
+    const patch = {
+      total: job.totalRequested,
+      processed: job.processedCount,
+      imported: job.importedCount,
+      skipped: job.skippedCount,
+      failed: job.failedCount,
+      status: terminal ? job.status : task.cancelRequested ? "cancelling" : "polling",
+      message: job.currentMessage || task.message,
+      ...(job.error ? { error: job.error } : {}),
+    };
+    await updateBackgroundTask(patch);
+    if (terminal) await chrome.alarms.clear(KEEPALIVE_ALARM);
+  } catch (error) {
+    console.warn("[MyYTStudio] Could not reconcile import progress:", error);
+  }
+}
+
+async function recoverBackgroundImportTask() {
+  const { activeBackgroundTask: task } = await chrome.storage.local.get("activeBackgroundTask");
+  if (!task || task.type !== "import" || !task.importJobId) return;
+  if (["completed", "failed", "cancelled"].includes(task.status)) return;
+  await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+  await reconcileBackgroundImportTask();
+}
+
 async function requestBackgroundImportCancellation() {
   const { activeBackgroundTask } = await chrome.storage.local.get("activeBackgroundTask");
   const activeStatuses = new Set(["harvesting", "resolving", "uploading", "polling", "cancelling"]);
@@ -66,18 +123,18 @@ async function requestBackgroundImportCancellation() {
     cancelRequested: true,
     status: "cancelling",
     message: activeBackgroundTask.importJobId
-      ? "Stop requested. Finishing in-progress downloads and stopping the remaining queue..."
+      ? "Stop requested. Cancelling active downloads and stopping the remaining queue..."
       : "Stop requested. The extension will not send this batch to Studio.",
   });
 
   if (activeBackgroundTask.importJobId) {
-    try {
-      await cancelServerImportJob(activeBackgroundTask.importJobId, activeBackgroundTask.serverUrl || DEFAULT_SERVER_URL);
-    } catch (error) {
+    // Acknowledge the button click immediately; retry the API call on keepalive alarms
+    // if the request is interrupted by popup closure or a transient network failure.
+    void cancelServerImportJob(activeBackgroundTask.importJobId, activeBackgroundTask.serverUrl || DEFAULT_SERVER_URL).catch(async (error) => {
       await updateBackgroundTask({
         message: `Stop requested; waiting for the server response. ${error instanceof Error ? error.message : ""}`.trim(),
       });
-    }
+    });
   }
   return { success: true };
 }
@@ -268,7 +325,7 @@ async function runBackgroundImportTask(req) {
   } = req;
   const serverUrl = DEFAULT_SERVER_URL;
 
-  await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
+  await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
   const importedSet = new Set(importedUrls.map((u) => String(u).toLowerCase().trim()));
 
   try {

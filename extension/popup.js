@@ -212,7 +212,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const { activeBackgroundTask } = await chrome.storage.local.get("activeBackgroundTask");
     if (activeBackgroundTask) {
       const ageMs = Date.now() - (activeBackgroundTask.updatedAt || 0);
-      const isActive = ["harvesting", "resolving", "uploading", "polling", "downloading"].includes(activeBackgroundTask.status);
+      const isActive = ["harvesting", "resolving", "uploading", "polling", "downloading", "cancelling", "fetching"].includes(activeBackgroundTask.status);
       if (isActive || ageMs < 10 * 60_000) {
         renderBackgroundTaskState(activeBackgroundTask);
       } else {
