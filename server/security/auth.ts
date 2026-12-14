@@ -104,17 +104,25 @@ export function setSessionCookie(
 }
 
 export function clearSessionCookie(req: Request, res: Response): void {
-  const parts = [
+  const cookieDomain = process.env.COOKIE_DOMAIN?.trim();
+  const baseParts = [
     `${SESSION_COOKIE_NAME}=`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
     "Max-Age=0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
   ];
-  if (isSecureRequest(req)) {
-    parts.push("Secure");
+  if (isSecureRequest(req)) baseParts.push("Secure");
+
+  // Expire the same domain-scoped cookie created by setSessionCookie. Also
+  // expire the host-only variant to clean up sessions created before COOKIE_DOMAIN
+  // was configured.
+  const cookies = [baseParts.join("; ")];
+  if (cookieDomain && /^\.?[a-z0-9.-]+$/i.test(cookieDomain)) {
+    cookies.push([...baseParts, `Domain=${cookieDomain}`].join("; "));
   }
-  res.setHeader("Set-Cookie", parts.join("; "));
+  res.setHeader("Set-Cookie", cookies);
 }
 
 function resolveAuthContext(req: Request): {

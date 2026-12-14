@@ -305,6 +305,7 @@ export const App: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [expandedScriptProjectId, setExpandedScriptProjectId] = useState<string | null>(null);
   const [scriptDraftByProject, setScriptDraftByProject] = useState<Record<string, string>>({});
@@ -710,10 +711,21 @@ export const App: React.FC = () => {
   }, [activeWorkflowProjectId, auth.authenticated]);
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-    setState(null);
-    await refresh();
-    navigate("/");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+      const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || `Sign out failed (${response.status}). Please try again.`);
+      }
+
+      window.location.replace("/login");
+    } catch (error) {
+      notifyToast(error instanceof Error ? error.message : "Sign out failed. Please try again.", "error");
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   async function handleConnectChannel(chKey: string) {
@@ -1816,8 +1828,8 @@ export const App: React.FC = () => {
                 <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); handleSelectTab("channels"); }}>
                   <Tv size={15} /> My connected channels
                 </button>
-                <button type="button" role="menuitem" onClick={() => { setProfileMenuOpen(false); void handleLogout(); }}>
-                  <LogOut size={15} /> Sign out
+                <button type="button" role="menuitem" disabled={loggingOut} onClick={() => { void handleLogout(); }}>
+                  <LogOut size={15} /> {loggingOut ? "Signing out…" : "Sign out"}
                 </button>
               </div>
             ) : null}
