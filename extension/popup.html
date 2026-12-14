@@ -9,12 +9,17 @@
 <body>
   <div class="header">
     <div class="logo-group">
-      <div class="logo-mark">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <div class="logo-mark" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 64 64" fill="none">
+          <ellipse cx="32" cy="32" rx="27" ry="13" transform="rotate(-24 32 32)" stroke="#22D3EE" stroke-width="2" opacity=".8"/>
+          <path d="M32 8 53 20v24L32 56 11 44V20L32 8Z" fill="#101329" stroke="#6D72FF" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M26 21.5 44 32 26 42.5v-21Z" fill="#39A2FF"/>
+          <circle cx="51" cy="18" r="2.6" fill="#22D3EE"/>
+        </svg>
       </div>
       <div>
-        <div class="logo-title">MyYTStudio <span style="font-size:10px; opacity:0.7; font-weight:normal;">v1.3</span></div>
-        <div class="logo-sub">Auto-Scheduler &amp; Video Grabber</div>
+        <div class="logo-title">MyYTStudio <span class="version-label">v1.4</span></div>
+        <div class="logo-sub">YouTube Video Organizer</div>
       </div>
     </div>
     <div class="header-right">
@@ -28,24 +33,14 @@
   <!-- Navigation Tabs -->
   <div class="nav-tabs" role="tablist">
     <button type="button" class="nav-tab active" id="tabSchedulerBtn" data-tab="scheduler">
-      Auto-Scheduler
+      Channel Scheduler
     </button>
     <button type="button" class="nav-tab" id="tabGrabberBtn" data-tab="grabber">
-      Web Video Grabber <span class="tab-badge" id="grabberCountBadge">0</span>
+      Page Videos <span class="tab-badge" id="grabberCountBadge">0</span>
     </button>
   </div>
 
   <div class="body">
-    <!-- Server URL Config (collapsible) -->
-    <details class="server-details" id="serverSettingsDetails">
-      <summary>Studio Connection Settings</summary>
-      <div class="form-group" style="margin-top: 8px;">
-        <label for="serverUrl">Studio API URL</label>
-        <input type="text" id="serverUrl" value="https://myytstudio.arionextech.in" />
-        <div class="field-hint">Points to your live VPS deployment.</div>
-      </div>
-    </details>
-
     <!-- TAB 1: Auto-Scheduler -->
     <div id="tabScheduler" class="tab-content active">
       <form id="scheduleForm">
@@ -220,8 +215,8 @@
   </div>
 
   <div class="footer">
-    <a href="https://myytstudio.arionextech.in" target="_blank" class="footer-link">
-      Open YouTube Studio Dashboard &rarr;
+    <a href="https://myytstudio.arionextech.in/app/channels" target="_blank" class="footer-link">
+      Open MyYTStudio Channels &rarr;
     </a>
   </div>
 

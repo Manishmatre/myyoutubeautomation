@@ -1,46 +1,42 @@
-# MyYTStudio Chrome Extension
+# MyYTStudio Video Organizer
 
-One-click auto-downloader and auto-scheduler for Instagram reels and web videos straight to your connected YouTube channels with customizable 3-hour staggered releases.
+Chrome extension for signed-in MyYTStudio users. It checks the live Studio connection, lists only linked YouTube channels, scans visible video content in the current tab after the popup is opened, and lets the user choose what to import or schedule.
 
----
+## Load locally
 
-## 🚀 How to Install in Google Chrome (30 Seconds)
+1. Open `chrome://extensions` in Chrome.
+2. Enable **Developer mode** and choose **Load unpacked**.
+3. Select this `extension` folder.
+4. Open [MyYTStudio](https://myytstudio.arionextech.in), sign in, and link a YouTube channel.
+5. Reload this extension from `chrome://extensions`, then open it on an Instagram page or a webpage containing video content.
 
-1. Open Google Chrome and navigate to:
-   ```text
-   chrome://extensions/
-   ```
-2. Enable **Developer mode** using the toggle switch in the top-right corner.
-3. Click the **"Load unpacked"** button in the top-left corner.
-4. Select the folder:
-   ```text
-   c:\Users\Pc\Desktop\anitvideos\MyYTStudio\extension
-   ```
-5. Click **Select Folder**. The **MyYTStudio** icon ⚡ will now appear in your Chrome toolbar!
-6. Click the extension puzzle icon 🧩 in Chrome and pin **MyYTStudio**.
+The extension connects to `https://myytstudio.arionextech.in` automatically. The server URL is fixed to the live product host; local server editing was removed to avoid stale or misspelled URLs.
 
----
+## Package for the Chrome Web Store
 
-## ⚡ How to Use
+From the repository root in PowerShell:
 
-### Method 1: Using the Extension Popup
-1. Click the **MyYTStudio** ⚡ icon in Chrome.
-2. Select your connected **Target YouTube Channel**.
-3. Type an Instagram username (e.g. `@your_brand`) or paste any Reel link.
-   *(If you are already on an Instagram profile or Reel, it auto-detects it for you!)*
-4. Select how many videos to import (e.g., 6 videos) and the gap interval (**Every 3 hours**).
-5. Click **Download & Auto-Schedule (3h Gap)**.
-6. The server will download the videos server-to-server and queue them directly to your YouTube channel!
-
-### Method 2: Floating Button on Instagram
-- When viewing any Instagram Reel or post, a floating **"⚡ Schedule to YouTube"** badge appears in the bottom-right corner.
-- Click it to schedule the reel with a single click.
-
----
-
-## ⚙️ Configuration
-By default, the extension connects to your live VPS at:
-```text
-https://myytstudio.arionextech.in
+```powershell
+$releaseZip = Join-Path $PWD "myytstudio-extension-1.4.0.zip"
+Compress-Archive -Path ".\extension\*" -DestinationPath $releaseZip -Force
 ```
-If you run locally, open the extension popup &rarr; expand **Studio Server Settings** &rarr; change URL to `http://localhost:5100`.
+
+The ZIP contains `manifest.json` at its root. Upload it in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole/), complete the listing and Privacy practices declarations, and submit for review. A Chrome Web Store developer account and its one-time registration fee are required. Approval is decided by Google; remove any unnecessary permissions and ensure the privacy policy and data disclosures accurately match the extension before submission.
+
+After Chrome assigns the published extension ID, add `CHROME_EXTENSION_ORIGINS=chrome-extension://<32-character-id>` to the VPS `.env` and rebuild/restart the app. The API allows only explicitly listed extension IDs; this prevents unrelated browser extensions from making authenticated cross-origin calls. For an unpacked local test build, temporarily list that build's `chrome-extension://...` ID in the same variable.
+
+## Permission purpose
+
+- `activeTab` and `scripting`: inspect the current page only after the user opens the extension.
+- `tabs`: open or focus the Instagram page requested by the user and return to the source page during a job.
+- `cookies`: read the signed-in MyYTStudio session so extension API requests can authenticate. Instagram requests use the browser session and are not sent to the Studio as login cookies.
+- `storage` and `alarms`: remember the selected channel and schedule interval, and keep track of background task progress.
+- `downloads`: save selected media through Chrome's downloads manager.
+- Host access is limited to MyYTStudio and Instagram. General webpage scanning uses the temporary `activeTab` grant.
+
+## Notes
+
+- The extension does not guess a target channel: the user selects a linked channel before scheduling.
+- Only visible, sufficiently sized page videos are listed; ad-tagged video containers are excluded. Scanning a page does not itself publish or schedule anything.
+- A YouTube channel must be connected in MyYTStudio and the user's Studio session must be active in Chrome.
+- Instagram access depends on Instagram's site behavior, account access, and availability. Do not upload content unless you have permission to use it.

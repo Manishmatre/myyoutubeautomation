@@ -3,7 +3,7 @@
   if (window.__viralmotion_injected) return;
   window.__viralmotion_injected = true;
 
-  console.log("[MyYTStudio v1.3] Content script initialized on:", window.location.href);
+  console.log("[MyYTStudio v1.4] Content script initialized on:", window.location.href);
 
   function isGarbageTitle(str) {
     if (!str) return true;
@@ -17,6 +17,33 @@
       .replace(/\s+/g, " ")
       .replace(/^["'\s]+|["'\s]+$/g, "")
       .trim();
+  }
+
+  function hasAdAncestor(element) {
+    for (let node = element; node && node !== document.body; node = node.parentElement) {
+      const clues = [node.id, typeof node.className === "string" ? node.className : "", node.getAttribute("aria-label"), node.getAttribute("data-testid")]
+        .filter(Boolean)
+        .join(" ");
+      if (/\b(ad|ads|advert|advertisement|sponsored|promoted|preroll|midroll)\b/i.test(clues) || node.hasAttribute("data-ad")) return true;
+    }
+    return false;
+  }
+
+  function isVisibleOnPage(element) {
+    if (!element || hasAdAncestor(element)) return false;
+    const style = window.getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
+  }
+
+  function isRealVisibleVideo(video) {
+    if (!isVisibleOnPage(video)) return false;
+    const rect = video.getBoundingClientRect();
+    const visibleArea = rect.width * rect.height;
+    const playing = !video.paused && video.currentTime > 0;
+    return visibleArea >= 12000 || playing;
   }
 
   function getPageFallbackMeta() {
@@ -284,6 +311,7 @@
 
     // B. GENERAL HTML5 <video> TAGS
     document.querySelectorAll("video").forEach((vid, idx) => {
+      if (!isRealVisibleVideo(vid)) return;
       const meta = extractCardMetadata(vid, idx);
       const src = vid.src || vid.currentSrc;
       if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
@@ -313,6 +341,7 @@
     // C. Direct file links (.mp4, .webm, .mov)
     document.querySelectorAll("a[href]").forEach((link, idx) => {
       const href = link.href;
+      if (!isVisibleOnPage(link)) return;
       if (/\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(href) || link.getAttribute("download")) {
         if (/\.(jpe?g|png|webp|gif|pdf|zip|html?)(\?.*)?$/i.test(href)) return;
         const meta = extractCardMetadata(link, idx);

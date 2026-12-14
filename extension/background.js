@@ -1,8 +1,9 @@
 // MyYTStudio Background Service Worker (Manifest V3 — non-stop even when popup closes or tab switches)
 const KEEPALIVE_ALARM = "vms_bg_keepalive";
+const DEFAULT_SERVER_URL = "https://myytstudio.arionextech.in";
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log("[MyYTStudio] Extension v1.3 installed.");
+  console.log("[MyYTStudio] Extension v1.4 installed.");
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -203,7 +204,7 @@ async function harvestIgProfileReelsPaginated(username, maxVideos, allowDuplicat
 async function runBackgroundImportTask(req) {
   const taskId = `bg_${Date.now()}`;
   const {
-    serverUrl,
+    serverUrl: _requestedServerUrl,
     channelKey,
     handle,
     urls,
@@ -216,6 +217,7 @@ async function runBackgroundImportTask(req) {
     sourceTabId = null,
     importedUrls = [],
   } = req;
+  const serverUrl = DEFAULT_SERVER_URL;
 
   await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
   const importedSet = new Set(importedUrls.map((u) => String(u).toLowerCase().trim()));
@@ -391,7 +393,8 @@ async function runBackgroundImportTask(req) {
 }
 
 async function runBackgroundDownloadTask(req) {
-  const { serverUrl, videos = [], sourceTabId = null } = req;
+  const { videos = [], sourceTabId = null } = req;
+  const serverUrl = DEFAULT_SERVER_URL;
   await chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
   const igHeaders = await getIgAuthHeaders();
 
@@ -501,13 +504,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "SCHEDULE_ACTIVE_REEL_DIRECT") {
     (async () => {
       try {
-        const stored = await chrome.storage.local.get(["serverUrl", "lastChannelKey", "lastGapHours"]);
-        const serverUrl = (stored.serverUrl || "https://myytstudio.arionextech.in").replace(/\/+$/, "");
+        const stored = await chrome.storage.local.get(["lastChannelKey", "lastGapHours"]);
+        const serverUrl = DEFAULT_SERVER_URL;
         let channelKey = stored.lastChannelKey;
         const gapHours = Number(stored.lastGapHours) || 3;
 
         if (!channelKey) {
-          const cRes = await fetch(`${serverUrl}/api/channels`).catch(() => null);
+          const headers = await getStudioHeaders(serverUrl);
+          const cRes = await fetch(`${serverUrl}/api/channels`, { headers, credentials: "include" }).catch(() => null);
           if (cRes && cRes.ok) {
             const list = await cRes.json();
             if (Array.isArray(list) && list[0]?.channelKey) channelKey = list[0].channelKey;

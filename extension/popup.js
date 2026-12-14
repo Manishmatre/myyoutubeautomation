@@ -3,7 +3,6 @@ const DEFAULT_SERVER_URL = "https://myytstudio.arionextech.in";
 // Elements
 const statusBadge = document.getElementById("statusBadge");
 const refreshConnBtn = document.getElementById("refreshConnBtn");
-const serverUrlInput = document.getElementById("serverUrl");
 
 // Tabs
 const tabSchedulerBtn = document.getElementById("tabSchedulerBtn");
@@ -101,8 +100,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   tabGrabberBtn.addEventListener("click", () => switchTab("grabber"));
 
   // Load preferences
-  const stored = await chrome.storage.local.get(["serverUrl", "lastChannelKey", "lastGapHours"]);
-  if (stored.serverUrl) serverUrlInput.value = stored.serverUrl;
+  const stored = await chrome.storage.local.get(["lastChannelKey", "lastGapHours"]);
+  await chrome.storage.local.remove("serverUrl"); // discard the obsolete editable URL from earlier builds
   if (stored.lastGapHours) gapHoursSelect.value = stored.lastGapHours;
   syncGapAndScheduleUI();
 
@@ -116,13 +115,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (startModeInitEl) {
     startModeInitEl.addEventListener("change", () => syncGapAndScheduleUI());
   }
-
-  serverUrlInput.addEventListener("change", async () => {
-    const cleanUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
-    serverUrlInput.value = cleanUrl;
-    await chrome.storage.local.set({ serverUrl: cleanUrl });
-    await fetchChannelsAndHistory();
-  });
 
   refreshConnBtn.addEventListener("click", () => void fetchChannelsAndHistory());
   rescanBtn.addEventListener("click", () => void scanWebpageVideos(false));
@@ -239,7 +231,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (scheduleActiveReelBtn) {
     scheduleActiveReelBtn.addEventListener("click", async () => {
       if (!currentActiveReel) return;
-      const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+      const serverUrl = DEFAULT_SERVER_URL;
       const channelKey = channelSelect.value;
       const gapHours = Number(gapHoursSelect.value) || 3;
 
@@ -278,7 +270,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (downloadActiveReelBtn) {
     downloadActiveReelBtn.addEventListener("click", async () => {
       if (!currentActiveReel) return;
-      const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+      const serverUrl = DEFAULT_SERVER_URL;
       showResult("Starting background MP4 download for active reel...", "loading");
       await chrome.runtime.sendMessage({
         type: "START_BACKGROUND_DOWNLOAD",
@@ -289,9 +281,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Connect to Studio Server & sync Instagram session
+  // Connect to Studio and load only the signed-in user's linked channels.
   await fetchChannelsAndHistory();
-  void syncInstagramSession();
 });
 
 function switchTab(tabName) {
@@ -310,74 +301,50 @@ function switchTab(tabName) {
 }
 
 // ---------------- 2. STUDIO SERVER & CHANNELS & HISTORY ----------------
-async function syncInstagramSession() {
-  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
-  try {
-    const cookies = await chrome.cookies.getAll({ domain: ".instagram.com" });
-    if (!cookies || cookies.length === 0) return;
-
-    const sessionCookie = cookies.find((c) => c.name === "sessionid");
-    const csrfCookie = cookies.find((c) => c.name === "csrftoken");
-    const userCookie = cookies.find((c) => c.name === "ds_user_id");
-
-    if (sessionCookie && sessionCookie.value) {
-      const fullCookie = `sessionid=${sessionCookie.value}; ${csrfCookie ? `csrftoken=${csrfCookie.value}; ` : ""}${userCookie ? `ds_user_id=${userCookie.value};` : ""}`;
-      await fetch(`${serverUrl}/api/instagram/session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cookie: fullCookie,
-          sessionId: sessionCookie.value,
-          csrfToken: csrfCookie?.value,
-          dsUserId: userCookie?.value,
-        }),
-      });
-      console.log("[MyYTStudio] Instagram session cookie synced to Studio.");
-    }
-  } catch (err) {
-    console.debug("[MyYTStudio] Cookie sync notice:", err);
-  }
-}
-
 async function fetchChannelsAndHistory() {
-  const serverUrl = (serverUrlInput?.value?.trim() || "https://myytstudio.arionextech.in").replace(/\/+$/, "");
+  const serverUrl = DEFAULT_SERVER_URL;
   statusBadge.textContent = "Connecting...";
   statusBadge.className = "status-badge";
   channelSelect.innerHTML = `<option value="" disabled selected>Loading channels...</option>`;
   channelCountPill.textContent = "--";
 
   try {
-    let sessionCookie = null;
-    try {
-      sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
-    } catch {}
+    const headers = await getStudioHeaders(serverUrl);
 
-    const headers = { "Content-Type": "application/json" };
-    if (sessionCookie?.value) {
-      headers["Authorization"] = `Bearer ${sessionCookie.value}`;
+    const healthRes = await fetch(`${serverUrl}/api/health`, { method: "GET", signal: AbortSignal.timeout(10000) });
+    if (!healthRes.ok) throw new Error(`Studio health check returned HTTP ${healthRes.status}.`);
+
+    const authRes = await fetch(`${serverUrl}/api/auth/me`, { method: "GET", headers, credentials: "include", signal: AbortSignal.timeout(10000) });
+    if (!authRes.ok) throw new Error(`Sign-in check returned HTTP ${authRes.status}.`);
+    const authData = await authRes.json();
+    if (!authData.authenticated) {
+      statusBadge.textContent = "Sign in required";
+      statusBadge.className = "status-badge needs-auth";
+      channelCountPill.textContent = "—";
+      channelSelect.disabled = true;
+      channelSelect.innerHTML = `<option value="" disabled selected>Sign in to MyYTStudio</option>`;
+      channelHint.innerHTML = `Studio is online. <a href="${serverUrl}/login" target="_blank" rel="noreferrer" style="color:#a9c5ff">Sign in to load your channels</a>.`;
+      return;
     }
 
-    // 1. Fetch connected channels (try with auth headers & credentials, then fallback with retry)
-    let chanRes = null;
-    try {
-      chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include" });
-    } catch {
-      try {
-        chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
-      } catch {
-        // Retry once after 1000ms in case server was momentarily restarting
-        await new Promise((r) => setTimeout(r, 1000));
-        chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET" });
-      }
+    const chanRes = await fetch(`${serverUrl}/api/channels`, { method: "GET", headers, credentials: "include", signal: AbortSignal.timeout(15000) });
+    if (chanRes.status === 401) {
+      statusBadge.textContent = "Sign in required";
+      statusBadge.className = "status-badge needs-auth";
+      channelSelect.disabled = true;
+      channelSelect.innerHTML = `<option value="" disabled selected>Sign in to MyYTStudio</option>`;
+      channelHint.innerHTML = `Your Studio session is missing or expired. <a href="${serverUrl}/login" target="_blank" rel="noreferrer" style="color:#a9c5ff">Sign in again</a>, then refresh this popup.`;
+      return;
     }
-
     if (!chanRes.ok) {
-      throw new Error(`Server returned HTTP ${chanRes.status}`);
+      const details = await chanRes.json().catch(() => ({}));
+      throw new Error(details.error || `Channels request returned HTTP ${chanRes.status}.`);
     }
 
     const channels = await chanRes.json();
-    const list = Array.isArray(channels) ? channels : [];
+    const list = Array.isArray(channels) ? channels.filter((channel) => channel.connected && channel.hasToken) : [];
     channelsCache = list;
+    channelSelect.disabled = false;
 
     const fetchChannelHistory = async (targetKey) => {
       try {
@@ -395,10 +362,11 @@ async function fetchChannelsAndHistory() {
     };
 
     if (list.length === 0) {
-      statusBadge.textContent = "Online (No Channels)";
+      statusBadge.textContent = "Online";
       statusBadge.className = "status-badge connected";
-      channelSelect.innerHTML = `<option value="" disabled selected>No channels in Studio</option>`;
-      channelHint.innerHTML = `Connect a YouTube channel in <a href="${serverUrl}" target="_blank" style="color:#a78bfa">Studio Channels tab</a>.`;
+      channelSelect.disabled = true;
+      channelSelect.innerHTML = `<option value="" disabled selected>No linked channels</option>`;
+      channelHint.innerHTML = `Studio is online. Link a YouTube channel in <a href="${serverUrl}/app/channels" target="_blank" rel="noreferrer" style="color:#a9c5ff">MyYTStudio Channels</a>, then refresh.`;
       channelCountPill.textContent = "0";
       return;
     }
@@ -448,10 +416,12 @@ async function fetchChannelsAndHistory() {
     // If videos were already scanned, re-render to reflect deduplication status
     if (discoveredVideos.length > 0) renderVideoList();
   } catch (err) {
+    const message = err?.name === "TimeoutError" ? "Connection timed out. Try again." : (err?.message || "Network request failed.");
     statusBadge.textContent = "Offline";
     statusBadge.className = "status-badge disconnected";
-    channelSelect.innerHTML = `<option value="" disabled selected>Cannot reach Studio</option>`;
-    channelHint.innerHTML = `Error reaching ${serverUrl}. <button type="button" id="quickRetryBtn" style="background:#4f46e5;color:#fff;border:none;padding:1px 7px;border-radius:4px;cursor:pointer;font-size:11px;margin-left:4px;">Retry ⟳</button>`;
+    channelSelect.disabled = true;
+    channelSelect.innerHTML = `<option value="" disabled selected>Studio unavailable</option>`;
+    channelHint.innerHTML = `Could not connect to MyYTStudio: ${message.replace(/[<>]/g, "")}. <button type="button" id="quickRetryBtn" style="background:#4f46e5;color:#fff;border:none;padding:1px 7px;border-radius:4px;cursor:pointer;font-size:11px;margin-left:4px;">Retry ⟳</button>`;
     channelCountPill.textContent = "Offline";
     setTimeout(() => {
       document.getElementById("quickRetryBtn")?.addEventListener("click", () => void fetchChannelsAndHistory());
@@ -459,11 +429,21 @@ async function fetchChannelsAndHistory() {
   }
 }
 
+async function getStudioHeaders(serverUrl = DEFAULT_SERVER_URL) {
+  let sessionCookie = null;
+  try {
+    sessionCookie = await chrome.cookies.get({ url: serverUrl, name: "vms_session" });
+  } catch {}
+  const headers = { "Content-Type": "application/json" };
+  if (sessionCookie?.value) headers.Authorization = `Bearer ${sessionCookie.value}`;
+  return headers;
+}
+
 // ---------------- 3. TAB 1: SCHEDULE FORM (NON-STOP BACKGROUND WORKER) ----------------
 scheduleForm.addEventListener("submit", async (e) => {
   e.preventDefault();
 
-  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+      const serverUrl = DEFAULT_SERVER_URL;
   const channelKey = channelSelect.value;
   let inputVal = instaInput.value.trim();
   const maxVideos = Number(videoCountSelect.value) || 50;
@@ -639,17 +619,9 @@ async function scanWebpageVideos(scrollDown = false) {
           importedUrlsSet.has(u);
       });
 
-      // By default, select all unimported videos
-      selectedVideoIndices = new Set(
-        discoveredVideos
-          .map((v, i) => (!v.isAlreadyImported ? i : -1))
-          .filter((i) => i >= 0)
-      );
-
-      // If all are already imported, select all
-      if (selectedVideoIndices.size === 0) {
-        selectedVideoIndices = new Set(discoveredVideos.map((_, i) => i));
-      }
+      // Require an explicit user selection so an incidental page/ad video
+      // cannot accidentally enter the publishing queue.
+      selectedVideoIndices.clear();
 
       grabberCountBadge.textContent = String(discoveredVideos.length);
       renderVideoList();
@@ -659,8 +631,8 @@ async function scanWebpageVideos(scrollDown = false) {
       grabberCountBadge.textContent = "0";
       videoListContainer.innerHTML = `
         <div class="empty-state">
-          No video elements found directly on this webpage.<br>
-          <span style="font-size:11px; color:#64748b;">Tip: Open an Instagram profile, Reel, or video post and click Rescan.</span>
+          No visible video files found in the current viewport.<br>
+          <span style="font-size:11px; color:#64748b;">Scroll the page to load more content, then click Load More or Rescan. Protected streams may not expose a downloadable file.</span>
         </div>`;
       updateSelectionUI();
     }
@@ -779,7 +751,7 @@ function buildSafeDownloadName(rawTitle, index) {
 
 async function resolveDirectVideoDownloadUrl(vid) {
   if (!vid) return null;
-  const serverUrl = (serverUrlInput?.value?.trim() || DEFAULT_SERVER_URL).replace(/\/+$/, "");
+  const serverUrl = DEFAULT_SERVER_URL;
   const sanitizedTitle = buildSafeDownloadName(vid.title || vid.caption, 0);
 
   // 1. If already a direct CDN MP4 stream, verify it is actually video/mp4 (not HTML Document!)
@@ -811,7 +783,8 @@ async function resolveDirectVideoDownloadUrl(vid) {
   // 3. Try Studio server direct URL resolver
   if (shortcode) {
     try {
-      const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`);
+      const headers = await getStudioHeaders(serverUrl);
+      const sRes = await fetch(`${serverUrl}/api/instagram/resolve-direct?shortcode=${encodeURIComponent(shortcode)}`, { headers, credentials: "include" });
       if (sRes.ok) {
         const d = await sRes.json();
         if (d?.directMp4Url && await verifyDirectMp4Header(d.directMp4Url)) return d.directMp4Url;
@@ -869,7 +842,7 @@ function renderBackgroundTaskState(task) {
         "success",
       );
     } else {
-      const studioUrl = task.serverUrl || serverUrlInput.value.trim().replace(/\/+$/, "");
+      const studioUrl = task.serverUrl || DEFAULT_SERVER_URL;
       showResult(
         `<strong>Success!</strong> ${task.message || `${task.imported || 0} video(s) scheduled!`}<br><br>` +
         `<a href="${studioUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
@@ -886,7 +859,7 @@ bulkDownloadBtn.addEventListener("click", async () => {
   const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]).filter(Boolean);
   if (selected.length === 0) return;
 
-  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+  const serverUrl = DEFAULT_SERVER_URL;
   showResult(`Starting non-stop background download for ${selected.length} video(s)... You can minimize or switch tabs safely.`, "loading");
   await chrome.runtime.sendMessage({
     type: "START_BACKGROUND_DOWNLOAD",
@@ -915,7 +888,7 @@ bulkScheduleBtn.addEventListener("click", async () => {
   const selected = Array.from(selectedVideoIndices).map((i) => discoveredVideos[i]).filter(Boolean);
   if (selected.length === 0) return;
 
-  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
+  const serverUrl = DEFAULT_SERVER_URL;
   const channelKey = channelSelect.value;
   const gapHours = Number(gapHoursSelect.value) || 3;
   const startMode = grabberStartModeEl?.value || startModeSelectEl?.value || "after_last";

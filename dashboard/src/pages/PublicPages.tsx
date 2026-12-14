@@ -88,6 +88,12 @@ const sections = {
       ],
     },
     {
+      title: "Browser extension",
+      paragraphs: [
+        "When you open the MyYTStudio browser extension and scan a page, it reads visible video links and related titles or thumbnails from the current tab. If you choose to import or schedule selected items, those links and details are sent to your authenticated MyYTStudio workspace to perform that action. The extension reads your MyYTStudio session cookie only to authenticate requests to MyYTStudio. Instagram page requests use your browser session directly; the extension does not send Instagram login cookies to MyYTStudio.",
+      ],
+    },
+    {
       title: "Service providers",
       paragraphs: [
         "To operate requested features, information may be processed by Google APIs, the configured media hosting provider (Cloudinary), optional AI providers used for metadata generation (such as Groq or Gemini), email delivery providers, and payment providers when billing is enabled. Each provider processes information under its own terms and privacy practices.",
@@ -119,7 +125,7 @@ const sections = {
     {
       title: "Your content and publishing decisions",
       paragraphs: [
-        "You retain responsibility for the videos, images, scripts, audio, metadata, and other materials you upload or publish. You must have the rights and permissions needed to use them and must follow applicable law and the terms of YouTube, Google, and any other platform you connect. YouTube API features are subject to the YouTube Terms of Service.",
+        "You retain responsibility for the videos, images, scripts, audio, metadata, and other materials you upload or publish. You must have the rights and permissions needed to use them and must follow applicable law and the terms of YouTube, Google, and any other platform you connect. The browser extension only queues items you select; YouTube API features are subject to the YouTube Terms of Service.",
         "You are responsible for reviewing generated titles, descriptions, tags, thumbnails, privacy settings, and schedules before publication. AI suggestions may be inaccurate. MyYTStudio does not guarantee views, reach, monetization, or uninterrupted publishing; platform APIs, quotas, permissions, and availability can affect results.",
       ],
     },

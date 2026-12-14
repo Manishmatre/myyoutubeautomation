@@ -5,9 +5,9 @@
   --border: rgba(167, 139, 250, 0.18);
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
-  --accent: #8b5cf6;
-  --accent-hover: #7c3aed;
-  --accent-light: rgba(139, 92, 246, 0.15);
+  --accent: #637bff;
+  --accent-hover: #4672f4;
+  --accent-light: rgba(99, 123, 255, 0.16);
   --success: #10b981;
   --danger: #ef4444;
 }
@@ -45,16 +45,20 @@ body {
 }
 
 .logo-mark {
-  width: 28px;
-  height: 28px;
-  background: linear-gradient(135deg, #8b5cf6, #ec4899);
-  border-radius: 7px;
+  width: 36px;
+  height: 36px;
+  background: #0c1224;
+  border: 1px solid rgba(73, 155, 255, .38);
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
-  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.4);
+  box-shadow: 0 3px 14px rgba(54, 119, 255, .22);
+  overflow: hidden;
 }
+
+.logo-mark svg { display: block; width: 34px; height: 34px; }
+.version-label { font-size: 10px; opacity: .62; font-weight: 500; margin-left: 4px; }
 
 .logo-title {
   font-weight: 700;
@@ -114,6 +118,12 @@ body {
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
+.status-badge.needs-auth {
+  background: rgba(245, 158, 11, .12);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, .28);
+}
+
 /* Nav Tabs */
 .nav-tabs {
   display: flex;
@@ -144,13 +154,13 @@ body {
 }
 
 .nav-tab.active {
-  color: #a78bfa;
-  border-bottom-color: #8b5cf6;
-  background: rgba(139, 92, 246, 0.08);
+  color: #91dbff;
+  border-bottom-color: #637bff;
+  background: rgba(99, 123, 255, 0.08);
 }
 
 .tab-badge {
-  background: #8b5cf6;
+  background: #637bff;
   color: #fff;
   font-size: 10px;
   padding: 1px 6px;
@@ -239,7 +249,7 @@ input[type="checkbox"] {
   width: auto;
   padding: 0;
   margin: 0;
-  accent-color: #8b5cf6;
+  accent-color: #637bff;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -303,7 +313,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .btn.primary {
-  background: linear-gradient(135deg, #8b5cf6, #7c3aed);
+  background: linear-gradient(135deg, #637bff, #22a6ef);
   color: #fff;
   box-shadow: 0 4px 12px rgba(139, 92, 246, 0.3);
 }
@@ -400,7 +410,7 @@ input:focus, select:focus, textarea:focus {
 
 .grabber-selected-count {
   font-size: 11.5px;
-  color: #a78bfa;
+  color: #91dbff;
   font-weight: 600;
 }
 
@@ -473,7 +483,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .video-card-link {
-  color: #a78bfa;
+  color: #91dbff;
   text-decoration: none;
   font-size: 11px;
 }
@@ -536,7 +546,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .footer-link {
-  color: #a78bfa;
+  color: #91dbff;
   text-decoration: none;
   font-size: 12px;
   font-weight: 500;

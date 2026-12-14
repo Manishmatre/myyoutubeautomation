@@ -168,11 +168,17 @@ const allowedOrigins = new Set(
     .map((s) => s.trim())
     .filter(Boolean),
 );
+const allowedChromeExtensionOrigins = new Set(
+  (process.env.CHROME_EXTENSION_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter((origin) => /^chrome-extension:\/\/[a-p]{32}$/.test(origin)),
+);
 
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.has(origin) || origin.startsWith("chrome-extension://")) {
+      if (!origin || allowedOrigins.has(origin) || allowedChromeExtensionOrigins.has(origin)) {
         cb(null, true);
       } else {
         cb(null, false);
@@ -1216,7 +1222,7 @@ app.patch("/api/settings", requireAuth, (req: AuthenticatedRequest, res) => {
   res.json(saved);
 });
 
-app.get("/api/channels", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/channels", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
   const wsId = req.workspaceId || db.workspaces[0]?._id;
   const channels = wsId
@@ -2687,13 +2693,13 @@ app.delete("/api/auto-publisher/:projectId/thumbnail", requireAuth, (req: Authen
   res.json({ success: true });
 });
 
-app.get("/api/instagram/history", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/history", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
   const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
   res.json(getInstagramImportHistory(wsId));
 });
 
-app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/imported-urls", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
   const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
   const channelKey = typeof req.query.channelKey === "string" && req.query.channelKey ? req.query.channelKey : undefined;
@@ -2701,7 +2707,7 @@ app.get("/api/instagram/imported-urls", optionalAuth, (req: AuthenticatedRequest
   res.json(Array.from(set));
 });
 
-app.get("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/session", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const wsId = req.workspaceId;
   const cookie = getInstagramCookie(wsId);
   const db = readDb();
@@ -2711,7 +2717,7 @@ app.get("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res:
   });
 });
 
-app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.post("/api/instagram/session", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
     const wsId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
@@ -2740,7 +2746,7 @@ app.post("/api/instagram/session", optionalAuth, (req: AuthenticatedRequest, res
   }
 });
 
-app.get("/api/instagram/resolve-direct", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/resolve-direct", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const shortcode = String(req.query.shortcode || "").trim();
     if (!shortcode) {
@@ -2759,7 +2765,7 @@ app.get("/api/instagram/resolve-direct", optionalAuth, async (req: Authenticated
   }
 });
 
-app.get("/api/instagram/download-stream", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/download-stream", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const rawUrl = String(req.query.url || "").trim();
     const rawTitle = String(req.query.title || "video").trim();
@@ -2799,7 +2805,7 @@ app.get("/api/instagram/download-stream", optionalAuth, async (req: Authenticate
   }
 });
 
-app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post("/api/instagram/import", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const db = readDb();
     const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates, generateThumbnail } = req.body ?? {};
@@ -2839,7 +2845,7 @@ app.post("/api/instagram/import", optionalAuth, async (req: AuthenticatedRequest
   }
 });
 
-app.get("/api/instagram/import-status/:importJobId", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/import-status/:importJobId", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const job = getInstagramImportJob(String(req.params.importJobId), req.workspaceId);
   if (!job) {
     res.status(404).json({ error: "Import job not found." });
@@ -2848,7 +2854,7 @@ app.get("/api/instagram/import-status/:importJobId", optionalAuth, (req: Authent
   res.json(job);
 });
 
-app.get("/api/instagram/import-status", optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+app.get("/api/instagram/import-status", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = readDb();
   const workspaceId = req.workspaceId || db.workspaces[0]?._id || "ws_founder";
   res.json({ jobs: getWorkspaceImportJobs(workspaceId) });
