@@ -111,12 +111,12 @@ export const Footer: React.FC<FooterProps> = ({ appDomain, onNavigate }) => {
                 </a>
               </li>
               <li>
-                <a href="/faq#privacy" onClick={(e) => handleNav(e, "/faq")}>
-                  Privacy &amp; Data Security
+                <a href="/privacy" onClick={(e) => handleNav(e, "/privacy")}>
+                  Privacy Policy
                 </a>
               </li>
               <li>
-                <a href="/faq#terms" onClick={(e) => handleNav(e, "/faq")}>
+                <a href="/terms" onClick={(e) => handleNav(e, "/terms")}>
                   Terms of Service
                 </a>
               </li>
@@ -142,7 +142,7 @@ export const Footer: React.FC<FooterProps> = ({ appDomain, onNavigate }) => {
           <div className="vms-footer-meta">
             <span className="vms-footer-status">
               <span className="vms-pulse-dot" />
-              <span>Production Pipeline 100% Operational</span>
+              <span>YouTube creator workspace</span>
             </span>
             <span className="vms-footer-domain">{appDomain}</span>
           </div>

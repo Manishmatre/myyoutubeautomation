@@ -403,6 +403,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             )}
           </span>
         </div>
+        <p style={{ margin: "18px 0 0", textAlign: "center", color: "#94a3b8", fontSize: 12, lineHeight: 1.6 }}>
+          By using YouTube features, you agree to the{" "}
+          <a href="/privacy" onClick={(event) => { event.preventDefault(); onNavigate("/privacy"); }} style={{ color: "#BAC9FF", marginLeft: 4 }}>Privacy Policy</a>
+          {" and "}
+          <a href="/terms" onClick={(event) => { event.preventDefault(); onNavigate("/terms"); }} style={{ color: "#BAC9FF" }}>Terms of Service</a>.
+        </p>
       </main>
     </div>
   );

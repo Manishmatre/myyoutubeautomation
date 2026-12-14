@@ -57,6 +57,7 @@ import { notifyToast } from "./components/ToastViewport";
 import { YoutubeAnalyticsDashboard } from "./components/YoutubeAnalyticsDashboard";
 import { YouTubeChannelSettings } from "./components/YouTubeChannelSettings";
 import { ViralHubView } from "./components/ViralHubView";
+import { PrivacyPolicyPage, PublicHomePage, TermsOfServicePage } from "./pages/PublicPages";
 import type { AuthMeResponse, StudioState } from "./types/saas";
 
 const YouTubeIcon: React.FC<{ size?: number; style?: React.CSSProperties }> = ({ size = 18, style }) => (
@@ -1377,6 +1378,18 @@ export const App: React.FC = () => {
   const isAppRoute = pathname.startsWith("/dashboard") || pathname.startsWith("/app");
 
   if (pathname === "/admin") { window.location.replace("/admin.html"); return <StudioLoader label="Opening company control center…" />; }
+
+  if (pathname === "/privacy") {
+    return <PrivacyPolicyPage appDomain={auth.appDomain} onNavigate={navigate} />;
+  }
+
+  if (pathname === "/terms") {
+    return <TermsOfServicePage appDomain={auth.appDomain} onNavigate={navigate} />;
+  }
+
+  if (pathname === "/" && !auth.authenticated) {
+    return <PublicHomePage appDomain={auth.appDomain} onNavigate={navigate} />;
+  }
 
   if (isAppRoute && !authChecked) {
     return <StudioLoader label="Restoring Creative Studio..." />;
