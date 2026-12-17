@@ -1,4 +1,4 @@
-import type { AnyBulkWriteOperation, Document } from "mongodb";
+import type { AnyBulkWriteOperation, Document, ObjectId } from "mongodb";
 import { getMongoDb, initMongo } from "./mongoClient";
 import type { ViralMotionDatabase } from "../types/automation";
 
@@ -18,6 +18,29 @@ async function ensureIndexes(): Promise<void> {
   const existing = new Set((await mongo.listCollections({}, { nameOnly: true }).toArray()).map((item) => item.name));
   const indexIfPresent = (name: string, key: Record<string, 1 | -1>, options?: { unique?: boolean }) =>
     existing.has(name) ? mongo.collection(name).createIndex(key, options) : Promise.resolve();
+
+  // Older releases could upsert the same channel authorization under multiple IDs.
+  // Keep the most recently refreshed token and remove only duplicate records before
+  // enforcing the tenant/channel uniqueness constraint.
+  if (existing.has("vms_youtube_tokens")) {
+    const tokenCollection = mongo.collection("vms_youtube_tokens");
+    const tokens = await tokenCollection
+      .find({}, { projection: { _id: 1, workspaceId: 1, channelKey: 1, updatedAt: 1 } })
+      .sort({ updatedAt: -1, _id: -1 })
+      .toArray();
+    const seen = new Set<string>();
+    const duplicateIds: ObjectId[] = [];
+    for (const token of tokens) {
+      const pair = `${String(token.workspaceId)}\u0000${String(token.channelKey)}`;
+      if (seen.has(pair)) duplicateIds.push(token._id);
+      else seen.add(pair);
+    }
+    if (duplicateIds.length) {
+      await tokenCollection.deleteMany({ _id: { $in: duplicateIds } });
+      console.warn(`[MongoDB Atlas] Removed ${duplicateIds.length} duplicate YouTube token record(s), keeping the newest authorization for each channel.`);
+    }
+  }
+
   await Promise.all([
     ...TENANT_COLLECTIONS.map((name) => indexIfPresent(name, { workspaceId: 1, _id: 1 })),
     indexIfPresent("vms_users", { email: 1 }, { unique: true }),
