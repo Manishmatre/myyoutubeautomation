@@ -639,9 +639,16 @@ export async function uploadVideoToYouTube(
     (t) =>
       t.workspaceId === job.workspaceId && t.channelKey === job.channelKey,
   );
-  // Scheduled YouTube videos must remain private until their scheduled release time.
-  const hasFutureSchedule = Boolean(job.publishAt && new Date(job.publishAt).getTime() > Date.now() + 60_000);
-  const privacyStatus = hasFutureSchedule ? "private" : job.metadata.privacyStatus;
+  // Upload scheduled posts privately while their release time is still ahead. If the
+  // server missed that time, publish publicly on recovery instead of uploading private.
+  const publishAtMs = Date.parse(job.publishAt);
+  const hasFutureSchedule = Number.isFinite(publishAtMs) && publishAtMs > Date.now() + 60_000;
+  const isOverdueScheduledPost = Number.isFinite(publishAtMs) && publishAtMs <= Date.now() + 60_000;
+  const privacyStatus = hasFutureSchedule
+    ? "private"
+    : isOverdueScheduledPost && job.metadata.privacyStatus === "private"
+      ? "public"
+      : job.metadata.privacyStatus;
 
   if (!isGoogleOAuthConfigured() || !tokenDoc) {
     throw new Error(

@@ -386,8 +386,12 @@ export async function processPublishingJob(
     const nowIso = new Date().toISOString();
     channelQuotaCooldownUntil.delete(lockKey);
     jobRetryAfter.delete(jobId);
-    const isScheduledForFuture = new Date(job.publishAt).getTime() > Date.now() + 60_000;
-    const isPublishedNow = !isScheduledForFuture && result.privacyStatus === job.metadata.privacyStatus;
+    const publishAtMs = Date.parse(job.publishAt);
+    const isScheduledForFuture = Number.isFinite(publishAtMs) && publishAtMs > Date.now() + 60_000;
+    const expectedImmediatePrivacy = Number.isFinite(publishAtMs) && publishAtMs <= Date.now() + 60_000 && job.metadata.privacyStatus === "private"
+      ? "public"
+      : job.metadata.privacyStatus;
+    const isPublishedNow = !isScheduledForFuture && result.privacyStatus === expectedImmediatePrivacy;
     const needsVisibilityAction = !isScheduledForFuture && !isPublishedNow;
     const channel = readDb().youtube_channels.find(
       (c) =>
