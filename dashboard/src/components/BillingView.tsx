@@ -39,7 +39,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
         body: JSON.stringify({ planId, billingInterval: interval }),
       });
       const data = (await res.json()) as {
-        mode?: "stripe" | "sandbox";
+        mode?: "stripe" | "free";
         checkoutUrl?: string;
         error?: string;
       };
@@ -53,7 +53,9 @@ export const BillingView: React.FC<BillingViewProps> = ({
       }
       await loadBilling();
       await onWorkspaceUpdated();
-      setNotice(`Workspace upgraded to ${planId.toUpperCase()} (${interval})!`);
+      setNotice(data.mode === "free" ? "Your Starter workspace is active." : `Workspace updated to ${planId.toUpperCase()}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Plan change could not be completed.");
     } finally {
       setBusyMsg(null);
     }
@@ -70,7 +72,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
         body: JSON.stringify({ packId }),
       });
       const data = (await res.json()) as {
-        mode?: "stripe" | "sandbox";
+        mode?: "stripe";
         checkoutUrl?: string;
         error?: string;
       };
@@ -84,7 +86,9 @@ export const BillingView: React.FC<BillingViewProps> = ({
       }
       await loadBilling();
       await onWorkspaceUpdated();
-      setNotice("Credit pack added to workspace balance and invoice generated.");
+      setNotice("Payment complete. Credits will appear after Stripe confirms payment.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Credit purchase could not be completed.");
     } finally {
       setBusyMsg(null);
     }
@@ -108,8 +112,8 @@ export const BillingView: React.FC<BillingViewProps> = ({
           <span className="muted">
             Checkout mode:{" "}
             {overview.stripeConfigured
-              ? "Live Stripe Checkout"
-              : "Instant Preview Upgrade (connect live Stripe keys to accept cards)"}
+              ? "Stripe Checkout · credits added after confirmed payment"
+              : "Paid checkout unavailable · live Stripe billing is not configured"}
           </span>
         </div>
         <div className="row">
@@ -183,10 +187,10 @@ export const BillingView: React.FC<BillingViewProps> = ({
               </ul>
               <button
                 className={isCurrent ? "btn secondary" : "btn"}
-                disabled={isCurrent}
+                disabled={isCurrent || (!overview.stripeConfigured && plan.id !== "starter") || (plan.id === "starter" && ws.planId !== "starter")}
                 onClick={() => void handleSelectPlan(plan.id)}
               >
-                {isCurrent ? "Active Plan" : `Switch to ${plan.name}`}
+                {isCurrent ? "Active Plan" : (!overview.stripeConfigured && plan.id !== "starter") ? "Payments unavailable" : (plan.id === "starter" && ws.planId !== "starter") ? "Contact support to downgrade" : `Switch to ${plan.name}`}
               </button>
             </div>
           );
@@ -204,8 +208,8 @@ export const BillingView: React.FC<BillingViewProps> = ({
               </div>
               <div className="kpi">+{pack.credits} Credits</div>
               <span className="muted">${pack.priceUsd} one-time</span>
-              <button className="btn" onClick={() => void handleBuyPack(pack.id)}>
-                Buy for ${pack.priceUsd}
+              <button className="btn" disabled={!overview.stripeConfigured} onClick={() => void handleBuyPack(pack.id)}>
+                {overview.stripeConfigured ? `Buy for $${pack.priceUsd}` : "Payments unavailable"}
               </button>
             </div>
           ))}

@@ -15,11 +15,24 @@ import type {
 import { dispatchWorkspaceWebhook } from "./webhookService";
 
 export function isStripeConfigured(): boolean {
-  return Boolean(process.env.STRIPE_SECRET_KEY);
+  const key = process.env.STRIPE_SECRET_KEY || "";
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || "";
+  return Boolean(key && webhookSecret)
+    && (process.env.NODE_ENV !== "production" || (key.startsWith("sk_live_") && webhookSecret.startsWith("whsec_")));
 }
 
 export function assertChannelSlotAvailable(workspaceId: string): void {
-  if (!readDb().workspaces.some((ws) => ws._id === workspaceId)) throw new Error("Workspace not found");
+  const db = readDb();
+  const workspace = db.workspaces.find((ws) => ws._id === workspaceId);
+  if (!workspace) throw new Error("Workspace not found");
+  if (!["active", "trialing"].includes(workspace.subscriptionStatus)) {
+    throw new Error("The workspace subscription is not active. Restore the plan before adding channels.");
+  }
+  const plan = getPlanDefinition(workspace.planId);
+  const existing = db.youtube_channels.filter((channel) => channel.workspaceId === workspaceId).length;
+  if (existing >= plan.maxChannels) {
+    throw new Error(`Your ${plan.name} plan allows up to ${plan.maxChannels} YouTube channel${plan.maxChannels === 1 ? "" : "s"}. Upgrade your plan to add more.`);
+  }
 }
 
 export function assertFormatAllowed(
@@ -28,6 +41,9 @@ export function assertFormatAllowed(
 ): void {
   const workspace = readDb().workspaces.find((ws) => ws._id === workspaceId);
   if (!workspace) throw new Error("Workspace not found");
+  if (!["active", "trialing"].includes(workspace.subscriptionStatus)) {
+    throw new Error("The workspace subscription is not active. Restore the plan before rendering videos.");
+  }
   if (!getPlanDefinition(workspace.planId).allowedFormats.includes(format)) {
     throw new Error(`${getPlanDefinition(workspace.planId).name} does not allow ${format} video renders.`);
   }
@@ -95,6 +111,7 @@ export function applyPlanUpgrade(input: {
   readonly billingInterval: BillingInterval;
   readonly provider: "stripe" | "sandbox" | "razorpay";
   readonly subscriptionId?: string;
+  readonly paymentReference?: string;
 }): { readonly workspace: WorkspaceDoc; readonly invoice: BillingInvoiceDoc | null } {
   const plan = getPlanDefinition(input.planId);
   const nowIso = new Date().toISOString();
@@ -111,11 +128,22 @@ export function applyPlanUpgrade(input: {
     if (idx < 0) throw new Error("Workspace not found");
     const current = db.workspaces[idx];
 
+    if (input.paymentReference) {
+      const priorInvoice = db.billing_invoices.find(
+        (invoice) => invoice.workspaceId === input.workspaceId && invoice.providerReference === input.paymentReference,
+      );
+      if (priorInvoice) {
+        updatedWs = current;
+        createdInvoice = priorInvoice;
+        return;
+      }
+    }
+
     const topup = Math.max(0, plan.monthlyCredits - current.creditsBalance);
     const nextCredits =
       plan.id === "starter"
         ? Math.max(current.creditsBalance, plan.monthlyCredits)
-        : current.creditsBalance + plan.monthlyCredits;
+        : current.creditsBalance + plan.monthlyCredits * (input.billingInterval === "yearly" ? 12 : 1);
 
     updatedWs = {
       ...current,
@@ -131,6 +159,16 @@ export function applyPlanUpgrade(input: {
       updatedAt: nowIso,
     };
     db.workspaces[idx] = updatedWs;
+
+    // Raise an inherited default daily upload allowance when a plan is upgraded,
+    // while preserving a channel's intentionally lower custom limit.
+    if (plan.maxDailyPublishes > current.dailyPublishLimit) {
+      db.youtube_channels = db.youtube_channels.map((channel) =>
+        channel.workspaceId === input.workspaceId && channel.dailyLimit === current.dailyPublishLimit
+          ? { ...channel, dailyLimit: plan.maxDailyPublishes, updatedAt: nowIso }
+          : channel,
+      );
+    }
 
     const setIdx = db.automation_settings.findIndex(
       (s) => s.workspaceId === input.workspaceId,
@@ -152,13 +190,14 @@ export function applyPlanUpgrade(input: {
     }
 
     if (plan.id !== "starter") {
+      const planCredits = plan.monthlyCredits * (input.billingInterval === "yearly" ? 12 : 1);
       db.credit_transactions.unshift({
         _id: `tx_${crypto.randomUUID().slice(0, 8)}`,
         workspaceId: input.workspaceId,
-        amount: plan.monthlyCredits,
+        amount: planCredits,
         balanceAfter: nextCredits,
         reason: `${plan.name} (${input.billingInterval}) plan credits added`,
-        referenceId: plan.id,
+        referenceId: input.paymentReference || `${plan.id}:${nowIso}`,
         createdAt: nowIso,
       });
 
@@ -181,6 +220,7 @@ export function applyPlanUpgrade(input: {
         periodStart: nowIso,
         periodEnd,
         provider: input.provider,
+        providerReference: input.paymentReference,
         createdAt: nowIso,
       };
       db.billing_invoices.unshift(createdInvoice);
@@ -210,6 +250,7 @@ export function applyCreditPackPurchase(input: {
   readonly workspaceId: string;
   readonly packId: string;
   readonly provider: "stripe" | "sandbox" | "razorpay";
+  readonly paymentReference?: string;
 }): { readonly workspace: WorkspaceDoc; readonly invoice: BillingInvoiceDoc } {
   const pack = CREDIT_PACKS.find((p) => p.id === input.packId);
   if (!pack) {
@@ -223,6 +264,16 @@ export function applyCreditPackPurchase(input: {
     const idx = db.workspaces.findIndex((w) => w._id === input.workspaceId);
     if (idx < 0) throw new Error("Workspace not found");
     const ws = db.workspaces[idx];
+    if (input.paymentReference) {
+      const priorInvoice = db.billing_invoices.find(
+        (invoice) => invoice.workspaceId === input.workspaceId && invoice.providerReference === input.paymentReference,
+      );
+      if (priorInvoice) {
+        updatedWs = ws;
+        createdInvoice = priorInvoice;
+        return;
+      }
+    }
     const nextBalance = ws.creditsBalance + pack.credits;
 
     updatedWs = {
@@ -238,7 +289,7 @@ export function applyCreditPackPurchase(input: {
       amount: pack.credits,
       balanceAfter: nextBalance,
       reason: `Purchased ${pack.name} (+${pack.credits} credits)`,
-      referenceId: pack.id,
+      referenceId: input.paymentReference || `${pack.id}:${nowIso}`,
       createdAt: nowIso,
     });
 
@@ -256,6 +307,7 @@ export function applyCreditPackPurchase(input: {
       periodStart: nowIso,
       periodEnd: nowIso,
       provider: input.provider,
+      providerReference: input.paymentReference,
       createdAt: nowIso,
     };
     db.billing_invoices.unshift(createdInvoice);
@@ -295,6 +347,9 @@ export async function createStripeCheckoutUrl(input: {
       "line_items[0][price_data][recurring][interval]",
       input.metadata.billingInterval === "yearly" ? "year" : "month",
     );
+    for (const [key, value] of Object.entries(input.metadata)) {
+      params.set(`subscription_data[metadata][${key}]`, value);
+    }
   }
   for (const [k, v] of Object.entries(input.metadata)) {
     params.set(`metadata[${k}]`, v);
@@ -314,6 +369,18 @@ export async function createStripeCheckoutUrl(input: {
     throw new Error(data.error?.message || "Stripe checkout session failed");
   }
   return data.url;
+}
+
+export async function getStripeSubscriptionMetadata(subscriptionId: string): Promise<Record<string, string>> {
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  if (!stripeKey || !isStripeConfigured()) throw new Error("Live Stripe is not configured.");
+  const response = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+    headers: { Authorization: `Bearer ${stripeKey}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await response.json() as { metadata?: Record<string, string>; error?: { message?: string } };
+  if (!response.ok) throw new Error(data.error?.message || "Could not load Stripe subscription metadata.");
+  return data.metadata || {};
 }
 
 export function verifyStripeWebhookSignature(

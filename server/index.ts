@@ -30,6 +30,7 @@ import {
   assertChannelSlotAvailable,
   assertFormatAllowed,
   createStripeCheckoutUrl,
+  getStripeSubscriptionMetadata,
   isStripeConfigured,
   verifyStripeWebhookSignature,
 } from "./services/billingService";
@@ -193,22 +194,26 @@ app.use(
 app.post(
   "/api/billing/webhook/stripe",
   express.raw({ type: "application/json" }),
-  (req, res) => {
+  async (req, res) => {
     const rawBody = Buffer.isBuffer(req.body)
       ? req.body.toString("utf8")
       : JSON.stringify(req.body);
     const sig = String(req.headers["stripe-signature"] ?? "");
-    if (!verifyStripeWebhookSignature(rawBody, sig)) {
+    if (!isStripeConfigured() || !verifyStripeWebhookSignature(rawBody, sig)) {
       res.status(400).send("Invalid Stripe signature");
       return;
     }
 
     try {
       const event = JSON.parse(rawBody) as {
+        id?: string;
         type: string;
         data?: {
           object?: {
-            subscription?: string;
+            id?: string;
+            payment_status?: string;
+            subscription?: string | { id?: string } | null;
+            billing_reason?: string;
             metadata?: Record<string, string>;
           };
         };
@@ -216,19 +221,46 @@ app.post(
       if (event.type === "checkout.session.completed") {
         const meta = event.data?.object?.metadata ?? {};
         const workspaceId = meta.workspaceId;
-        if (workspaceId && meta.kind === "plan" && meta.planId) {
+        const session = event.data?.object;
+        const paid = session?.payment_status === "paid";
+        const paymentReference = session?.id ? `stripe-checkout:${session.id}` : event.id ? `stripe-event:${event.id}` : undefined;
+        const sessionSubscription = session?.subscription;
+        const subscriptionId = typeof sessionSubscription === "string" ? sessionSubscription : sessionSubscription?.id;
+        if (paid && workspaceId && meta.kind === "plan" && meta.planId) {
           applyPlanUpgrade({
             workspaceId,
             planId: meta.planId as PlanId,
             billingInterval: (meta.billingInterval as BillingInterval) || "monthly",
             provider: "stripe",
-            subscriptionId: event.data?.object?.subscription,
+            subscriptionId,
+            paymentReference,
           });
-        } else if (workspaceId && meta.kind === "credits" && meta.packId) {
+        } else if (paid && workspaceId && meta.kind === "credits" && meta.packId) {
           applyCreditPackPurchase({
             workspaceId,
             packId: meta.packId,
             provider: "stripe",
+            paymentReference,
+          });
+        }
+      } else if (event.type === "invoice.paid" && event.data?.object?.billing_reason === "subscription_cycle") {
+        const invoice = event.data!.object! as {
+          id?: string;
+          subscription?: string | { id?: string } | null;
+          parent?: { subscription_details?: { subscription?: string | { id?: string } | null } };
+        };
+        const subscriptionValue = invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
+        const subscriptionId = typeof subscriptionValue === "string" ? subscriptionValue : subscriptionValue?.id;
+        if (!subscriptionId || !invoice.id) throw new Error("Stripe renewal invoice is missing its subscription or invoice ID.");
+        const meta = await getStripeSubscriptionMetadata(subscriptionId);
+        if (meta.workspaceId && meta.planId && PLANS[meta.planId as PlanId]) {
+          applyPlanUpgrade({
+            workspaceId: meta.workspaceId,
+            planId: meta.planId as PlanId,
+            billingInterval: (meta.billingInterval as BillingInterval) || "monthly",
+            provider: "stripe",
+            subscriptionId,
+            paymentReference: `stripe-invoice:${invoice.id}`,
           });
         }
       }
@@ -822,13 +854,26 @@ app.post("/api/billing/checkout", requireAuth, async (req: AuthenticatedRequest,
 
   try {
     const plan = getPlanDefinition(planId);
+    if (plan.id === "starter") {
+      const current = req.workspace!;
+      if (current.planId !== "starter") {
+        res.status(409).json({ error: "To downgrade a paid subscription, cancel it in your billing provider first. Your paid plan remains active through the current billing period." });
+        return;
+      }
+      res.json({ mode: "free", workspace: current });
+      return;
+    }
+    if (!isStripeConfigured()) {
+      res.status(503).json({ error: "Paid plan checkout is unavailable until live Stripe keys and the production webhook are configured. No plan or credits were changed." });
+      return;
+    }
     const origin = getRequestPublicOrigin(req);
     const amountUsd =
       billingInterval === "yearly"
         ? plan.priceYearlyMonthlyUsd * 12
         : plan.priceMonthlyUsd;
 
-    if (plan.id !== "starter" && isStripeConfigured()) {
+    {
       const checkoutUrl = await createStripeCheckoutUrl({
         workspaceId: req.workspaceId!,
         userEmail: req.authUser!.email,
@@ -845,21 +890,13 @@ app.post("/api/billing/checkout", requireAuth, async (req: AuthenticatedRequest,
           billingInterval,
         },
       });
+      if (!checkoutUrl) {
+        res.status(503).json({ error: "Stripe did not create a checkout session. No plan or credits were changed." });
+        return;
+      }
       res.json({ mode: "stripe", checkoutUrl });
       return;
     }
-
-    const result = applyPlanUpgrade({
-      workspaceId: req.workspaceId!,
-      planId,
-      billingInterval,
-      provider: "sandbox",
-    });
-    res.json({
-      mode: "sandbox",
-      workspace: result.workspace,
-      invoice: result.invoice,
-    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : String(err),
@@ -876,7 +913,11 @@ app.post("/api/billing/credits/topup", requireAuth, async (req: AuthenticatedReq
   }
 
   try {
-    if (isStripeConfigured()) {
+    if (!isStripeConfigured()) {
+      res.status(503).json({ error: "Credit purchases are unavailable until live Stripe keys and the production webhook are configured. No credits were added." });
+      return;
+    }
+    {
       const origin = getRequestPublicOrigin(req);
       const checkoutUrl = await createStripeCheckoutUrl({
         workspaceId: req.workspaceId!,
@@ -893,20 +934,13 @@ app.post("/api/billing/credits/topup", requireAuth, async (req: AuthenticatedReq
           packId: pack.id,
         },
       });
+      if (!checkoutUrl) {
+        res.status(503).json({ error: "Stripe did not create a checkout session. No credits were added." });
+        return;
+      }
       res.json({ mode: "stripe", checkoutUrl });
       return;
     }
-
-    const result = applyCreditPackPurchase({
-      workspaceId: req.workspaceId!,
-      packId,
-      provider: "sandbox",
-    });
-    res.json({
-      mode: "sandbox",
-      workspace: result.workspace,
-      invoice: result.invoice,
-    });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : String(err),
@@ -915,21 +949,24 @@ app.post("/api/billing/credits/topup", requireAuth, async (req: AuthenticatedReq
 });
 
 app.post("/api/billing/razorpay/order", requireAuth, async (req: AuthenticatedRequest, res) => {
-  const { planId, packId, billingInterval = "monthly" } = req.body as {
+  const { planId, packId } = req.body as {
     planId?: PlanId;
     packId?: string;
-    billingInterval?: BillingInterval;
   };
 
   try {
+    if (planId) {
+      res.status(400).json({ error: "Plan subscriptions must use Stripe Checkout so renewals and monthly plan credits stay synchronized. Razorpay supports one-time credit packs only." });
+      return;
+    }
+    if (process.env.NODE_ENV === "production" && getRazorpayStatus().mode !== "live") {
+      res.status(503).json({ error: "Only live Razorpay keys are accepted in production. No plan or credits were changed." });
+      return;
+    }
     let amountUsd = 0;
     let label = "";
 
-    if (planId && PLANS[planId]) {
-      const plan = getPlanDefinition(planId);
-      amountUsd = billingInterval === "yearly" ? plan.priceYearlyMonthlyUsd * 12 : plan.priceMonthlyUsd;
-      label = `MyYTStudio ${plan.name} (${billingInterval})`;
-    } else if (packId) {
+    if (packId) {
       const pack = CREDIT_PACKS.find((p) => p.id === packId);
       if (!pack) {
         res.status(400).json({ error: "Invalid pack ID" });
@@ -957,13 +994,7 @@ app.post("/api/billing/razorpay/order", requireAuth, async (req: AuthenticatedRe
     });
 
     if (!rzpOrder.success) {
-      // Fallback sandbox if Razorpay test keys reject authentication
-      res.json({
-        mode: "sandbox_fallback",
-        message: "Razorpay order skipped or in test mode. Fallback to instant sandbox activation.",
-        amountInr,
-        amountUsd,
-      });
+      res.status(502).json({ error: rzpOrder.error || "Razorpay could not create a live payment order. No plan or credits were changed." });
       return;
     }
 
@@ -996,6 +1027,16 @@ app.post("/api/billing/razorpay/verify", requireAuth, async (req: AuthenticatedR
     billingInterval?: BillingInterval;
   };
 
+  if (process.env.NODE_ENV === "production" && getRazorpayStatus().mode !== "live") {
+    res.status(503).json({ error: "Only live Razorpay keys are accepted in production." });
+    return;
+  }
+
+  if (planId) {
+    res.status(400).json({ error: "Razorpay plan activation is disabled. Use Stripe subscription checkout so plan renewals and credits stay in sync." });
+    return;
+  }
+
   const valid = verifyRazorpaySignature({ orderId, paymentId, signature });
   if (!valid) {
     res.status(400).json({ error: "Invalid Razorpay payment signature." });
@@ -1009,6 +1050,7 @@ app.post("/api/billing/razorpay/verify", requireAuth, async (req: AuthenticatedR
         planId,
         billingInterval,
         provider: "razorpay",
+        paymentReference: `razorpay-payment:${paymentId}`,
       });
       res.json({ ok: true, workspace: result.workspace, invoice: result.invoice });
     } else if (packId) {
@@ -1016,6 +1058,7 @@ app.post("/api/billing/razorpay/verify", requireAuth, async (req: AuthenticatedR
         workspaceId: req.workspaceId!,
         packId,
         provider: "razorpay",
+        paymentReference: `razorpay-payment:${paymentId}`,
       });
       res.json({ ok: true, workspace: result.workspace, invoice: result.invoice });
     } else {
@@ -1309,6 +1352,15 @@ app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {
     return;
   }
 
+  if (defaultFormat !== "short" && defaultFormat !== "long-form") {
+    res.status(400).json({ error: "Choose a supported channel format." });
+    return;
+  }
+  if (!getPlanDefinition(req.workspace!.planId).allowedFormats.includes(defaultFormat)) {
+    res.status(403).json({ error: `${getPlanDefinition(req.workspace!.planId).name} does not include ${defaultFormat} video rendering. Upgrade your plan to use this format.` });
+    return;
+  }
+
   try {
     assertChannelSlotAvailable(req.workspaceId!);
   } catch (err) {
@@ -1329,7 +1381,7 @@ app.post("/api/channels", requireAuth, (req: AuthenticatedRequest, res) => {
       niche,
       language: "en",
       defaultFormat,
-      dailyLimit: 1,
+      dailyLimit: req.workspace!.dailyPublishLimit,
       connected: false,
       oauthEmail: null,
       brandingColor,
@@ -1401,7 +1453,12 @@ app.patch("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest, 
     return;
   }
 
-  const parsedDailyLimit = dailyLimit !== undefined ? Math.max(1, Math.min(50, Math.round(Number(dailyLimit) || 5))) : undefined;
+  const channelPlan = getPlanDefinition(req.workspace!.planId);
+  if (defaultFormat && !channelPlan.allowedFormats.includes(defaultFormat)) {
+    res.status(403).json({ error: `${channelPlan.name} does not include ${defaultFormat} video rendering.` });
+    return;
+  }
+  const parsedDailyLimit = dailyLimit !== undefined ? Math.max(1, Math.min(channelPlan.maxDailyPublishes, Math.round(Number(dailyLimit) || 1))) : undefined;
   const parsedGapHours = uploadGapHours !== undefined ? Math.max(1, Math.min(48, Number(uploadGapHours) || 3)) : undefined;
   const parsedLeadMins = uploadLeadMinutes !== undefined ? Math.max(15, Math.min(180, Math.round(Number(uploadLeadMinutes) || 60))) : undefined;
 
@@ -1461,16 +1518,24 @@ app.delete("/api/channels/:channelKey", requireAuth, (req: AuthenticatedRequest,
 
 app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res) => {
   const db = readDb();
-  let channelKey = String(req.query.channelKey ?? "channel_A").trim();
+  let channelKey = String(req.query.channelKey ?? "").trim();
   const userChannels = db.youtube_channels.filter((c) => c.workspaceId === req.workspaceId);
 
   if (!channelKey) {
-    channelKey = userChannels[0]?.channelKey || `channel_${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+    channelKey = userChannels.find((channel) => !channel.connected)?.channelKey
+      || userChannels[0]?.channelKey
+      || `channel_${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
   }
 
   const ownsChannel = userChannels.some((c) => c.channelKey === channelKey);
   if (!ownsChannel) {
-    // Auto-create channel slot for this workspace so ANY user can connect their YouTube channel with 1 click
+    try {
+      assertChannelSlotAvailable(req.workspaceId!);
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : "Your plan cannot add another YouTube channel." });
+      return;
+    }
+    // Allocate a plan-limited slot before starting OAuth.
     const nowIso = new Date().toISOString();
     updateDb((draft) => {
       draft.youtube_channels.push({
@@ -1482,7 +1547,7 @@ app.get("/api/youtube/oauth/start", requireAuth, (req: AuthenticatedRequest, res
         niche: "Business stories",
         language: "en",
         defaultFormat: "short",
-        dailyLimit: 8,
+        dailyLimit: getPlanDefinition(req.workspace!.planId).maxDailyPublishes,
         connected: false,
         oauthEmail: null,
         brandingColor: "#F59E0B",

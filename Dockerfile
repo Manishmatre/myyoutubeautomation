@@ -1,4 +1,5 @@
 FROM node:22-bookworm-slim
+ENV NODE_ENV=production
 
 # System libraries required by Chromium/Remotion headless rendering, FFmpeg, and yt-dlp media extraction
 RUN apt-get update && apt-get install -y --no-install-recommends \

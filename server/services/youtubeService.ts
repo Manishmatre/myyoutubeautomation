@@ -279,7 +279,12 @@ export async function handleYouTubeOAuthCallback(
 
   updateDb((db) => {
     let pendingSlot = db.youtube_channels.find((channel) => channel.workspaceId === workspaceId && channel.channelKey === channelKey);
+    const workspace = db.workspaces.find((item) => item._id === workspaceId);
+    const channelLimit = Math.max(1, workspace?.channelsLimit || 1);
     if (!pendingSlot) {
+      if (db.youtube_channels.filter((channel) => channel.workspaceId === workspaceId).length >= channelLimit) {
+        throw new Error(`Your current plan allows up to ${channelLimit} YouTube channel${channelLimit === 1 ? "" : "s"}. Upgrade your plan to connect another channel.`);
+      }
       pendingSlot = {
         _id: `ch_${crypto.randomUUID().slice(0, 8)}`,
         workspaceId,
@@ -289,7 +294,7 @@ export async function handleYouTubeOAuthCallback(
         niche: "Business stories",
         language: "en",
         defaultFormat: "short",
-        dailyLimit: 8,
+        dailyLimit: Math.max(1, workspace?.dailyPublishLimit || 1),
         connected: false,
         oauthEmail,
         brandingColor: "#8247FF",
@@ -306,6 +311,10 @@ export async function handleYouTubeOAuthCallback(
       const customUrl = discovered.snippet?.customUrl || null;
       let channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelId === id);
       let shouldUpdateAuthorization = false;
+      if (!channel && !canUsePendingSlot && db.youtube_channels.filter((item) => item.workspaceId === workspaceId).length >= channelLimit) {
+        console.warn(`[YouTube OAuth] Skipping ${discovered.snippet?.title || id}: workspace channel plan limit reached.`);
+        continue;
+      }
       if (!channel && canUsePendingSlot) {
         channel = {
           ...pendingSlot,

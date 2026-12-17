@@ -169,7 +169,25 @@ export async function renderThumbnailForProject(
   return { thumbnailPath, thumbnailUrl };
 }
 
-export async function renderProjectVideo(
+const activeProjectRenders = new Map<string, Promise<RenderedVideoDoc>>();
+
+export function renderProjectVideo(
+  projectId: string,
+  workspaceId: string,
+): Promise<RenderedVideoDoc> {
+  const key = `${workspaceId}:${projectId}`;
+  const active = activeProjectRenders.get(key);
+  if (active) return active;
+
+  const render = renderProjectVideoOnce(projectId, workspaceId);
+  activeProjectRenders.set(key, render);
+  void render.finally(() => {
+    if (activeProjectRenders.get(key) === render) activeProjectRenders.delete(key);
+  }).catch(() => {});
+  return render;
+}
+
+async function renderProjectVideoOnce(
   projectId: string,
   workspaceId: string,
 ): Promise<RenderedVideoDoc> {
@@ -182,10 +200,11 @@ export async function renderProjectVideo(
   }
 
   let deductedCredits = 0;
+  const renderAttemptReference = `${project._id}:${crypto.randomUUID()}`;
   setRenderProgress(projectId, { status: "rendering", phase: "Checking plan & credits", progress: 1 });
   try {
     assertFormatAllowed(workspaceId, project.format);
-    deductedCredits = consumeRenderCredits(workspaceId, project.format, project._id);
+    deductedCredits = consumeRenderCredits(workspaceId, project.format, renderAttemptReference);
     setRenderProgress(projectId, { status: "rendering", phase: "Preparing narration", progress: 3 });
     fs.mkdirSync(OUT_DIR, { recursive: true });
     const fileName = `${project.compositionId}-${project._id}.mp4`;
@@ -323,7 +342,7 @@ export async function renderProjectVideo(
       progress: 0,
       error: err instanceof Error ? err.message : String(err),
     });
-    refundRenderCredits(workspaceId, deductedCredits, project._id);
+    refundRenderCredits(workspaceId, deductedCredits, renderAttemptReference);
     throw err;
   }
 }

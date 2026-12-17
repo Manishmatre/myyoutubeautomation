@@ -10,6 +10,7 @@ const activeChannelWorkers = new Set<string>();
 const activeMetaJobs = new Set<string>();
 const channelQuotaCooldownUntil = new Map<string, number>();
 const jobRetryAfter = new Map<string, number>();
+const publicationCheckAfter = new Map<string, number>();
 
 function workerLockKey(workspaceId: string, channelKey: string): string {
   return `${workspaceId}:${channelKey}`;
@@ -650,31 +651,58 @@ export async function publishJobNow(jobId: string, workspaceId: string): Promise
 }
 
 export function startAutomationScheduler(): void {
-  setInterval(() => {
+  const scheduleTick = () => {
     const db = readDb();
     const now = Date.now();
     for (const job of (db.social_publishing_jobs || []).filter((item) => item.status === "scheduled" && Date.parse(item.publishAt) <= now && !activeMetaJobs.has(item._id))) {
       activeMetaJobs.add(job._id);
       runMetaPublishingJob(job._id, job.workspaceId).catch((error) => console.error(`[Scheduler] Meta job ${job._id} failed:`, error)).finally(() => activeMetaJobs.delete(job._id));
     }
-    const enabledWorkspaces = new Set(
-      db.automation_settings
-        .filter((s) => s.schedulerRunning && s.publishingMode === "fully-automatic")
-        .map((s) => s.workspaceId),
-    );
     const activeSubscriptions = new Set(
       db.workspaces
         .filter((w) => w.subscriptionStatus !== "canceled")
         .map((w) => w._id),
     );
 
+    // Recover uploads interrupted by a process/container restart. Upload progress updates
+    // updatedAt, so only an upload with no progress for five minutes is considered stale.
+    // YouTube has no idempotency key for videos.insert, so a crash after remote acceptance
+    // but before saving its video ID can require manual duplicate cleanup.
+    const staleUploadCutoff = now - 5 * 60_000;
+    const staleUploadIds = db.publishing_jobs
+      .filter((job) =>
+        job.status === "uploading" &&
+        !job.youtubeVideoId &&
+        Date.parse(job.updatedAt) < staleUploadCutoff &&
+        !activeChannelWorkers.has(workerLockKey(job.workspaceId, job.channelKey)),
+      )
+      .map((job) => job._id);
+    if (staleUploadIds.length > 0) {
+      updateDb((draft) => {
+        const staleIds = new Set(staleUploadIds);
+        draft.publishing_jobs = draft.publishing_jobs.map((job) =>
+          staleIds.has(job._id) && job.status === "uploading" && !job.youtubeVideoId
+            ? {
+              ...job,
+              status: "ready",
+              uploadProgressPct: 0,
+              retryCount: job.retryCount + 1,
+              lastError: "Upload was interrupted before completion. The background scheduler is retrying it.",
+              updatedAt: new Date().toISOString(),
+            }
+            : job,
+        );
+      });
+    }
+    const currentDb = staleUploadIds.length > 0 ? readDb() : db;
+
     // Strict Just-In-Time (JIT) Upload: ONLY upload to YouTube within the channel's lead window
     // (default 1 hour / 60 minutes before scheduled publishAt) and strictly respect per-channel dailyLimit.
     // Never bulk-upload all future scheduled videos at once.
     const oneDayAgo = now - 24 * 60 * 60 * 1000;
     const channelConfigByKey = new Map<string, { leadMs: number; dailyLimit: number }>();
-    for (const c of db.youtube_channels) {
-      const hasToken = db.youtube_tokens.some((t) => t.workspaceId === c.workspaceId && t.channelKey === c.channelKey);
+    for (const c of currentDb.youtube_channels) {
+      const hasToken = currentDb.youtube_tokens.some((t) => t.workspaceId === c.workspaceId && t.channelKey === c.channelKey);
       if (c.connected && hasToken) {
         channelConfigByKey.set(workerLockKey(c.workspaceId, c.channelKey), {
           leadMs: Math.max(15, c.uploadLeadMinutes ?? 60) * 60_000,
@@ -684,14 +712,14 @@ export function startAutomationScheduler(): void {
     }
 
     const recentUploadCountByChannel = new Map<string, number>();
-    for (const j of db.publishing_jobs) {
+    for (const j of currentDb.publishing_jobs) {
       if (j.youtubeVideoId && Date.parse(j.updatedAt) >= oneDayAgo) {
         const key = workerLockKey(j.workspaceId, j.channelKey);
         recentUploadCountByChannel.set(key, (recentUploadCountByChannel.get(key) || 0) + 1);
       }
     }
 
-    const dueJobs = db.publishing_jobs
+    const dueJobs = currentDb.publishing_jobs
       .filter((j) => {
         const lockKey = workerLockKey(j.workspaceId, j.channelKey);
         const cfg = channelConfigByKey.get(lockKey);
@@ -699,7 +727,6 @@ export function startAutomationScheduler(): void {
         const publishMs = Date.parse(j.publishAt);
         const recentCount = recentUploadCountByChannel.get(lockKey) || 0;
         return (
-          enabledWorkspaces.has(j.workspaceId) &&
           activeSubscriptions.has(j.workspaceId) &&
           (j.status === "scheduled" || j.status === "ready") &&
           !j.youtubeVideoId &&
@@ -712,16 +739,27 @@ export function startAutomationScheduler(): void {
         );
       })
       .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt));
-    const dueScheduledUploads = db.publishing_jobs.filter((job) =>
-      job.status === "scheduled" &&
-      Boolean(job.youtubeVideoId) &&
-      Date.parse(job.publishAt) <= now &&
-      !activeChannelWorkers.has(workerLockKey(job.workspaceId, job.channelKey)),
-    );
+    const dueScheduledUploads = currentDb.publishing_jobs
+      .filter((job) =>
+        job.status === "scheduled" &&
+        Boolean(job.youtubeVideoId) &&
+        Date.parse(job.publishAt) <= now &&
+        (publicationCheckAfter.get(job._id) ?? 0) <= now &&
+        !activeChannelWorkers.has(workerLockKey(job.workspaceId, job.channelKey)),
+      )
+      .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt));
+    const nextReconciliationByChannel = new Map<string, (typeof dueScheduledUploads)[number]>();
     for (const job of dueScheduledUploads) {
-      activeChannelWorkers.add(workerLockKey(job.workspaceId, job.channelKey));
+      const key = workerLockKey(job.workspaceId, job.channelKey);
+      if (!nextReconciliationByChannel.has(key)) nextReconciliationByChannel.set(key, job);
+    }
+    for (const job of nextReconciliationByChannel.values()) {
+      const lockKey = workerLockKey(job.workspaceId, job.channelKey);
+      activeChannelWorkers.add(lockKey);
+      publicationCheckAfter.set(job._id, now + 60_000);
       isYouTubeVideoPublic(job).then((published) => {
         if (!published) return;
+        publicationCheckAfter.delete(job._id);
         const publishedAt = new Date().toISOString();
         updateDb((draft) => {
           const jobIndex = draft.publishing_jobs.findIndex((item) => item._id === job._id && item.workspaceId === job.workspaceId);
@@ -735,7 +773,7 @@ export function startAutomationScheduler(): void {
         const publishedChannel = readDb().youtube_channels.find((c) => c.workspaceId === job.workspaceId && c.channelKey === job.channelKey);
         void triggerAutoFirstComment(job, publishedChannel);
       }).catch((error) => console.error(`[Scheduler] Could not reconcile YouTube schedule ${job._id}:`, error))
-        .finally(() => activeChannelWorkers.delete(workerLockKey(job.workspaceId, job.channelKey)));
+        .finally(() => activeChannelWorkers.delete(lockKey));
     }
     const nextByChannel = new Map<string, (typeof dueJobs)[number]>();
     for (const job of dueJobs) {
@@ -747,5 +785,9 @@ export function startAutomationScheduler(): void {
         console.error(`[Scheduler] Job ${job._id} failed:`, err);
       });
     }
-  }, 10_000);
+  };
+  // Catch up immediately after boot, then poll even when no creator is logged in.
+  // Publishing runs on the VPS; an open browser is not required.
+  scheduleTick();
+  setInterval(scheduleTick, 10_000);
 }

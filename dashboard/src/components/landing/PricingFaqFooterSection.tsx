@@ -29,7 +29,7 @@ const FAQS = [
   },
   {
     q: "How do plan upgrades and credit packs work?",
-    a: "Stripe Checkout handles live card billing, subscriptions, and credit packs automatically. Until live Stripe keys are activated, built-in Instant Preview Upgrade lets you test plans, packs, and invoices immediately.",
+    a: "Paid plans and credit packs are enabled only when live checkout and payment confirmation are configured. Credits are added after the payment provider confirms payment; changing plans in the interface never grants unpaid credits.",
   },
 ];
 

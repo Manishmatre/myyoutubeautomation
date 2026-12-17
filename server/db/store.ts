@@ -34,8 +34,8 @@ function createFounderWorkspace(nowIso: string, ownerUserId = "pending_owner"): 
     planId: "creator",
     subscriptionStatus: "active",
     billingInterval: "monthly",
-    creditsBalance: 0,
-    creditsMonthlyAllowance: 0,
+    creditsBalance: creatorPlan.monthlyCredits,
+    creditsMonthlyAllowance: creatorPlan.monthlyCredits,
     channelsLimit: creatorPlan.maxChannels,
     dailyPublishLimit: creatorPlan.maxDailyPublishes,
     billingCustomerId: null,
@@ -56,7 +56,15 @@ function createInitialDb(): ViralMotionDatabase {
   return {
     users: [],
     workspaces: [founderWs],
-    credit_transactions: [],
+    credit_transactions: [{
+      _id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+      workspaceId: founderWs._id,
+      amount: founderWs.creditsBalance,
+      balanceAfter: founderWs.creditsBalance,
+      reason: "Founder Creator plan monthly credits",
+      referenceId: "founder-initial-credits",
+      createdAt: nowIso,
+    }],
     billing_invoices: [],
     api_keys: [],
     webhook_endpoints: [],
@@ -103,14 +111,28 @@ function migrateLegacyDb(rawObj: Record<string, unknown>): {
     });
 
   const workspaces = ensureArray<WorkspaceDoc>("workspaces");
+  let seededFounderWorkspace = false;
   if (workspaces.length === 0) {
     workspaces.push(createFounderWorkspace(nowIso));
     changed = true;
+    seededFounderWorkspace = true;
   }
 
   const creditTx = ensureArray<ViralMotionDatabase["credit_transactions"][number]>(
     "credit_transactions",
   );
+  if (seededFounderWorkspace) {
+    const founder = workspaces[0];
+    creditTx.push({
+      _id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+      workspaceId: founder._id,
+      amount: founder.creditsBalance,
+      balanceAfter: founder.creditsBalance,
+      reason: "Founder Creator plan monthly credits",
+      referenceId: "founder-initial-credits",
+      createdAt: nowIso,
+    });
+  }
 
   const db: ViralMotionDatabase = {
     users: ensureArray("users"),
@@ -217,12 +239,32 @@ export function provisionWorkspaceInDb(
   // Only an explicitly configured platform owner may claim the platform workspace.
   if (founderWsIdx >= 0 && ownerEmailEnv && input.email.toLowerCase() === ownerEmailEnv) {
     const nowIso = new Date().toISOString();
+    const founderPlan = getPlanDefinition("creator");
+    const founder = db.workspaces[founderWsIdx];
+    const initializeFounderCredits = founder.creditsBalance <= 0 && founder.creditsMonthlyAllowance <= 0;
     const updated: WorkspaceDoc = {
-      ...db.workspaces[founderWsIdx],
+      ...founder,
       ownerUserId: input.userId,
+      ...(initializeFounderCredits ? {
+        creditsBalance: founderPlan.monthlyCredits,
+        creditsMonthlyAllowance: founderPlan.monthlyCredits,
+        channelsLimit: founderPlan.maxChannels,
+        dailyPublishLimit: founderPlan.maxDailyPublishes,
+      } : {}),
       updatedAt: nowIso,
     };
     db.workspaces[founderWsIdx] = updated;
+    if (initializeFounderCredits && !db.credit_transactions.some((transaction) => transaction.workspaceId === founder._id && transaction.referenceId === "founder-initial-credits")) {
+      db.credit_transactions.unshift({
+        _id: `tx_${crypto.randomUUID().slice(0, 8)}`,
+        workspaceId: founder._id,
+        amount: founderPlan.monthlyCredits,
+        balanceAfter: updated.creditsBalance,
+        reason: "Founder Creator plan monthly credits",
+        referenceId: "founder-initial-credits",
+        createdAt: nowIso,
+      });
+    }
     return updated;
   }
 

@@ -101,6 +101,7 @@ export type BillingInvoiceDoc = {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly provider: "stripe" | "sandbox" | "razorpay";
+  readonly providerReference?: string;
   readonly createdAt: string;
 };
 
