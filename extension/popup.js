@@ -857,14 +857,22 @@ function renderBackgroundTaskState(task) {
       );
     } else {
       const studioUrl = task.serverUrl || DEFAULT_SERVER_URL;
+      const failedItems = Array.isArray(task.failedItems) ? task.failedItems : [];
+      const failedDetails = failedItems.length
+        ? `<details style="margin-top:10px"><summary>Why videos failed (${task.failed || failedItems.length})</summary><ul style="padding-left:18px">${failedItems.slice(0, 12).map((item) => `<li style="margin-top:6px"><strong>${escapeHtml(item.title || "Video")}</strong> · ${escapeHtml(item.reason || "Download failed")}<br><span style="font-size:10px;opacity:.8">${escapeHtml(item.source || "")}</span></li>`).join("")}</ul>${failedItems.length > 12 ? `<span>Showing first 12 of ${failedItems.length} failures.</span>` : ""}</details>`
+        : "";
       showResult(
-        `<strong>Success!</strong> ${task.message || `${task.imported || 0} video(s) scheduled!`}<br><br>` +
-        `<a href="${studioUrl}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View in YouTube Studio Content Table &rarr;</a>`,
-        "success",
+        `<strong>${Number(task.failed || 0) > 0 ? "Import finished with failures" : "Import complete"}</strong><br>${escapeHtml(task.message || `${task.imported || 0} video(s) scheduled!`)}<br><br>` +
+        `<a href="${escapeHtml(studioUrl)}" target="_blank" style="color:#c4b5fd; text-decoration:underline;">View scheduled videos in Studio &rarr;</a>${failedDetails}`,
+        Number(task.failed || 0) > 0 ? "error" : "success",
       );
     }
   } else if (task.status === "failed") {
-    showResult(`<strong>Error:</strong> ${task.error || task.message || "Background task failed."}`, "error");
+    const failedItems = Array.isArray(task.failedItems) ? task.failedItems : [];
+    const failedDetails = failedItems.length
+      ? `<details style="margin-top:10px"><summary>Per-video download errors (${task.failed || failedItems.length})</summary><ul style="padding-left:18px">${failedItems.slice(0, 12).map((item) => `<li style="margin-top:6px"><strong>${escapeHtml(item.title || "Video")}</strong> · ${escapeHtml(item.reason || "Download failed")}<br><span style="font-size:10px;opacity:.8">${escapeHtml(item.source || "")}</span></li>`).join("")}</ul>${failedItems.length > 12 ? `<span>Showing first 12 of ${failedItems.length} failures.</span>` : ""}</details>`
+      : "";
+    showResult(`<strong>Import failed:</strong> ${escapeHtml(task.error || task.message || "Background task failed.")}${failedDetails}`, "error");
   } else if (task.status === "cancelled") {
     const scheduled = Number(task.imported || 0);
     showResult(
@@ -951,4 +959,14 @@ bulkScheduleBtn.addEventListener("click", async () => {
 function showResult(message, type) {
   resultBox.className = `result-box ${type}`;
   resultBox.innerHTML = message;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
 }

@@ -32,6 +32,8 @@ export interface InstagramImportInput {
   readonly maxVideos?: number;
   readonly allowDuplicates?: boolean;
   readonly generateThumbnail?: boolean;
+  /** Transient cookie header supplied by the signed-in browser for this import only. */
+  readonly instagramCookie?: string;
 }
 
 export interface InstagramImportResult {
@@ -53,6 +55,7 @@ export interface AsyncImportJobState {
   importedCount: number;
   skippedCount: number;
   failedCount: number;
+  failedItems: Array<{ title: string; source: string; reason: string }>;
   currentMessage: string;
   error?: string;
   firstPublishAtIso?: string;
@@ -100,7 +103,7 @@ export function isValidMp4File(filePath: string): boolean {
   }
 }
 
-function downloadFileToDisk(url: string, destination: string, redirectCount = 0, signal?: AbortSignal): Promise<number> {
+function downloadFileToDisk(url: string, destination: string, redirectCount = 0, signal?: AbortSignal, instagramCookie?: string): Promise<number> {
   if (redirectCount > 5) {
     return Promise.reject(new Error("Too many redirects while downloading video."));
   }
@@ -114,22 +117,22 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0,
       return;
     }
 
-    const isIgHost = /instagram\.com|cdninstagram\.com|fbcdn\.net/i.test(parsedUrl.hostname);
+    const isIgHost = /(^|\.)instagram\.com$|(^|\.)cdninstagram\.com$|(^|\.)fbcdn\.net$/i.test(parsedUrl.hostname);
+    const requestHeaders: Record<string, string> = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Referer: isIgHost ? "https://www.instagram.com/" : `${parsedUrl.origin}/`,
+      Accept: "*/*",
+    };
+    // Instagram media links can be session-gated. Never forward cookies to a different host.
+    if (isIgHost && instagramCookie) requestHeaders.Cookie = instagramCookie;
     const client = parsedUrl.protocol === "http:" ? http : https;
     const request = client.get(
       url,
-      {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-          Referer: isIgHost ? "https://www.instagram.com/" : `${parsedUrl.origin}/`,
-          Accept: "*/*",
-        },
-      },
+      { headers: requestHeaders },
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           const redirectUrl = new URL(res.headers.location, url).toString();
-          downloadFileToDisk(redirectUrl, destination, redirectCount + 1, signal).then(resolve).catch(reject);
+          downloadFileToDisk(redirectUrl, destination, redirectCount + 1, signal, instagramCookie).then(resolve).catch(reject);
           return;
         }
         if (res.statusCode !== 200) {
@@ -205,15 +208,17 @@ function downloadFileToDisk(url: string, destination: string, redirectCount = 0,
   });
 }
 
-async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 2, signal?: AbortSignal): Promise<number> {
+async function downloadFileWithRetry(url: string, destination: string, maxAttempts = 2, signal?: AbortSignal, instagramCookie?: string): Promise<number> {
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await downloadFileToDisk(url, destination, 0, signal);
+      return await downloadFileToDisk(url, destination, 0, signal, instagramCookie);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       if (signal?.aborted) throw lastError;
-      console.warn(`[Download] Attempt ${attempt}/${maxAttempts} failed for ${url.slice(0, 80)}: ${lastError.message}`);
+      let sourceHost = "source";
+      try { sourceHost = new URL(url).hostname; } catch { /* Do not log raw signed URLs. */ }
+      console.warn(`[Download] Attempt ${attempt}/${maxAttempts} failed for ${sourceHost}: ${lastError.message}`);
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 600 * attempt));
       }
@@ -279,19 +284,21 @@ export async function downloadWithYtDlp(url: string, destination: string, cookie
  * Universal video resolver & downloader:
  * Tries direct download, embed shortcode resolution, yt-dlp, and normalization.
  */
-export async function downloadAnyVideoStream(url: string, destination: string, cookie?: string, signal?: AbortSignal): Promise<boolean> {
+export async function downloadAnyVideoStream(url: string, destination: string, cookie?: string, signal?: AbortSignal, onFailure?: (reason: string) => void): Promise<boolean> {
+  let lastDownloadError = "";
   try {
     const effectiveShortcode = extractShortcode(url);
 
     // 1. If direct MP4 or CDN URL, try direct download
     if (url.includes(".mp4") || url.includes("scontent") || url.includes("fbcdn")) {
       try {
-        await downloadFileWithRetry(url, destination, 2, signal);
+        await downloadFileWithRetry(url, destination, 3, signal, cookie);
         if (isValidMp4File(destination)) {
           await normalizeVideoFile(destination);
           return true;
         }
-      } catch {
+      } catch (error) {
+        lastDownloadError = error instanceof Error ? error.message : String(error);
         if (signal?.aborted) return false;
         // Fall through
       }
@@ -302,12 +309,13 @@ export async function downloadAnyVideoStream(url: string, destination: string, c
       const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
       if (resolved?.url) {
         try {
-        await downloadFileWithRetry(resolved.url, destination, 2, signal);
+        await downloadFileWithRetry(resolved.url, destination, 3, signal, cookie);
           if (isValidMp4File(destination)) {
             await normalizeVideoFile(destination);
             return true;
           }
-        } catch {
+        } catch (error) {
+          lastDownloadError = error instanceof Error ? error.message : String(error);
           if (signal?.aborted) return false;
           // Fall through
         }
@@ -325,19 +333,22 @@ export async function downloadAnyVideoStream(url: string, destination: string, c
     // 4. Final attempt: direct fetch on original url if not tried yet
     if (!url.includes(".mp4")) {
       try {
-        await downloadFileWithRetry(url, destination, 2, signal);
+        await downloadFileWithRetry(url, destination, 3, signal, cookie);
         if (isValidMp4File(destination)) {
           await normalizeVideoFile(destination);
           return true;
         }
-      } catch {
+      } catch (error) {
+        lastDownloadError = error instanceof Error ? error.message : String(error);
         // Failed
       }
     }
   } catch (err) {
-    console.warn(`[Video Download] Error downloading ${url}:`, err instanceof Error ? err.message : err);
+    lastDownloadError = err instanceof Error ? err.message : String(err);
+    console.warn(`[Video Download] Error downloading ${url}:`, lastDownloadError);
   }
 
+  onFailure?.(lastDownloadError || "Instagram did not provide a downloadable stream. The video may be private, removed, region-restricted, or need a refreshed Instagram session.");
   return false;
 }
 
@@ -979,6 +990,18 @@ async function runImportWorker(
   let slotCounter = 0;
   let nextItemIndex = 0;
   const CONCURRENCY = Math.min(4, Math.max(1, batchItems.length));
+  const recordFailure = (item: InstagramImportItem, index: number, reason: string) => {
+    if (!jobState) return;
+    let source = "Unknown source";
+    try {
+      const parsed = new URL(item.postUrl || item.url);
+      source = /(^|\.)instagram\.com$/i.test(parsed.hostname)
+        ? `${parsed.origin}${parsed.pathname}`
+        : parsed.hostname;
+    } catch { /* Keep the safe fallback label. */ }
+    const title = (item.caption || "").replace(/\s+/g, " ").trim().slice(0, 100) || `Video ${index + 1}`;
+    jobState.failedItems.push({ title, source, reason: reason.slice(0, 300) });
+  };
 
   // Activate scheduler immediately so JIT queue picks up incoming items
   updateDb((draft) => {
@@ -1003,6 +1026,8 @@ async function runImportWorker(
       let itemCaption = item.caption;
       let itemThumbnail = item.thumbnail;
       const effectiveShortcode = item.shortcode || extractShortcode(downloadUrl) || extractShortcode(item.postUrl || "");
+      const instagramCookie = input.instagramCookie || getInstagramCookie(workspaceId);
+      let downloadFailureReason = "";
 
       const projectId = `upl_${crypto.randomUUID().slice(0, 12)}`;
       const videoId = `vid_${crypto.randomUUID().slice(0, 8)}`;
@@ -1010,8 +1035,7 @@ async function runImportWorker(
 
       try {
         if (!downloadUrl.includes(".mp4") && !downloadUrl.includes("scontent") && !downloadUrl.includes("fbcdn") && effectiveShortcode) {
-          const cookie = getInstagramCookie(workspaceId);
-          const resolved = await resolveReelFromEmbed(effectiveShortcode, cookie);
+          const resolved = await resolveReelFromEmbed(effectiveShortcode, instagramCookie);
           if (resolved?.url) {
             downloadUrl = resolved.url;
             if (resolved.caption) itemCaption = resolved.caption;
@@ -1021,15 +1045,17 @@ async function runImportWorker(
 
         let downloaded = false;
         try {
-          await downloadFileWithRetry(downloadUrl, storedPath, 2, abortSignal);
+          await downloadFileWithRetry(downloadUrl, storedPath, 3, abortSignal, instagramCookie);
           if (isValidMp4File(storedPath)) downloaded = true;
-        } catch {
+        } catch (error) {
+          downloadFailureReason = error instanceof Error ? error.message : String(error);
           // Fall back to universal downloader
         }
 
         if (!downloaded) {
-          const cookie = getInstagramCookie(workspaceId);
-          downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, cookie, abortSignal);
+          downloaded = await downloadAnyVideoStream(item.postUrl || item.url || downloadUrl, storedPath, instagramCookie, abortSignal, (reason) => {
+            downloadFailureReason = reason;
+          });
         }
 
         if (cancellationRequested()) {
@@ -1039,6 +1065,7 @@ async function runImportWorker(
 
         if (!downloaded || !isValidMp4File(storedPath)) {
           try { fs.unlinkSync(storedPath); } catch { /* ignore */ }
+          recordFailure(item, index, downloadFailureReason || "Download did not produce a valid MP4 file. The source may block server downloads or the link may have expired.");
           if (jobState) {
             jobState.failedCount++;
             jobState.processedCount++;
@@ -1053,6 +1080,7 @@ async function runImportWorker(
         } catch (normErr) {
           console.warn(`[Instagram] Skipping item ${index + 1}: video normalization failed:`, normErr);
           try { fs.unlinkSync(storedPath); } catch { /* Ignore unlink */ }
+          recordFailure(item, index, `Video processing failed: ${normErr instanceof Error ? normErr.message : String(normErr)}`);
           if (jobState) {
             jobState.failedCount++;
             jobState.processedCount++;
@@ -1237,6 +1265,7 @@ async function runImportWorker(
         }
         if (jobState) {
           jobState.failedCount++;
+          recordFailure(item, index, downloadFailureReason || (downloadErr instanceof Error ? downloadErr.message : String(downloadErr)));
           jobState.processedCount++;
           jobState.currentMessage = `Processed ${jobState.processedCount} / ${batchItems.length} (${jobState.importedCount} scheduled)...`;
           jobState.updatedAt = new Date().toISOString();
@@ -1325,6 +1354,7 @@ export async function startAsyncInstagramImport(input: InstagramImportInput): Pr
     importedCount: 0,
     skippedCount,
     failedCount: 0,
+    failedItems: [],
     currentMessage: unimported
       ? `Queued ${totalRequested} video(s) for background import & scheduling...`
       : `Fetching reels from @${cleanHandle(handle || "")} in background...`,

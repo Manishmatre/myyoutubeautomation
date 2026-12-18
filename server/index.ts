@@ -2939,6 +2939,18 @@ app.post("/api/instagram/import", requireAuth, async (req: AuthenticatedRequest,
   try {
     const db = readDb();
     const { handle, urls, items, channelKey, intervalMinutes, startMode, startDate, timeIst, maxVideos, allowDuplicates, generateThumbnail } = req.body ?? {};
+    const rawInstagramCookie = typeof req.body?.instagramCookie === "string" ? req.body.instagramCookie.slice(0, 12000) : "";
+    const allowedInstagramCookies = new Set(["sessionid", "csrftoken", "ds_user_id", "mid", "rur", "ig_did"]);
+    const instagramCookie = rawInstagramCookie
+      .split(";")
+      .map((part: string) => part.trim())
+      .filter((part: string) => {
+        const separator = part.indexOf("=");
+        const name = separator > 0 ? part.slice(0, separator) : "";
+        const value = separator > 0 ? part.slice(separator + 1) : "";
+        return allowedInstagramCookies.has(name) && Boolean(value) && !/[\r\n;]/.test(value);
+      })
+      .join("; ");
     const channelMatch = channelKey ? db.youtube_channels.find((c) => c.channelKey === String(channelKey)) : null;
     const workspaceId = req.workspaceId || channelMatch?.workspaceId || db.workspaces[0]?._id || "ws_founder";
 
@@ -2963,6 +2975,7 @@ app.post("/api/instagram/import", requireAuth, async (req: AuthenticatedRequest,
       maxVideos: Math.min(500, Math.max(1, Number(maxVideos) || 100)),
       allowDuplicates: Boolean(allowDuplicates),
       generateThumbnail: Boolean(generateThumbnail),
+      ...(instagramCookie.includes("sessionid=") ? { instagramCookie } : {}),
     });
 
     res.status(202).json({

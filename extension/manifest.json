@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MyYTStudio — YouTube Video Organizer",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Review visible videos on the current page, organize imports, and schedule creator-approved posts to your connected YouTube channel.",
   "icons": {
     "16": "icon16.png",

@@ -92,6 +92,7 @@ async function reconcileBackgroundImportTask() {
       imported: job.importedCount,
       skipped: job.skippedCount,
       failed: job.failedCount,
+      failedItems: Array.isArray(job.failedItems) ? job.failedItems : [],
       status: terminal ? job.status : task.cancelRequested ? "cancelling" : "polling",
       message: job.currentMessage || task.message,
       ...(job.error ? { error: job.error } : {}),
@@ -151,6 +152,19 @@ async function getIgAuthHeaders() {
     if (csrf) headers["X-CSRFToken"] = csrf;
   } catch {}
   return headers;
+}
+
+async function getInstagramSessionCookie() {
+  try {
+    const cookies = await chrome.cookies.getAll({ domain: ".instagram.com" });
+    const allowed = new Set(["sessionid", "csrftoken", "ds_user_id", "mid", "rur", "ig_did"]);
+    const session = cookies
+      .filter((cookie) => allowed.has(cookie.name) && cookie.value && !/[;\r\n]/.test(cookie.value))
+      .map((cookie) => `${cookie.name}=${cookie.value}`);
+    return session.some((part) => part.startsWith("sessionid=")) ? session.join("; ") : "";
+  } catch {
+    return "";
+  }
 }
 
 async function resolveReelInBackground(item, sourceTabId, igHeaders) {
@@ -437,6 +451,7 @@ async function runBackgroundImportTask(req) {
       maxVideos: Math.min(500, Math.max(workingItems.length, maxVideos)),
       allowDuplicates,
       generateThumbnail,
+      instagramCookie: await getInstagramSessionCookie(),
     };
 
     const res = await fetch(`${serverUrl}/api/instagram/import`, {
@@ -493,6 +508,7 @@ async function runBackgroundImportTask(req) {
             imported: job.importedCount,
             skipped: job.skippedCount,
             failed: job.failedCount,
+            failedItems: Array.isArray(job.failedItems) ? job.failedItems : [],
             message: job.currentMessage || `Stopped. ${job.importedCount || 0} video(s) were already scheduled.`,
           });
           return;
@@ -508,12 +524,19 @@ async function runBackgroundImportTask(req) {
             imported: job.importedCount,
             skipped: job.skippedCount,
             failed: job.failedCount,
+            failedItems: Array.isArray(job.failedItems) ? job.failedItems : [],
             message: `Completed! ${job.importedCount} of ${job.totalRequested} video(s) scheduled with ${gapHours}h gap!${skippedMsg}${failedMsg}`,
           });
           return;
         }
 
         if (job.status === "failed") {
+          await updateBackgroundTask({
+            imported: job.importedCount,
+            skipped: job.skippedCount,
+            failed: job.failedCount,
+            failedItems: Array.isArray(job.failedItems) ? job.failedItems : [],
+          });
           throw new Error(job.error || job.currentMessage || "Background import failed.");
         }
 
@@ -524,6 +547,7 @@ async function runBackgroundImportTask(req) {
           imported: job.importedCount,
           skipped: job.skippedCount,
           failed: job.failedCount,
+          failedItems: Array.isArray(job.failedItems) ? job.failedItems : [],
           message: `Scheduling (${job.importedCount}/${job.totalRequested})... ${job.currentMessage || ""} You can minimize or switch tabs.`,
         });
       }
