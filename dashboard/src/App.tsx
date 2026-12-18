@@ -671,6 +671,33 @@ export const App: React.FC = () => {
   }, [channelKey, selectedProjectId]);
 
   const hasUploadingJobs = Boolean(state?.jobs.some((j) => j.status === "uploading"));
+  const overdueNotUploadedCount = state?.jobs.filter((job) =>
+    ["queued", "ready", "scheduled"].includes(job.status) &&
+    !job.youtubeVideoId &&
+    !job.simulated &&
+    Number.isFinite(Date.parse(job.publishAt)) &&
+    Date.parse(job.publishAt) < Date.now()
+  ).length ?? 0;
+
+  const handleRescheduleOverdue = async () => {
+    setBusyMsg("Moving overdue videos into future publishing slots...");
+    try {
+      const response = await fetch("/api/publish/reschedule-overdue", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string; message?: string; updatedCount?: number };
+      if (!response.ok) throw new Error(result.error || `Could not reschedule videos (${response.status}).`);
+      await refresh();
+      notifyToast(result.message || `Moved ${result.updatedCount ?? 0} video(s) to future slots.`, "success");
+    } catch (error) {
+      notifyToast(error instanceof Error ? error.message : "Could not reschedule overdue videos.", "error");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
 
   useEffect(() => {
     if (errorBanner) notifyToast(errorBanner.replace(/^⚠️\s*/, ""), "error");
@@ -3599,7 +3626,22 @@ export const App: React.FC = () => {
           </form>
         ) : null}
 
-        {tab === "scheduler" ? <PublishingCalendar jobs={state.jobs} history={state.history} channels={state.channels} /> : null}
+        {tab === "scheduler" ? (
+          <>
+            {overdueNotUploadedCount > 0 ? (
+              <div className="card row" style={{ justifyContent: "space-between", alignItems: "center", gap: 16 }}>
+                <div>
+                  <strong>{overdueNotUploadedCount} video{overdueNotUploadedCount === 1 ? " is" : "s are"} past the scheduled time and not uploaded</strong>
+                  <div className="muted" style={{ marginTop: 4 }}>Move them to future slots. The server will upload each video within 1 hour of its new publish time.</div>
+                </div>
+                <button type="button" className="btn" disabled={busyMsg !== null} onClick={() => void handleRescheduleOverdue()}>
+                  Move to future dates
+                </button>
+              </div>
+            ) : null}
+            <PublishingCalendar jobs={state.jobs} history={state.history} channels={state.channels} />
+          </>
+        ) : null}
 
         {tab === "auto-publisher" ? (
           <>

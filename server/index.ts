@@ -2153,6 +2153,70 @@ app.post("/api/publish/enqueue", requireAuth, (req: AuthenticatedRequest, res) =
   }
 });
 
+app.post("/api/publish/reschedule-overdue", requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const workspaceId = req.workspaceId!;
+  const now = Date.now();
+  const db = readDb();
+  const overdueByChannel = new Map<string, typeof db.publishing_jobs>();
+  for (const job of db.publishing_jobs) {
+    if (
+      job.workspaceId !== workspaceId ||
+      !["queued", "ready", "scheduled"].includes(job.status) ||
+      job.youtubeVideoId ||
+      job.simulated ||
+      !Number.isFinite(Date.parse(job.publishAt)) ||
+      Date.parse(job.publishAt) >= now
+    ) continue;
+    const channelJobs = overdueByChannel.get(job.channelKey) ?? [];
+    channelJobs.push(job);
+    overdueByChannel.set(job.channelKey, channelJobs);
+  }
+
+  if (overdueByChannel.size === 0) {
+    res.json({ success: true, updatedCount: 0, message: "There are no overdue, not-yet-uploaded videos to move." });
+    return;
+  }
+
+  const updatedAt = new Date().toISOString();
+  const replacements = new Map<string, string>();
+  for (const [channelKey, jobs] of overdueByChannel) {
+    const channel = db.youtube_channels.find((item) => item.workspaceId === workspaceId && item.channelKey === channelKey);
+    const intervalMinutes = Math.max(30, Math.round((channel?.uploadGapHours || 3) * 60));
+    const sortedJobs = [...jobs].sort((a, b) => a.publishAt.localeCompare(b.publishAt));
+    const slots = allocateChannelScheduleSlots({
+      workspaceId,
+      channelKey,
+      count: sortedJobs.length,
+      intervalMinutes,
+      startMode: "after_last",
+    });
+    sortedJobs.forEach((job, index) => replacements.set(job._id, slots[index]));
+  }
+
+  updateDb((current) => {
+    current.publishing_jobs = current.publishing_jobs.map((job) => {
+      const publishAt = replacements.get(job._id);
+      return publishAt ? { ...job, publishAt, status: "scheduled", retryCount: 0, uploadProgressPct: 0, lastError: null, updatedAt } : job;
+    });
+    const publishAtByProject = new Map(
+      current.publishing_jobs
+        .filter((job) => job.workspaceId === workspaceId && replacements.has(job._id))
+        .map((job) => [job.projectId, job.publishAt]),
+    );
+    current.video_projects = current.video_projects.map((project) => {
+      const publishAtIso = project.workspaceId === workspaceId ? publishAtByProject.get(project._id) : undefined;
+      return publishAtIso ? { ...project, status: "queued", seo: { ...project.seo, publishAtIso } } : project;
+    });
+  });
+
+  res.json({
+    success: true,
+    updatedCount: replacements.size,
+    channels: [...overdueByChannel.keys()].length,
+    message: `Moved ${replacements.size} overdue video(s) into future channel slots. They will upload within 1 hour of their new publish time.`,
+  });
+});
+
 app.get("/api/auto-publisher/media/:projectId", requireAuth, (req: AuthenticatedRequest, res: Response) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
